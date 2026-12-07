@@ -1,0 +1,1261 @@
+//! Accounts & skins (prototype frames "Contas e skins" and "Adicionar conta Microsoft"): account
+//! list (Microsoft/offline, active, status, remove), Microsoft login modal (system browser with the
+//! loopback flow plus a device code + QR alternative, steps Browser → Xbox Live → Minecraft →
+//! Profile), offline account creation with name validation, 2D skin viewer (front/back, classic/slim,
+//! second layer, cape), local skin library (`<data>/skins`), upload/apply and cape selection.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+};
+use hermes_auth::{AccountInfo, AccountManager, AccountStatus, AuthError, LoginStep, MinecraftProfile, SkinVariant};
+use hermes_core::jobs::{ErrorAction, UserFacingError};
+use hermes_core::{AccountKind, Locale, Localize as _};
+use tokio_util::sync::CancellationToken;
+
+use crate::i18n::{I18n, t, ta};
+use crate::services::{AppModels, Services};
+use crate::theme::colors;
+use crate::ui::kit::{Tone, activatable, banner, modal, pill, segmented};
+use crate::ui::qr::{QrMatrix, qr_view};
+use crate::ui::remote_image::remote_bytes;
+use crate::ui::skin_view::{Facing, SkinTexture, head_canvas, skin_canvas};
+use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label};
+
+/// A skin in the local library.
+#[derive(Clone)]
+struct LibrarySkin {
+    name: String,
+    png: Option<Arc<Vec<u8>>>,
+    texture: Arc<SkinTexture>,
+    slim: bool,
+}
+
+/// Microsoft login flow state.
+struct LoginFlow {
+    step: LoginStep,
+    browser_url: Option<String>,
+    device: Option<(String, String)>,
+    qr: Option<Arc<QrMatrix>>,
+    expires_at: Option<std::time::Instant>,
+    error: Option<UserFacingError>,
+    cancel: CancellationToken,
+    _tasks: Vec<Task<()>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Modal {
+    None,
+    Microsoft,
+    Offline,
+    ConfirmRemove,
+}
+
+pub struct AccountsState {
+    selected: Option<String>,
+    modal: Modal,
+    login: Option<LoginFlow>,
+    offline_name: Entity<InputState>,
+    offline_error: Option<SharedString>,
+    remove_target: Option<String>,
+    profiles: HashMap<String, Arc<MinecraftProfile>>,
+    profile_errors: HashMap<String, SharedString>,
+    textures: HashMap<String, Arc<SkinTexture>>,
+    library: Vec<LibrarySkin>,
+    picked_skin: Option<usize>,
+    picked_cape: Option<Option<String>>,
+    slim: Option<bool>,
+    facing: Facing,
+    overlay: bool,
+    show_cape: bool,
+    applying: bool,
+    apply_error: Option<SharedString>,
+    placeholder: Option<Locale>,
+    _subs: Vec<Subscription>,
+}
+
+fn manager(cx: &App) -> Option<Arc<AccountManager>> {
+    Services::get(cx).accounts.clone()
+}
+
+fn skins_dir(cx: &App) -> PathBuf {
+    Services::get(cx).dirs.root.join("skins")
+}
+
+impl AccountsState {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let offline_name = cx.new(|cx| InputState::new(window, cx));
+        let subs = vec![
+            cx.subscribe_in(&offline_name, window, |this, _, ev: &InputEvent, w, cx| match ev {
+                InputEvent::Change => {
+                    this.offline_error = None;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.add_offline(w, cx),
+                _ => {}
+            }),
+            cx.observe(&AppModels::get(cx).accounts, |_, _, cx| cx.notify()),
+            cx.observe_global::<I18n>(|_, cx| cx.notify()),
+        ];
+        let mut this = Self {
+            selected: None,
+            modal: Modal::None,
+            login: None,
+            offline_name,
+            offline_error: None,
+            remove_target: None,
+            profiles: HashMap::new(),
+            profile_errors: HashMap::new(),
+            textures: HashMap::new(),
+            library: Vec::new(),
+            picked_skin: None,
+            picked_cape: None,
+            slim: None,
+            facing: Facing::Front,
+            overlay: true,
+            show_cape: true,
+            applying: false,
+            apply_error: None,
+            placeholder: None,
+            _subs: subs,
+        };
+        this.load_library(cx);
+        this
+    }
+
+    fn mock(cx: &App) -> bool {
+        Services::get(cx).mock
+    }
+
+    fn accounts(cx: &App) -> (Vec<AccountInfo>, Option<String>, bool) {
+        let s = AppModels::get(cx).accounts.read(cx);
+        (s.accounts.clone(), s.default.clone(), s.microsoft_available)
+    }
+
+    fn current(&self, cx: &App) -> Option<AccountInfo> {
+        let (accounts, default, _) = Self::accounts(cx);
+        let id = self.selected.clone().or(default)?;
+        accounts.into_iter().find(|a| a.id == id)
+    }
+
+    fn select(&mut self, id: String, cx: &mut Context<Self>) {
+        self.selected = Some(id.clone());
+        self.picked_cape = None;
+        self.picked_skin = None;
+        self.slim = None;
+        self.apply_error = None;
+        AppModels::get(cx).accounts.update(cx, |s, cx| s.set_default(&id, cx));
+        cx.notify();
+    }
+
+    fn load_profile(&mut self, acc: &AccountInfo, cx: &mut Context<Self>) {
+        if acc.kind != AccountKind::Microsoft || Self::mock(cx) || self.profiles.contains_key(&acc.id) || self.profile_errors.contains_key(&acc.id) {
+            return;
+        }
+        let Some(m) = manager(cx) else { return };
+        self.profile_errors.insert(acc.id.clone(), SharedString::default());
+        let id = acc.id.clone();
+        let task = crate::rt::spawn(cx, async move { m.profile(&id).await });
+        let id = acc.id.clone();
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(Ok(p)) => {
+                        this.profile_errors.remove(&id);
+                        this.profiles.insert(id, Arc::new(p));
+                    }
+                    Ok(Err(e)) => {
+                        let msg = cx.global::<I18n>().message(&e.message());
+                        this.profile_errors.insert(id, msg.into());
+                    }
+                    Err(e) => {
+                        this.profile_errors.insert(id, e.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn texture_for_url(&mut self, url: &str, cape: bool, cx: &mut Context<Self>) -> Option<Arc<SkinTexture>> {
+        if let Some(t) = self.textures.get(url) {
+            return Some(t.clone());
+        }
+        let bytes = remote_bytes(url, cx)?;
+        let tex = if cape { SkinTexture::decode_cape(&bytes) } else { SkinTexture::decode(&bytes) }?;
+        let tex = Arc::new(tex);
+        self.textures.insert(url.to_owned(), tex.clone());
+        Some(tex)
+    }
+
+    fn account_skin(&mut self, acc: &AccountInfo, cx: &mut Context<Self>) -> Arc<SkinTexture> {
+        let url = self
+            .profiles
+            .get(&acc.id)
+            .and_then(|p| p.active_skin().map(|s| s.url.clone()))
+            .or_else(|| acc.skin_url.clone());
+        url.and_then(|u| self.texture_for_url(&u.replace("http://", "https://"), false, cx))
+            .unwrap_or_else(|| Arc::new(SkinTexture::fallback()))
+    }
+
+    // ------------------------------------------------------------------ skin library
+
+    fn load_library(&mut self, cx: &mut Context<Self>) {
+        if Self::mock(cx) {
+            let colors = [("Current", [0x2A, 0xA5, 0xA0, 255]), ("Knight", [0x8A, 0x92, 0x9C, 255]), ("Astronaut", [0xE8, 0xE8, 0xE8, 255]),
+                ("Ninja", [0x2B, 0x2F, 0x36, 255]), ("Creator", [0x3D, 0xBE, 0x7E, 255]), ("Summer", [0xF2, 0xC2, 0x3D, 255])];
+            self.library = colors
+                .into_iter()
+                .map(|(n, c)| LibrarySkin { name: n.into(), png: None, texture: Arc::new(SkinTexture::fallback_with(c)), slim: false })
+                .collect();
+            return;
+        }
+        let dir = skins_dir(cx);
+        let task = crate::rt::spawn_blocking(cx, move || {
+            let mut out = Vec::new();
+            let Ok(rd) = std::fs::read_dir(&dir) else { return out };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_none_or(|x| !x.eq_ignore_ascii_case("png")) {
+                    continue;
+                }
+                if e.metadata().is_ok_and(|m| m.len() as usize > hermes_auth::MAX_SKIN_BYTES * 4) {
+                    continue;
+                }
+                let Ok(bytes) = std::fs::read(&p) else { continue };
+                let Some(tex) = SkinTexture::decode(&bytes) else { continue };
+                let slim = hermes_auth::validate_skin_png(&bytes)
+                    .ok()
+                    .and_then(|c| c.suggested_variant)
+                    .is_some_and(|v| v == SkinVariant::Slim);
+                let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                out.push(LibrarySkin { name, png: Some(Arc::new(bytes)), texture: Arc::new(tex), slim });
+            }
+            out.sort_by_key(|s| s.name.to_lowercase());
+            out
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(lib) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.library = lib;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn upload_to_library(&mut self, cx: &mut Context<Self>) {
+        if Self::mock(cx) {
+            return;
+        }
+        let title = t(cx, "accounts-skin-dialog-title").to_string();
+        let filter = t(cx, "accounts-skin-filter").to_string();
+        let dir = skins_dir(cx);
+        cx.spawn(async move |this, cx| {
+            let Some(f) = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, &["png"]).pick_file().await else {
+                return;
+            };
+            let src = f.path().to_path_buf();
+            let r = tokio_free_copy(src, dir);
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(()) => this.load_library(cx),
+                    Err(e) => this.apply_error = Some(cx.global::<I18n>().message(&e.message()).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        let Some(acc) = self.current(cx) else { return };
+        if Self::mock(cx) {
+            self.picked_skin = None;
+            self.picked_cape = None;
+            cx.notify();
+            return;
+        }
+        if acc.kind != AccountKind::Microsoft {
+            return;
+        }
+        let Some(m) = manager(cx) else { return };
+        let skin = self.picked_skin.and_then(|i| self.library.get(i)).and_then(|s| s.png.clone().map(|p| (p, s.slim)));
+        let variant = if self.slim.unwrap_or(skin.as_ref().is_some_and(|s| s.1)) { SkinVariant::Slim } else { SkinVariant::Classic };
+        let cape = self.picked_cape.clone();
+        let id = acc.id.clone();
+        self.applying = true;
+        self.apply_error = None;
+        let task = crate::rt::spawn(cx, async move {
+            let mut last = None;
+            if let Some((png, _)) = skin {
+                last = Some(m.upload_skin(&id, png.as_ref().clone(), variant).await?);
+            }
+            if let Some(cape) = cape {
+                last = Some(match cape {
+                    Some(c) => m.set_cape(&id, &c).await?,
+                    None => m.hide_cape(&id).await?,
+                });
+            }
+            Ok::<_, AuthError>(last)
+        });
+        let id = acc.id.clone();
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.applying = false;
+                match r {
+                    Ok(Ok(p)) => {
+                        if let Some(p) = p {
+                            this.profiles.insert(id, Arc::new(p));
+                        }
+                        this.picked_skin = None;
+                        this.picked_cape = None;
+                        AppModels::get(cx).accounts.update(cx, |s, cx| s.refresh(cx));
+                    }
+                    Ok(Err(e)) => this.apply_error = Some(cx.global::<I18n>().message(&e.message()).into()),
+                    Err(e) => this.apply_error = Some(e.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ Microsoft login
+
+    fn start_microsoft(&mut self, cx: &mut Context<Self>) {
+        self.modal = Modal::Microsoft;
+        let cancel = CancellationToken::new();
+        let mut flow = LoginFlow {
+            step: LoginStep::Browser,
+            browser_url: None,
+            device: None,
+            qr: None,
+            expires_at: None,
+            error: None,
+            cancel: cancel.clone(),
+            _tasks: Vec::new(),
+        };
+        // Keeps the device-code countdown ticking while the modal is open (dropped with the flow).
+        flow._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }));
+        if Self::mock(cx) {
+            flow.step = LoginStep::XboxLive;
+            flow.browser_url = Some("https://login.live.com/oauth20_authorize.srf".into());
+            flow.device = Some(("F7K2-QX9M".into(), "https://www.microsoft.com/link".into()));
+            flow.qr = QrMatrix::encode("https://www.microsoft.com/link?otc=F7K2QX9M").map(Arc::new);
+            flow.expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(14 * 60 + 32));
+            self.login = Some(flow);
+            cx.notify();
+            return;
+        }
+        let Some(m) = manager(cx).filter(|m| m.microsoft_available()) else {
+            flow.error = Some(AuthError::MicrosoftUnavailable.user_facing());
+            self.login = Some(flow);
+            cx.notify();
+            return;
+        };
+        let locale = cx.global::<I18n>().locale();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<LoginStep>();
+        // Progress pump (tokio channels work on any executor).
+        flow._tasks.push(cx.spawn(async move |this, cx| {
+            while let Some(step) = rx.recv().await {
+                if this
+                    .update(cx, |this, cx| {
+                        if let Some(f) = this.login.as_mut() {
+                            f.step = step;
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+        // Browser (loopback) flow.
+        let (m1, tx1, c1) = (m.clone(), tx.clone(), cancel.clone());
+        let (rt1, rt2) = (crate::rt::Tokio::handle(cx), crate::rt::Tokio::handle(cx));
+        let m0 = m.clone();
+        let begin = crate::rt::spawn(cx, async move { m0.begin_browser_login(locale).await });
+        flow._tasks.push(cx.spawn(async move |this, cx| {
+            let login = match begin.await {
+                Ok(Ok(l)) => l,
+                Ok(Err(e)) => {
+                    let _ = this.update(cx, |this, cx| this.login_failed(e, cx));
+                    return;
+                }
+                Err(_) => return,
+            };
+            let url = login.authorize_url().to_owned();
+            let _ = this.update(cx, |this, cx| {
+                cx.open_url(&url);
+                if let Some(f) = this.login.as_mut() {
+                    f.browser_url = Some(url);
+                }
+                cx.notify();
+            });
+            let run = {
+                let c = c1.clone();
+                rt1.spawn(async move { m1.login_with_browser(login, &tx1, c).await })
+            };
+            let r = run.await;
+            let _ = this.update(cx, |this, cx| this.login_finished(r.ok(), cx));
+        }));
+        // Device code flow (other device / QR).
+        let (m2, tx2, c2) = (m, tx, cancel);
+        flow._tasks.push(cx.spawn(async move |this, cx| {
+            let begin = {
+                let m2 = m2.clone();
+                rt2.spawn(async move { m2.begin_device_login().await })
+            };
+            let Ok(Ok(dev)) = begin.await else { return };
+            let (code, uri) = (dev.user_code.clone(), dev.verification_uri.clone());
+            let expires = dev.expires_in;
+            let qr_link = format!("{uri}?otc={}", code.replace('-', ""));
+            let _ = this.update(cx, |this, cx| {
+                if let Some(f) = this.login.as_mut() {
+                    f.qr = QrMatrix::encode(&qr_link).map(Arc::new);
+                    f.device = Some((code, uri));
+                    f.expires_at = Some(std::time::Instant::now() + expires);
+                }
+                cx.notify();
+            });
+            let run = rt2.spawn(async move { m2.login_with_device(dev, &tx2, c2).await });
+            let r = run.await;
+            let _ = this.update(cx, |this, cx| this.login_finished(r.ok(), cx));
+        }));
+        self.login = Some(flow);
+        cx.notify();
+    }
+
+    fn login_failed(&mut self, e: AuthError, cx: &mut Context<Self>) {
+        if matches!(e, AuthError::Cancelled) {
+            return;
+        }
+        if let Some(f) = self.login.as_mut()
+            && f.error.is_none()
+        {
+            f.error = Some(e.user_facing());
+        }
+        cx.notify();
+    }
+
+    fn login_finished(&mut self, r: Option<Result<hermes_core::AccountRef, AuthError>>, cx: &mut Context<Self>) {
+        match r {
+            Some(Ok(acc)) => {
+                if let Some(f) = self.login.take() {
+                    f.cancel.cancel();
+                }
+                self.modal = Modal::None;
+                self.selected = Some(acc.id);
+                AppModels::get(cx).accounts.update(cx, |s, cx| s.refresh(cx));
+                cx.notify();
+            }
+            Some(Err(e)) => self.login_failed(e, cx),
+            None => {}
+        }
+    }
+
+    fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(f) = self.login.take() {
+            f.cancel.cancel();
+        }
+        self.modal = Modal::None;
+        self.offline_error = None;
+        cx.notify();
+    }
+
+    fn add_offline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.offline_name.read(cx).value().trim().to_string();
+        if !hermes_auth::is_valid_offline_name(&name) {
+            self.offline_error = Some(cx.global::<I18n>().message(&AuthError::InvalidOfflineName.message()).into());
+            cx.notify();
+            return;
+        }
+        if !Self::mock(cx) && manager(cx).is_some_and(|m| !m.offline_allowed()) {
+            self.offline_error = Some(cx.global::<I18n>().message(&AuthError::OfflineNotAllowed.message()).into());
+            cx.notify();
+            return;
+        }
+        AppModels::get(cx).accounts.update(cx, |s, cx| s.add_offline(&name, false, cx));
+        self.offline_name.update(cx, |s, cx| s.set_value("", window, cx));
+        self.modal = Modal::None;
+        cx.notify();
+    }
+}
+
+/// Validates the PNG with `hermes-auth` and copies it into the library folder.
+fn tokio_free_copy(src: PathBuf, dir: PathBuf) -> Result<(), AuthError> {
+    let meta = std::fs::metadata(&src).map_err(|_| AuthError::InvalidSkin(hermes_auth::SkinProblem::NotPng))?;
+    if meta.len() as usize > hermes_auth::MAX_SKIN_BYTES * 4 {
+        return Err(AuthError::InvalidSkin(hermes_auth::SkinProblem::TooLarge { bytes: meta.len() as usize, max: hermes_auth::MAX_SKIN_BYTES }));
+    }
+    let bytes = std::fs::read(&src).map_err(|_| AuthError::InvalidSkin(hermes_auth::SkinProblem::NotPng))?;
+    hermes_auth::validate_skin_png(&bytes)?;
+    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "skin.png".into());
+    let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { '_' }).collect();
+    hermes_store::write_atomic(&dir.join(name), &bytes).map_err(AuthError::Store)
+}
+
+// ---------------------------------------------------------------------- render
+
+impl AccountsState {
+    fn render_accounts(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let (accounts, default, ms_available) = Self::accounts(cx);
+        let current = self.selected.clone().or(default.clone());
+        let unavailable = AppModels::get(cx).accounts.read(cx).unavailable;
+        let rows: Vec<AnyElement> = accounts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let active = current.as_deref() == Some(a.id.as_str());
+                let is_default = default.as_deref() == Some(a.id.as_str());
+                let skin = self.account_skin(a, cx);
+                let (status_text, status_icon, status_color) = account_status(a, cx);
+                let id = a.id.clone();
+                let rid = a.id.clone();
+                let el = div()
+                    .id(("account-row", i))
+                    .group("account-row")
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(56.))
+                    .px(px(10.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(if active { c.border_strong } else { gpui_kit::transparent_black() })
+                    .when(active, |d| d.bg(c.surface2))
+                    .when(!active, |d| d.hover(move |s| s.bg(c.surface2)))
+                    .cursor_pointer()
+                    .child(div().size(px(32.)).rounded(px(4.)).overflow_hidden().child(head_canvas(skin, 32.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(a.profile.name.clone()))
+                                    .when(is_default, |d| d.child(pill(t(cx, "accounts-active"), c.success, c.success_soft))),
+                            )
+                            .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(status_text)),
+                    )
+                    .child(icon(status_icon, 15., status_color))
+                    .when(active, |d| d.child(
+                        icon_button(("account-remove", i), IconName::Trash, 26., false, cx)
+                            .tab_index(0)
+                            .tooltip({
+                                let tip = t(cx, "accounts-remove");
+                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.remove_target = Some(rid.clone());
+                                this.modal = Modal::ConfirmRemove;
+                                cx.notify();
+                            })),
+                    ));
+                activatable(el, cx, move |this, _, cx| this.select(id.clone(), cx)).into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(290.))
+            .h_full()
+            .p(px(20.))
+            .gap(px(6.))
+            .border_r_1()
+            .border_color(c.border)
+            .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).pb(px(8.)).child(t(cx, "accounts-title")))
+            .when(unavailable, |d| d.child(banner(Tone::Danger, t(cx, "accounts-unavailable"), None, &c)))
+            .when(accounts.is_empty() && !unavailable, |d| d.child(div().text_color(c.muted).py(px(8.)).child(t(cx, "accounts-empty"))))
+            .children(rows)
+            .child(div().h(px(10.)))
+            .child({
+                let b = button("accounts-add-ms", ButtonKind::Secondary, Some(IconName::LogIn), t(cx, "accounts-add-microsoft"), false, cx).justify_center();
+                activatable(b, cx, |this, _, cx| this.start_microsoft(cx))
+            })
+            .when(!ms_available && !Self::mock(cx), |d| {
+                d.child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "accounts-microsoft-unavailable-hint")))
+            })
+            .child(activatable(
+                button("accounts-add-offline", ButtonKind::Ghost, Some(IconName::UserPlus), t(cx, "accounts-add-offline"), false, cx)
+                    .justify_center()
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black()),
+                cx,
+                |this, w, cx| {
+                    this.modal = Modal::Offline;
+                    let input = this.offline_name.clone();
+                    w.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
+                    cx.notify();
+                },
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .text_size(px(11.))
+                    .text_color(c.subtle)
+                    .child(icon(IconName::KeyRound, 13., c.subtle))
+                    .child(div().flex_1().min_w_0().child(t(cx, "accounts-token-note"))),
+            )
+            .into_any_element()
+    }
+
+    fn render_viewer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let acc = self.current(cx);
+        let Some(acc) = acc else {
+            return div().flex_1().flex().items_center().justify_center().text_color(c.muted).child(t(cx, "accounts-select")).into_any_element();
+        };
+        self.load_profile(&acc, cx);
+        let picked = self.picked_skin.and_then(|i| self.library.get(i)).cloned();
+        let skin = picked.as_ref().map(|s| s.texture.clone()).unwrap_or_else(|| self.account_skin(&acc, cx));
+        let account_slim = self
+            .profiles
+            .get(&acc.id)
+            .and_then(|p| p.active_skin().and_then(|s| s.variant))
+            .or(acc.skin_variant)
+            .is_some_and(|v| v == SkinVariant::Slim);
+        let slim = self.slim.unwrap_or_else(|| picked.as_ref().map_or(account_slim, |s| s.slim));
+        let cape_url = match &self.picked_cape {
+            Some(Some(id)) => self.profiles.get(&acc.id).and_then(|p| p.capes.iter().find(|c| &c.id == id).map(|c| c.url.clone())),
+            Some(None) => None,
+            None => self.profiles.get(&acc.id).and_then(|p| p.active_cape().map(|c| c.url.clone())),
+        };
+        let cape = if self.show_cape { cape_url.and_then(|u| self.texture_for_url(&u.replace("http://", "https://"), true, cx)) } else { None };
+        let variant = segmented(
+            "accounts-variant",
+            vec![(t(cx, "accounts-variant-classic"), !slim, true), (t(cx, "accounts-variant-slim"), slim, true)],
+            false,
+            cx,
+            |this, i, _, cx| {
+                this.slim = Some(i == 1);
+                cx.notify();
+            },
+        );
+        let toggle = |id: &'static str, glyph: IconName, label: SharedString, on: bool, cx: &mut Context<Self>, f: fn(&mut Self)| {
+            let el = div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(30.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .cursor_pointer()
+                .when(on, |d| d.bg(c.surface3).text_color(c.text))
+                .when(!on, |d| d.text_color(c.muted))
+                .child(icon(glyph, 14., if on { c.accent } else { c.muted }))
+                .child(label);
+            activatable(el, cx, move |this, _, cx| {
+                f(this);
+                cx.notify();
+            })
+        };
+        let facing_back = self.facing == Facing::Back;
+        let controls = div()
+            .flex()
+            .gap(px(4.))
+            .p(px(4.))
+            .rounded(px(8.))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.border)
+            .child(toggle("accounts-layer", IconName::Layers, t(cx, "accounts-second-layer"), self.overlay, cx, |s| s.overlay = !s.overlay))
+            .child(toggle("accounts-facing", IconName::RefreshCw, if facing_back { t(cx, "accounts-back") } else { t(cx, "accounts-front") }, facing_back, cx, |s| {
+                s.facing = if s.facing == Facing::Front { Facing::Back } else { Facing::Front }
+            }))
+            .child(toggle("accounts-cape", IconName::Sparkles, t(cx, "accounts-cape"), self.show_cape, cx, |s| s.show_cape = !s.show_cape));
+        let profile_error = self.profile_errors.get(&acc.id).filter(|e| !e.is_empty()).cloned();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .p(px(20.))
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().truncate().text_size(px(18.)).font_weight(FontWeight::BOLD).child(acc.profile.name.clone()))
+                    .child(variant),
+            )
+            .when_some(profile_error, |d, e| d.child(banner(Tone::Warning, e, None, &c)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(18.))
+                    .rounded(px(14.))
+                    .bg(c.rail)
+                    .border_1()
+                    .border_color(c.border)
+                    .child(skin_canvas(skin, cape, self.facing, slim, self.overlay, 12.))
+                    .child(div().w(px(150.)).h(px(12.)).rounded(px(75.)).bg(c.surface3))
+                    .child(controls),
+            )
+            .into_any_element()
+    }
+
+    fn render_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let acc = self.current(cx);
+        let is_ms = acc.as_ref().is_some_and(|a| a.kind == AccountKind::Microsoft);
+        let tiles: Vec<AnyElement> = self
+            .library
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let active = self.picked_skin == Some(i);
+                let el = div()
+                    .id(("skin-tile", i))
+                    .flex()
+                    .flex_col()
+                    .h(px(128.))
+                    .p(px(6.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(if active { c.accent } else { c.border })
+                    .bg(c.surface)
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .bg(c.rail)
+                            .child(skin_canvas(s.texture.clone(), None, Facing::Front, s.slim, true, 2.6)),
+                    )
+                    .child(div().pt(px(4.)).truncate().text_size(px(12.)).when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).child(s.name.clone()));
+                activatable(el, cx, move |this, _, cx| {
+                    this.picked_skin = if this.picked_skin == Some(i) { None } else { Some(i) };
+                    this.slim = None;
+                    cx.notify();
+                })
+                .into_any_element()
+            })
+            .collect();
+        let capes: Vec<(Option<String>, String, Option<String>)> = match acc.as_ref().and_then(|a| self.profiles.get(&a.id)) {
+            Some(p) => std::iter::once((None, t(cx, "accounts-cape-none").to_string(), None))
+                .chain(p.capes.iter().map(|c| (Some(c.id.clone()), c.alias.clone().unwrap_or_else(|| c.id.clone()), Some(c.url.clone()))))
+                .collect(),
+            None if Self::mock(cx) => vec![
+                (None, t(cx, "accounts-cape-none").to_string(), None),
+                (Some("migrator".into()), "Migrator".into(), None),
+                (Some("vanilla".into()), "Vanilla".into(), None),
+                (Some("15th".into()), "15th Anniversary".into(), None),
+            ],
+            None => Vec::new(),
+        };
+        let active_cape: Option<String> = match &self.picked_cape {
+            Some(x) => x.clone(),
+            None => acc.as_ref().and_then(|a| self.profiles.get(&a.id)).and_then(|p| p.active_cape().map(|c| c.id.clone())),
+        };
+        let cape_colors = [c.surface3, c.accent, c.success, c.warning];
+        let cape_tiles: Vec<AnyElement> = capes
+            .iter()
+            .enumerate()
+            .map(|(i, (id, label, _))| {
+                let active = &active_cape == id;
+                let id2 = id.clone();
+                let el = div()
+                    .id(("cape-tile", i))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .w(px(80.))
+                    .h(px(84.))
+                    .pt(px(4.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if active { c.accent } else { gpui_kit::transparent_black() })
+                    .cursor_pointer()
+                    .child(div().w(px(30.)).h(px(48.)).rounded(px(4.)).bg(cape_colors[i % cape_colors.len()]).border_1().border_color(c.border))
+                    .child(div().w_full().text_center().truncate().text_size(px(11.)).text_color(if active { c.text } else { c.muted }).child(label.clone()));
+                activatable(el, cx, move |this, _, cx| {
+                    this.picked_cape = Some(id2.clone());
+                    cx.notify();
+                })
+                .into_any_element()
+            })
+            .collect();
+        let dirty = self.picked_skin.is_some() || self.picked_cape.is_some() || self.slim.is_some();
+        let can_apply = dirty && (is_ms || Self::mock(cx)) && !self.applying;
+        let error = self.apply_error.clone();
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(470.))
+            .h_full()
+            .p(px(20.))
+            .gap(px(12.))
+            .border_l_1()
+            .border_color(c.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "accounts-library")))
+                    .child(
+                        icon_button("accounts-upload", IconName::Upload, 34., true, cx)
+                            .tab_index(0)
+                            .tooltip({
+                                let tip = t(cx, "accounts-upload");
+                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.upload_to_library(cx))),
+                    )
+                    .child(
+                        icon_button("accounts-open-folder", IconName::FolderOpen, 34., true, cx)
+                            .tab_index(0)
+                            .tooltip({
+                                let tip = t(cx, "accounts-open-folder");
+                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                if !Services::get(cx).mock {
+                                    let d = skins_dir(cx);
+                                    let _ = std::fs::create_dir_all(&d);
+                                    cx.open_with_system(&d);
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("accounts-library-grid")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(div().grid().grid_cols(3).gap(px(8.)).children(tiles))
+                    .when(self.library.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-library-empty"))))
+                    .when(!capes.is_empty(), |d| d.child(section_label(t(cx, "accounts-capes"), &c)).child(div().flex().flex_wrap().gap(px(8.)).children(cape_tiles))),
+            )
+            .when(acc.is_some() && !is_ms && !Self::mock(cx), |d| d.child(banner(Tone::Info, t(cx, "accounts-offline-skin-note"), None, &c)))
+            .when_some(error, |d, e| d.child(banner(Tone::Danger, e, None, &c)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(activatable(
+                        button("accounts-discard", ButtonKind::Ghost, None, t(cx, "accounts-discard"), false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| {
+                            this.picked_skin = None;
+                            this.picked_cape = None;
+                            this.slim = None;
+                            cx.notify();
+                        },
+                    ))
+                    .child(div().flex_1())
+                    .child({
+                        let label = if self.applying { t(cx, "accounts-applying") } else { t(cx, "accounts-apply") };
+                        let b = button("accounts-apply", ButtonKind::Primary, Some(IconName::Check), label, false, cx).border_1().border_color(gpui_kit::transparent_black());
+                        if can_apply {
+                            activatable(b, cx, |this, _, cx| this.apply(cx)).into_any_element()
+                        } else {
+                            b.opacity(0.5).cursor_default().into_any_element()
+                        }
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_login(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let Some(flow) = &self.login else { return div().into_any_element() };
+        let steps = [LoginStep::Browser, LoginStep::XboxLive, LoginStep::Minecraft, LoginStep::Profile];
+        let cur = steps.iter().position(|s| *s == flow.step).unwrap_or(steps.len());
+        let i18n = cx.global::<I18n>();
+        let step_labels: Vec<String> = steps.iter().map(|s| i18n.message(&s.message())).collect();
+        let stepper = div().flex().items_center().gap(px(8.)).children(steps.iter().enumerate().flat_map(|(i, _)| {
+            let done = i < cur;
+            let active = i == cur;
+            let mut parts: Vec<AnyElement> = Vec::new();
+            if i > 0 {
+                parts.push(div().flex_1().h(px(2.)).rounded(px(1.)).bg(if i <= cur { c.accent } else { c.border }).into_any_element());
+            }
+            parts.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(22.))
+                            .rounded(px(11.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::BOLD)
+                            .bg(if done || active { c.accent } else { c.surface3 })
+                            .text_color(if done || active { c.accent_fg } else { c.muted })
+                            .map(|d| if done { d.child(icon(IconName::Check, 12., c.accent_fg)) } else { d.child((i + 1).to_string()) }),
+                    )
+                    .child(div().text_size(px(13.)).text_color(if active || done { c.text } else { c.muted }).child(step_labels[i].clone()))
+                    .into_any_element(),
+            );
+            parts
+        }));
+        let (status_title, status_body) = match flow.step {
+            LoginStep::Browser => (t(cx, "accounts-login-browser-title"), t(cx, "accounts-login-browser-body")),
+            LoginStep::XboxLive => (t(cx, "accounts-login-xbox-title"), t(cx, "accounts-login-xbox-body")),
+            LoginStep::Minecraft => (t(cx, "accounts-login-minecraft-title"), t(cx, "accounts-login-minecraft-body")),
+            LoginStep::Profile | LoginStep::Done => (t(cx, "accounts-login-profile-title"), t(cx, "accounts-login-profile-body")),
+        };
+        let url = flow.browser_url.clone();
+        let status: AnyElement = match &flow.error {
+            Some(err) => {
+                let i18n = cx.global::<I18n>();
+                let title: SharedString = i18n.message(&err.title).into();
+                let msg: SharedString = i18n.message(&err.message).into();
+                let link = err.actions.iter().find_map(|a| if let ErrorAction::OpenUrl(u) = a { Some(u.clone()) } else { None });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .p(px(16.))
+                    .rounded(px(12.))
+                    .bg(c.danger_soft)
+                    .border_1()
+                    .border_color(c.danger)
+                    .child(div().flex().items_center().gap(px(8.)).child(icon(IconName::CircleX, 16., c.danger)).child(div().font_weight(FontWeight::SEMIBOLD).child(title)))
+                    .child(div().text_color(c.text).child(msg))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(activatable(
+                                button("login-retry", ButtonKind::Secondary, Some(IconName::RotateCcw), t(cx, "accounts-login-retry"), true, cx),
+                                cx,
+                                |this, _, cx| {
+                                    if let Some(f) = this.login.take() {
+                                        f.cancel.cancel();
+                                    }
+                                    this.start_microsoft(cx);
+                                },
+                            ))
+                            .when_some(link, |d, u| {
+                                d.child(activatable(
+                                    button("login-help", ButtonKind::Ghost, Some(IconName::ExternalLink), t(cx, "accounts-login-help"), true, cx)
+                                        .border_1()
+                                        .border_color(gpui_kit::transparent_black()),
+                                    cx,
+                                    move |_, _, cx| cx.open_url(&u),
+                                ))
+                            }),
+                    )
+                    .into_any_element()
+            }
+            None => div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(16.))
+                .rounded(px(12.))
+                .bg(c.bg)
+                .border_1()
+                .border_color(c.border)
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .child(icon(IconName::LoaderCircle, 18., c.accent))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(status_title))
+                                .child(div().text_size(px(12.)).text_color(c.muted).child(status_body)),
+                        ),
+                )
+                .when_some(url, |d, u| {
+                    let (u1, u2) = (u.clone(), u);
+                    d.child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .pl(px(24.))
+                            .child(activatable(
+                                button("login-reopen", ButtonKind::Ghost, Some(IconName::ExternalLink), t(cx, "accounts-login-reopen"), true, cx)
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black()),
+                                cx,
+                                move |_, _, cx| cx.open_url(&u1),
+                            ))
+                            .child(activatable(
+                                button("login-copy", ButtonKind::Ghost, Some(IconName::Copy), t(cx, "accounts-login-copy"), true, cx)
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black()),
+                                cx,
+                                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(u2.clone())),
+                            )),
+                    )
+                })
+                .into_any_element(),
+        };
+        let device: Option<AnyElement> = flow.device.clone().map(|(code, uri)| {
+            let host = uri.trim_start_matches("https://").trim_start_matches("www.").to_owned();
+            let left = flow.expires_at.map(|e| e.saturating_duration_since(std::time::Instant::now()).as_secs()).unwrap_or(0);
+            let code2 = code.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .when_some(flow.qr.clone(), |d, q| d.child(qr_view(q, 104.)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().text_size(px(13.)).text_color(c.muted).child(ta(cx, "accounts-login-device", crate::args![("site", host)])))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(code))
+                                .child(
+                                    icon_button("login-copy-code", IconName::Copy, 30., true, cx)
+                                        .tab_index(0)
+                                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(code2.clone()))),
+                                ),
+                        )
+                        .child(div().text_size(px(12.)).text_color(c.subtle).child(ta(
+                            cx,
+                            "accounts-login-expires",
+                            crate::args![("time", format!("{}:{:02}", left / 60, left % 60))],
+                        ))),
+                )
+                .into_any_element()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .p(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().flex().items_center().justify_center().size(px(36.)).rounded(px(8.)).bg(c.accent_soft).child(icon(IconName::LogIn, 18., c.accent)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "accounts-login-title")))
+                            .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-login-subtitle"))),
+                    )
+                    .child(icon_button("login-close", IconName::X, 30., false, cx).tab_index(0).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+            )
+            .child(stepper)
+            .child(status)
+            .when_some(device, |d, dev| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().flex_1().h(px(1.)).bg(c.border))
+                        .child(div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "accounts-login-other-device")))
+                        .child(div().flex_1().h(px(1.)).bg(c.border)),
+                )
+                .child(dev)
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(c.border)
+                    .child(icon(IconName::ShieldCheck, 15., c.success))
+                    .child(div().flex_1().min_w_0().text_size(px(11.)).text_color(c.muted).child(t(cx, "accounts-login-note")))
+                    .child(activatable(button("login-cancel", ButtonKind::Secondary, None, t(cx, "action-cancel"), false, cx), cx, |this, _, cx| {
+                        this.close_modal(cx)
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_offline(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let name = self.offline_name.read(cx).value().to_string();
+        let valid = hermes_auth::is_valid_offline_name(name.trim());
+        let preview = (!name.trim().is_empty()).then(|| hermes_auth::offline_uuid(name.trim()).hyphenated().to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(22.))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "accounts-offline-title")))
+            .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-offline-policy")))
+            .child(Input::new(&self.offline_name))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(if valid || name.is_empty() { c.muted } else { c.danger })
+                    .child(icon(if valid { IconName::CircleCheck } else { IconName::Info }, 13., if valid { c.success } else { c.muted }))
+                    .child(t(cx, "accounts-offline-rule")),
+            )
+            .when_some(preview.filter(|_| valid), |d, u| d.child(div().text_size(px(11.)).text_color(c.subtle).child(ta(cx, "accounts-offline-uuid", crate::args![("uuid", u)]))))
+            .when_some(self.offline_error.clone(), |d, e| d.child(banner(Tone::Danger, e, None, &c)))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(10.))
+                    .child(activatable(button("offline-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx).border_1().border_color(gpui_kit::transparent_black()), cx, |this, _, cx| this.close_modal(cx)))
+                    .child({
+                        let b = button("offline-create", ButtonKind::Primary, Some(IconName::UserPlus), t(cx, "accounts-offline-create"), false, cx).border_1().border_color(gpui_kit::transparent_black());
+                        if valid { activatable(b, cx, |this, w, cx| this.add_offline(w, cx)).into_any_element() } else { b.opacity(0.5).cursor_default().into_any_element() }
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_confirm_remove(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let (accounts, _, _) = Self::accounts(cx);
+        let name = self.remove_target.as_ref().and_then(|id| accounts.iter().find(|a| &a.id == id)).map(|a| a.profile.name.clone()).unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(22.))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(ta(cx, "accounts-remove-title", crate::args![("name", name)])))
+            .child(div().text_color(c.muted).child(t(cx, "accounts-remove-body")))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(10.))
+                    .child(activatable(button("remove-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx).border_1().border_color(gpui_kit::transparent_black()), cx, |this, _, cx| this.close_modal(cx)))
+                    .child(activatable(
+                        button("remove-confirm", ButtonKind::Primary, Some(IconName::Trash), t(cx, "accounts-remove"), false, cx).bg(c.danger).border_1().border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| {
+                            if let Some(id) = this.remove_target.take() {
+                                if this.selected.as_deref() == Some(id.as_str()) {
+                                    this.selected = None;
+                                }
+                                AppModels::get(cx).accounts.update(cx, |s, cx| s.remove(&id, cx));
+                            }
+                            this.close_modal(cx);
+                        },
+                    )),
+            )
+            .into_any_element()
+    }
+}
+
+fn account_status(a: &AccountInfo, cx: &App) -> (SharedString, IconName, gpui_kit::Hsla) {
+    let c = colors(cx);
+    match (a.kind, a.status) {
+        (AccountKind::Offline, _) => (t(cx, "accounts-status-offline"), IconName::WifiOff, c.muted),
+        (_, AccountStatus::RequiresLogin) => (t(cx, "accounts-status-relogin"), IconName::TriangleAlert, c.warning),
+        (_, AccountStatus::NoGame) => (t(cx, "accounts-status-no-game"), IconName::CircleX, c.danger),
+        (_, AccountStatus::Ok) => {
+            let hours = a.token_expires_at.map(|e| (e - time::OffsetDateTime::now_utc()).whole_hours());
+            match hours {
+                Some(h) if h > 0 => (ta(cx, "accounts-status-renews", crate::args![("hours", h)]), IconName::CircleCheck, c.accent),
+                _ => (t(cx, "accounts-status-verified"), IconName::CircleCheck, c.accent),
+            }
+        }
+    }
+}
+
+impl Render for AccountsState {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = cx.global::<I18n>().locale();
+        if self.placeholder != Some(locale) {
+            self.placeholder = Some(locale);
+            let p = t(cx, "accounts-offline-placeholder");
+            self.offline_name.update(cx, |s, cx| s.set_placeholder(p, window, cx));
+        }
+        let accounts = self.render_accounts(cx);
+        let viewer = self.render_viewer(cx);
+        let library = self.render_library(cx);
+        let overlay: Option<AnyElement> = match self.modal {
+            Modal::None => None,
+            Modal::Microsoft => {
+                let body = self.render_login(cx);
+                Some(modal("accounts-login-modal", 540., body, cx, |this, _, cx| this.close_modal(cx)))
+            }
+            Modal::Offline => {
+                let body = self.render_offline(cx);
+                Some(modal("accounts-offline-modal", 440., body, cx, |this, _, cx| this.close_modal(cx)))
+            }
+            Modal::ConfirmRemove => {
+                let body = self.render_confirm_remove(cx);
+                Some(modal("accounts-remove-modal", 420., body, cx, |this, _, cx| this.close_modal(cx)))
+            }
+        };
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.modal != Modal::None {
+                    cx.stop_propagation();
+                    this.close_modal(cx);
+                }
+            }))
+            .child(accounts).child(viewer).child(library).when_some(overlay, |d, o| d.child(o))
+    }
+}

@@ -1,0 +1,395 @@
+# hermes-app screens — pt-BR
+# Nova instância, Descobrir, Ícone da instância, Contas e skins e as páginas de configurações globais.
+
+## Nova instância
+newinst-title = Nova instância
+newinst-sources = Origem
+newinst-source-custom = Personalizada
+newinst-source-import = Importar arquivo
+newinst-source-modrinth = Modrinth
+newinst-source-curseforge = CurseForge
+newinst-source-technic = Technic
+newinst-source-ftb = FTB
+newinst-name = Nome
+newinst-name-placeholder = Deixe vazio para usar o nome da versão
+newinst-icon-change = Alterar
+newinst-group = Grupo
+newinst-group-none = Sem grupo
+newinst-group-create = + Novo grupo…
+newinst-group-new-placeholder = Nome do grupo, Enter para criar
+newinst-sandbox = Perfil de sandbox
+newinst-sandbox-strict = Estrito
+newinst-sandbox-balanced = Equilibrado (recomendado)
+newinst-sandbox-off = Desligado (não recomendado)
+newinst-game-version = Versão do jogo
+newinst-filter-release = Releases
+newinst-filter-snapshot = Snapshots
+newinst-filter-beta = Beta
+newinst-filter-alpha = Alpha
+newinst-version-search = Buscar versão…
+newinst-version-loading = Carregando versões…
+newinst-version-empty = Nenhuma versão corresponde a estes filtros.
+newinst-mod-loader = Mod loader
+newinst-loader-none = Nenhum
+newinst-loader-version = Versão do loader
+newinst-loader-version-of = Versão do { $loader }
+newinst-loader-vanilla-note = Jogo vanilla, sem loader
+newinst-loader-loading = Carregando versões…
+newinst-loader-version-none = Nenhuma versão disponível
+newinst-loader-recommended = recomendada
+newinst-loader-latest = mais recente
+newinst-loader-unstable = instável
+newinst-java = Java
+newinst-java-auto = Java { $major } · automático
+newinst-java-detecting = Detectando…
+newinst-footer-shared = Os arquivos do jogo são baixados no primeiro lançamento. Bibliotecas e assets são compartilhados entre instâncias.
+newinst-footer-import = Os arquivos são baixados com verificação de hash; mods bloqueados são listados para download manual.
+newinst-create = Criar instância
+newinst-job-create = Criar { $name }
+newinst-import-drop = Solte um modpack aqui
+newinst-import-formats = .mrpack (Modrinth) ou .zip do CurseForge · exportações do Prism são detectadas
+newinst-import-choose = Escolher arquivo…
+newinst-import-dialog-title = Importar modpack
+newinst-import-filter = Modpacks
+newinst-import-reading = Lendo o modpack…
+newinst-import-unsupported = Exportações do Prism/MultiMC ainda não são suportadas. Exporte o pack como .mrpack.
+newinst-import-failed = Falha na importação
+newinst-import-io = Não foi possível ler o arquivo.
+newinst-import-internal = Erro interno ao importar. Tente novamente.
+newinst-format-mrpack = Modpack do Modrinth
+newinst-format-curseforge = Modpack do CurseForge
+newinst-format-prism = Exportação do Prism/MultiMC
+newinst-plan-downloads = Arquivos a baixar
+newinst-plan-overrides = Arquivos incluídos
+newinst-plan-manual = Downloads manuais
+newinst-plan-size = Tamanho do download
+newinst-plan-manual-note = { $count ->
+    [one] 1 arquivo precisa ser baixado manualmente (bloqueado pelo autor para launchers de terceiros).
+   *[other] { $count } arquivos precisam ser baixados manualmente (bloqueados pelos autores para launchers de terceiros).
+}
+
+## Descobrir
+discover-type-modpacks = Modpacks
+discover-type-mods = Mods
+discover-type-resourcepacks = Resource packs
+discover-type-shaders = Shaders
+discover-type-datapacks = Data packs
+discover-search-placeholder = Buscar no { $platform }
+discover-sort = Ordenar:
+discover-sort-relevance = Relevância
+discover-sort-downloads = Downloads
+discover-sort-follows = Seguidores
+discover-sort-newest = Mais novos
+discover-sort-updated = Atualizados recentemente
+discover-results = { $count ->
+    [one] 1 resultado compatível
+   *[other] { $count } resultados compatíveis
+}
+discover-context-title = Instalando em
+discover-context-meta = { $loader } · { $version } · filtros travados
+discover-context-clear = Trocar instância
+discover-filter-version = Versão do jogo
+discover-filter-loader = Loader
+discover-filter-any = Qualquer
+discover-filter-categories = Categorias
+discover-filter-environment = Ambiente
+discover-env-client = Cliente
+discover-hide-installed = Ocultar já instalados
+discover-show-more = Mostrar mais
+discover-show-less = Mostrar menos
+discover-by = por { $author }
+discover-tag-microphone = Pede microfone
+discover-install = Instalar
+discover-retry = Tentar de novo
+discover-installed = Instalado
+discover-queued = Na fila…
+discover-downloading = Baixando… { $percent }%
+discover-install-unsupported = A instalação a partir desta plataforma ainda não é suportada.
+discover-install-failed = Falha na instalação
+discover-no-instances = Crie uma instância primeiro
+discover-job-install = Instalar { $name }
+discover-job-files = { $count ->
+    [one] 1 arquivo (com dependências)
+   *[other] { $count } arquivos (com dependências)
+}
+discover-error-no-compatible = Nenhuma versão de { $project } é compatível com esta instância.
+discover-error-no-hash = { $project } não tem arquivo com hash publicado; não foi instalado.
+discover-error-unsupported = Este tipo de conteúdo não pode ser instalado em uma instância.
+discover-error-bad-file = O nome de arquivo "{ $file }" não é seguro; não foi instalado.
+discover-curseforge-disabled = O CurseForge precisa de uma chave de API. Defina HERMES_CURSEFORGE_API_KEY e reinicie o Hermes para buscar no CurseForge.
+discover-curseforge-no-key = CurseForge desativado (sem chave de API)
+discover-empty = Nada encontrado. Tente outras palavras ou menos filtros.
+discover-load-more = Carregar mais
+discover-loading = Carregando…
+discover-ago-today = hoje
+discover-ago-days = { $count ->
+    [one] 1 dia
+   *[other] { $count } dias
+}
+discover-ago-weeks = { $count ->
+    [one] 1 semana
+   *[other] { $count } semanas
+}
+discover-ago-months = { $count ->
+    [one] 1 mês
+   *[other] { $count } meses
+}
+discover-downloads = downloads
+discover-detail-unavailable = Os detalhes do projeto ainda não estão disponíveis para esta plataforma.
+discover-link-page = Página do projeto
+discover-link-source = Código-fonte
+discover-link-issues = Problemas
+discover-link-wiki = Wiki
+discover-versions = Versões
+discover-versions-empty = Nenhuma versão compatível.
+discover-channel-release = Release
+discover-channel-beta = Beta
+discover-channel-alpha = Alpha
+
+## Ícone da instância
+icon-picker-title = Ícone da instância
+icon-picker-preview = Pré-visualização
+icon-picker-tab-all = Todos
+icon-picker-tab-default = Padrão
+icon-picker-tab-packs = Modpacks
+icon-picker-tab-mine = Meus ícones
+icon-picker-search = Buscar ícone
+icon-picker-section-packs = Ícones de modpacks
+icon-picker-section-default = Padrão do Hermes
+icon-picker-section-mine = Meus ícones
+icon-picker-packs-note = Salvos automaticamente ao instalar
+icon-picker-manage = Abrir pasta
+icon-picker-mine-empty = Nenhum ícone personalizado ainda. Solte uma imagem ou escolha um arquivo.
+icon-picker-drop = Arraste uma imagem aqui
+icon-picker-formats = PNG, JPG, WebP ou GIF (até { $mb } MB). Recorte quadrado, salvo em { $size }×{ $size }.
+icon-picker-choose = Escolher arquivo…
+icon-picker-importing = Importando…
+icon-picker-dialog-title = Escolher um ícone
+icon-picker-filter = Imagens
+icon-picker-restore = Restaurar ícone do modpack
+icon-picker-apply = Aplicar
+icon-builtin-grass = Grama
+icon-builtin-forest = Floresta
+icon-builtin-stone = Pedra
+icon-builtin-ore = Minério
+icon-builtin-tnt = TNT
+icon-builtin-gear = Engrenagem
+icon-builtin-swords = Espadas
+icon-builtin-castle = Castelo
+
+## Contas e skins
+accounts-title = Contas
+accounts-active = ATIVA
+accounts-empty = Nenhuma conta ainda.
+accounts-unavailable = Não foi possível abrir o registro de contas. Verifique os logs.
+accounts-select = Selecione uma conta.
+accounts-add-microsoft = Adicionar conta Microsoft
+accounts-add-offline = Criar conta offline
+accounts-microsoft-unavailable-hint = O login Microsoft não está configurado nesta versão.
+accounts-token-note = Tokens guardados no cofre de credenciais do sistema. O jogo recebe apenas o token de sessão.
+accounts-remove = Remover conta
+accounts-remove-title = Remover { $name }?
+accounts-remove-body = A conta e seus tokens salvos são removidos deste computador. Você pode entrar de novo a qualquer momento.
+accounts-status-offline = Offline · UUID local
+accounts-status-verified = Microsoft · jogo verificado
+accounts-status-renews = { $hours ->
+    [one] Microsoft · renova em 1 h
+   *[other] Microsoft · renova em { $hours } h
+}
+accounts-status-relogin = Entre novamente
+accounts-status-no-game = Jogo não adquirido
+accounts-variant-classic = Clássico · 4px
+accounts-variant-slim = Slim · 3px
+accounts-second-layer = 2ª camada
+accounts-front = Frente
+accounts-back = Costas
+accounts-cape = Capa
+accounts-library = Biblioteca de skins
+accounts-library-empty = Sua biblioteca está vazia. Envie uma skin PNG (64×64).
+accounts-upload = Adicionar skin à biblioteca
+accounts-open-folder = Abrir pasta de skins
+accounts-skin-dialog-title = Escolher uma skin
+accounts-skin-filter = Skins PNG
+accounts-capes = Capas
+accounts-cape-none = Nenhuma
+accounts-offline-skin-note = Contas offline não podem trocar a skin nos servidores do Minecraft.
+accounts-discard = Descartar
+accounts-apply = Aplicar na conta
+accounts-applying = Aplicando…
+accounts-login-title = Adicionar conta Microsoft
+accounts-login-subtitle = Login oficial da Microsoft · o Hermes nunca vê sua senha
+accounts-login-browser-title = Aguardando o navegador…
+accounts-login-browser-body = Conclua o login na página da Microsoft que abriu no seu navegador.
+accounts-login-xbox-title = Autenticando com Xbox Live…
+accounts-login-xbox-body = Você concluiu o login no navegador. Obtendo token XSTS para Minecraft.
+accounts-login-minecraft-title = Entrando no Minecraft…
+accounts-login-minecraft-body = Trocando o token do Xbox e verificando a posse do jogo.
+accounts-login-profile-title = Lendo seu perfil…
+accounts-login-profile-body = Obtendo nome do jogador, UUID e skins.
+accounts-login-reopen = Abrir navegador novamente
+accounts-login-copy = Copiar link
+accounts-login-other-device = ou entre por outro dispositivo
+accounts-login-device = Acesse { $site } e digite o código:
+accounts-login-expires = O código expira em { $time }
+accounts-login-note = Tokens ficam cifrados no cofre de credenciais. O jogo recebe apenas o token de sessão.
+accounts-login-retry = Tentar novamente
+accounts-login-help = Saiba mais
+accounts-offline-title = Criar conta offline
+accounts-offline-policy = Contas offline jogam no modo um jogador e em servidores offline. Exigem uma conta Microsoft que possua o Minecraft neste computador.
+accounts-offline-placeholder = Nome do jogador
+accounts-offline-rule = 3 a 16 caracteres: letras, números e _
+accounts-offline-uuid = UUID offline: { $uuid }
+accounts-offline-create = Criar conta
+
+## Configurações — Java e memória
+settings-java-subtitle = Padrões herdados por todas as instâncias. Cada instância pode sobrescrevê-los.
+settings-java-installs = Instalações do Java
+settings-java-installs-desc = { $count ->
+    [one] 1 instalação detectada. As instâncias escolhem a mais compatível automaticamente.
+   *[other] { $count } instalações detectadas. As instâncias escolhem a mais compatível automaticamente.
+}
+settings-java-detecting = Detectando instalações do Java…
+settings-java-none = Nenhuma instalação do Java encontrada. O Hermes baixa o runtime certo quando você jogar.
+settings-java-detect = Detectar novamente
+settings-java-managed-tag = Gerenciado pelo Hermes
+settings-java-managed = Runtimes gerenciados
+settings-java-managed-desc = Baixados pelo Hermes na pasta de dados.
+settings-java-memory = Memória
+settings-java-ram = Memória do sistema: { $ram }
+settings-java-ram-unknown = Memória do sistema desconhecida
+settings-java-min = Mínima (-Xms)
+settings-java-min-desc = Heap reservado ao iniciar.
+settings-java-max = Máxima (-Xmx)
+settings-java-max-desc = Limite superior do heap da JVM.
+settings-java-recommended = Recomendado para este computador: { $min } – { $max }
+settings-java-apply-recommended = Aplicar recomendação
+settings-java-gc = Coletor de lixo
+settings-java-gc-desc = Presets testados por versão do Java. Flags inválidas são bloqueadas antes do lançamento.
+settings-java-gc-g1 = G1GC
+settings-java-gc-g1-desc = Padrão, estável
+settings-java-gc-zgc = ZGC Geracional
+settings-java-gc-zgc-desc = Java 21+, pausas mínimas
+settings-java-gc-shenandoah = Shenandoah
+settings-java-gc-shenandoah-desc = Baixa latência
+settings-java-gc-custom = Personalizado
+settings-java-gc-custom-desc = Somente flags manuais
+settings-java-args = Argumentos extras da JVM
+settings-java-args-desc = Adicionados após o preset, separados por espaço. Salvos ao pressionar Enter ou sair do campo.
+settings-java-args-placeholder = -XX:+UseStringDeduplication
+
+## Configurações — Sandbox padrão
+settings-sandbox-subtitle = Aplicado a novas instâncias. Cada instância pode mudar seu perfil e permissões.
+settings-sandbox-profile = Perfil de isolamento
+settings-sandbox-profile-desc = Define as permissões abaixo.
+settings-sandbox-strict = Estrito
+settings-sandbox-strict-desc = Sem rede fora da lista de servidores, sem links ou área de transferência, sem pacotes de servidor.
+settings-sandbox-balanced = Equilibrado
+settings-sandbox-balanced-desc = Rede liberada; links, área de transferência e pacotes de servidor pedem confirmação. Recomendado.
+settings-sandbox-off = Desligado
+settings-sandbox-off-desc = O jogo roda com as mesmas permissões que você. Não recomendado.
+settings-sandbox-off-warning = Com o sandbox desligado, um mod malicioso pode ler seus arquivos e dados do navegador.
+settings-sandbox-permissions = Permissões
+settings-sandbox-permissions-desc = Aplicadas pelo sistema operacional, não pelo jogo.
+settings-sandbox-perm-network = Rede
+settings-sandbox-perm-network-desc = Conexões que o jogo pode abrir.
+settings-sandbox-perm-microphone = Microfone
+settings-sandbox-perm-microphone-desc = Necessário apenas para mods de voz.
+settings-sandbox-perm-packs = Pacotes de recursos de servidores
+settings-sandbox-perm-packs-desc = Baixados pelo jogo ao entrar em servidores.
+settings-sandbox-perm-clipboard = Área de transferência
+settings-sandbox-perm-clipboard-desc = Mediada pelo Hermes.
+settings-sandbox-perm-links = Abrir links e arquivos
+settings-sandbox-perm-links-desc = O jogo pede ao Hermes; você confirma antes de abrir.
+settings-sandbox-perm-processes = Processos filhos
+settings-sandbox-perm-processes-desc = Mods não podem iniciar outros programas.
+settings-sandbox-allow = Permitido
+settings-sandbox-ask = Perguntar
+settings-sandbox-deny = Bloqueado
+settings-sandbox-network-all = Liberada
+settings-sandbox-network-list = Somente lista de servidores
+settings-sandbox-network-blocked = Bloqueada
+
+## Configurações — Downloads e armazenamento
+settings-downloads-subtitle = Downloads paralelos, onde o Hermes guarda seus dados e o cache.
+settings-downloads-network = Downloads
+settings-downloads-parallel = Downloads paralelos
+settings-downloads-parallel-desc = Total de arquivos baixados ao mesmo tempo.
+settings-downloads-per-host = Por servidor
+settings-downloads-per-host-desc = Downloads simultâneos do mesmo host.
+settings-downloads-folders = Pastas
+settings-downloads-folders-desc = Instâncias, bibliotecas, assets e Java ficam na pasta de dados.
+settings-downloads-custom-root = A pasta de dados está definida por HERMES_DATA_DIR.
+settings-downloads-data = Pasta de dados
+settings-downloads-config = Configuração
+settings-downloads-cache-dir = Cache
+settings-downloads-open = Abrir
+settings-downloads-cache = Cache
+settings-downloads-cache-desc = Imagens, respostas de API e modpacks baixados. Pode ser limpo com segurança.
+settings-downloads-cache-size = Tamanho do cache: { $size }
+settings-downloads-measuring = medindo…
+settings-downloads-clear = Limpar cache
+settings-downloads-clearing = Limpando…
+settings-mock-note = Modo de demonstração: nada é gravado em disco.
+
+## Configurações — Contas e serviços
+settings-services-subtitle = Quais serviços estão disponíveis nesta versão. Chaves e tokens nunca são exibidos.
+settings-services-accounts = Contas
+settings-services-microsoft = Login Microsoft
+settings-services-microsoft-on = Configurado (client ID presente).
+settings-services-microsoft-off = Não configurado nesta versão (HERMES_MSA_CLIENT_ID).
+settings-services-saved = Contas salvas
+settings-services-saved-desc = { $count ->
+    [one] 1 conta neste computador
+   *[other] { $count } contas neste computador
+}
+settings-services-manage = Gerenciar contas
+settings-services-platforms = Plataformas de conteúdo
+settings-services-platforms-desc = Usadas pelo Descobrir, pela importação de modpacks e pela verificação de atualizações.
+settings-services-modrinth = API pública, não precisa de chave.
+settings-services-curseforge-on = Chave de API configurada.
+settings-services-curseforge-off = Precisa de uma chave de API (HERMES_CURSEFORGE_API_KEY).
+settings-services-technic = API pública, somente modpacks.
+settings-services-ftb = Somente leitura e experimental.
+settings-services-available = Disponível
+settings-services-unavailable = Indisponível
+settings-services-key-set = Chave definida
+settings-services-key-missing = Sem chave
+settings-services-experimental = Experimental
+
+## Configurações — Atalhos
+settings-shortcuts-subtitle = Atalhos de teclado disponíveis em todo o Hermes.
+settings-shortcuts-global = Globais
+settings-shortcut-palette = Paleta de comandos
+settings-shortcut-new-instance = Nova instância
+settings-shortcut-settings = Configurações
+settings-shortcut-back = Voltar
+settings-shortcut-forward = Avançar
+settings-shortcut-escape = Fechar diálogo / limpar seleção
+settings-shortcut-tab = Mover o foco para o próximo controle
+settings-shortcut-activate = Ativar o controle focado
+
+## Configurações — Avançado
+settings-advanced-subtitle = Diagnóstico para solução de problemas.
+settings-advanced-diagnostics = Diagnóstico
+settings-advanced-log-level = Nível de log
+settings-advanced-log-level-desc = Definido pela variável de ambiente RUST_LOG antes de iniciar o Hermes.
+settings-advanced-logs = Pasta de logs
+settings-advanced-logs-desc = { $path }
+settings-advanced-open-logs = Abrir pasta de logs
+settings-advanced-env = Variáveis de ambiente
+settings-advanced-env-desc = Lidas na inicialização (também de um arquivo .env ao lado do executável).
+
+## Configurações — Sobre
+settings-about-version = Versão { $version }
+settings-about-license = Licença
+settings-about-license-desc = Software livre sob a Apache License 2.0.
+settings-about-third-party = Componentes de terceiros
+settings-about-third-party-desc = GPUI Kit (Apache-2.0), ícones Lucide (ISC), fontes Inter e JetBrains Mono (SIL OFL 1.1) e outras crates Rust permissivas.
+settings-about-links = Links
+settings-about-link-license = Apache License 2.0
+settings-about-link-lucide = Licença dos ícones Lucide
+settings-about-link-inter = Licença da fonte Inter
+settings-about-link-gpui = GPUI Kit
+settings-about-trademark = Marcas registradas
+settings-about-trademark-body = NÃO É UM PRODUTO OFICIAL DO MINECRAFT. NÃO É APROVADO NEM ASSOCIADO À MOJANG OU À MICROSOFT. Minecraft é uma marca registrada da Mojang AB.
+settings-about-name-notice = O nome e o logotipo "Hermes Client" não são cobertos pela licença do software.

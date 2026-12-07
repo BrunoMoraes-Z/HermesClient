@@ -143,8 +143,16 @@ pub fn keycap(label: impl Into<SharedString>, c: &Palette) -> Div {
         .child(label.into())
 }
 
-/// Instance art: gradient square with a white glyph.
+/// Instance art: the icon image when there is one, else a gradient square with a white glyph.
 pub fn art(a: &InstanceArt, size: f32, radius: f32) -> Div {
+    if let Some(path) = &a.image {
+        return div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px(radius))
+            .overflow_hidden()
+            .child(gpui_kit::img(path.clone()).size(px(size)).rounded(px(radius)));
+    }
     div()
         .flex()
         .flex_none()
@@ -189,5 +197,140 @@ pub fn under_construction(title: impl Into<SharedString>, body: impl Into<Shared
         )
         .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(div().text_color(c.muted).child(body.into()))
+        .into_any_element()
+}
+
+/// Page with a title and the "under construction" body (placeholder screens).
+pub fn placeholder_page(title_id: &str, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    div()
+        .flex()
+        .flex_col()
+        .px(px(28.))
+        .py(px(24.))
+        .child(
+            div()
+                .text_size(px(24.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(c.text)
+                .child(crate::i18n::t(cx, title_id)),
+        )
+        .child(under_construction(
+            crate::i18n::t(cx, "under-construction-title"),
+            crate::i18n::t(cx, "under-construction-body"),
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// Modal shell (scrim + card + close) around the "under construction" body (placeholder modals).
+pub fn placeholder_modal(
+    _app: &mut crate::app::HermesApp,
+    title_id: &str,
+    cx: &mut gpui_kit::Context<crate::app::HermesApp>,
+) -> AnyElement {
+    use gpui_kit::StatefulInteractiveElement as _;
+    let c = colors(cx);
+    div()
+        .id("placeholder-modal-scrim")
+        .absolute()
+        .inset_0()
+        .bg(c.overlay)
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+        .child(
+            div()
+                .id("placeholder-modal")
+                .occlude()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .flex()
+                .flex_col()
+                .w(px(640.))
+                .rounded(px(14.))
+                .bg(c.surface)
+                .border_1()
+                .border_color(c.border_strong)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(20.))
+                        .py(px(16.))
+                        .border_b_1()
+                        .border_color(c.border)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(crate::i18n::t(cx, title_id)),
+                        )
+                        .child(
+                            icon_button("placeholder-modal-close", IconName::X, 30., false, cx)
+                                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                        ),
+                )
+                .child(under_construction(
+                    crate::i18n::t(cx, "under-construction-title"),
+                    crate::i18n::t(cx, "under-construction-body"),
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
+/// Settings page body placeholder: title + "under construction" (no page padding).
+pub fn placeholder_body(title_id: &str, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(crate::i18n::t(cx, title_id)))
+        .child(under_construction(
+            crate::i18n::t(cx, "under-construction-title"),
+            crate::i18n::t(cx, "under-construction-body"),
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// Segmented control whose callback gets the selected index (usable from any view).
+pub fn segmented_entity(
+    id: &'static str,
+    options: Vec<(SharedString, bool)>,
+    cx: &App,
+    on_select: impl Fn(usize, &mut App) + 'static,
+) -> AnyElement {
+    use gpui_kit::StatefulInteractiveElement as _;
+    let c = colors(cx);
+    let on_select = std::rc::Rc::new(on_select);
+    div()
+        .flex()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded(px(8.))
+        .bg(c.surface)
+        .border_1()
+        .border_color(c.border)
+        .children(options.into_iter().enumerate().map(|(i, (label, active))| {
+            let f = on_select.clone();
+            div()
+                .id((id, i))
+                .flex_1()
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .when(active, |d| d.bg(c.surface3).font_weight(FontWeight::SEMIBOLD).text_color(c.text))
+                .when(!active, |d| d.text_color(c.muted).hover(move |st| st.text_color(c.text)))
+                .child(label)
+                .on_click(move |_, _, cx| f(i, cx))
+        }))
         .into_any_element()
 }

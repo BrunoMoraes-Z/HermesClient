@@ -186,3 +186,323 @@ window-minimize = Minimizar
 window-maximize = Maximizar
 window-restore = Restaurar
 window-close = Fechar
+
+## Common actions (services layer)
+action-undo = Desfazer
+action-play-offline = Jogar offline
+action-edit = Editar
+action-duplicate = Duplicar
+action-move-to-group = Mover para grupo
+action-open-folder = Abrir pasta
+action-delete = Excluir
+action-stop-instance = Parar instância
+action-preparing = Preparando…
+action-join-server = Entrar no servidor
+breadcrumb-accounts = Contas e skins
+palette-play-instance = Jogar { $name }
+instance-copy-name = { $name } (cópia)
+
+## Errors and notifications
+error-title-generic = Algo deu errado
+error-internal = Ocorreu um erro interno. Copie os detalhes e relate se continuar acontecendo.
+toast-instance-duplicated = “{ $name }” criada.
+toast-instance-deleted = “{ $name }” foi para a lixeira.
+toast-content-removed = { $count ->
+    [one] { $count } arquivo foi para a lixeira.
+   *[other] { $count } arquivos foram para a lixeira.
+}
+toast-updates-found = { $count ->
+    [0] Tudo atualizado.
+    [one] { $count } atualização disponível.
+   *[other] { $count } atualizações disponíveis.
+}
+
+## Jobs
+job-launch = Preparando { $name }
+job-cancelled = Cancelado.
+job-check-updates = Verificando atualizações · { $name }
+job-update-content = Atualizando { $name }
+stage-preparing = Preparando
+stage-resolving-version = Resolvendo versão
+stage-downloading-libraries = Baixando bibliotecas
+stage-downloading-assets = Baixando assets
+stage-downloading-client = Baixando o jogo
+stage-installing-loader = Instalando o mod loader
+stage-installing-java = Instalando o Java
+stage-extracting-natives = Extraindo nativos
+stage-verifying-files = Verificando arquivos
+stage-scanning-content = Verificando conteúdo
+stage-downloading-content = Baixando conteúdo
+stage-launching = Iniciando
+tasks-active = { $count ->
+    [0] Nada em andamento
+    [one] { $count } ativa
+   *[other] { $count } ativas
+}
+tasks-empty = Nenhuma tarefa ainda.
+tasks-clear-finished = Limpar concluídas
+tasks-queued = Aguardando
+tasks-retrying = Tentando de novo (tentativa { $attempt })
+tasks-paused = Pausada
+tasks-cancelled = Cancelada
+tasks-failed = Falha: { $title }
+
+## Library (real data)
+library-ungrouped = Sem grupo
+library-loading = Carregando…
+library-broken = { $count ->
+    [one] { $count } instância não pôde ser lida (instance.toml inválido).
+   *[other] { $count } instâncias não puderam ser lidas (instance.toml inválido).
+}
+library-empty-title = Sua biblioteca está vazia
+library-empty-body = Crie uma instância, importe um arquivo de modpack ou explore modpacks.
+library-explore-modpacks = Explorar modpacks
+
+## Instance page (real data)
+instance-locked-running = A instância está em execução: conteúdo, controles e servidores ficam somente leitura até ela fechar.
+instance-read-only = Somente leitura
+content-loading = Carregando conteúdo…
+content-empty = Nada aqui ainda. Adicione arquivos ou busque conteúdo.
+content-status-pending = Pendente
+batch-enable = Habilitar
+
+## Servers tab
+action-change = Alterar
+action-save = Salvar
+servers-title = Lista de servidores
+servers-synced = Sincronizado com servers.dat do jogo
+servers-refresh = Atualizar status
+servers-add = Adicionar servidor
+servers-edit = Editar servidor
+servers-empty = Nenhum servidor ainda. Adicione um para entrar direto pelo launcher.
+servers-join = Entrar
+servers-offline = Offline
+servers-pinging = Verificando…
+servers-auto-join-tag = Entrada automática
+servers-version-protocol = Java { $version } · protocolo { $protocol }
+servers-field-name = Nome
+servers-field-address = Endereço
+servers-address-hint = Porta opcional (padrão 25565). SRV records são resolvidos.
+servers-field-textures = Pacotes de recursos do servidor
+servers-textures-prompt = Perguntar
+servers-textures-enabled = Permitir
+servers-textures-disabled = Bloquear
+servers-auto-join = Entrar automaticamente ao jogar
+servers-auto-join-desc = Usa Quick Play (1.20+) ou --server em versões antigas
+servers-policy-list = Política de rede do sandbox: “Somente servidores desta lista”. Endereços fora da lista são bloqueados durante a sessão.
+servers-policy-all = Política de rede do sandbox: rede liberada. Servidores fora desta lista podem ser acessados.
+servers-policy-blocked = Política de rede do sandbox: sem rede. Só o modo um jogador funciona.
+
+## Controls tab
+key-action-forward = Andar para frente
+key-action-left = Andar para a esquerda
+key-action-back = Andar para trás
+key-action-right = Andar para a direita
+key-action-jump = Pular
+key-action-sneak = Agachar
+key-action-sprint = Correr
+key-action-attack = Atacar/Destruir
+key-action-use = Usar item/Colocar bloco
+key-action-pickItem = Escolher bloco
+key-action-spectatorHotbar = Ações de espectador
+key-action-drop = Soltar item
+key-action-inventory = Abrir/fechar inventário
+key-action-swapHands = Trocar item de mão
+key-action-swapOffhand = Trocar item de mão
+key-action-hotbar-1 = Espaço 1 da barra
+key-action-hotbar-2 = Espaço 2 da barra
+key-action-hotbar-3 = Espaço 3 da barra
+key-action-hotbar-4 = Espaço 4 da barra
+key-action-hotbar-5 = Espaço 5 da barra
+key-action-hotbar-6 = Espaço 6 da barra
+key-action-hotbar-7 = Espaço 7 da barra
+key-action-hotbar-8 = Espaço 8 da barra
+key-action-hotbar-9 = Espaço 9 da barra
+key-action-repeatRecipeOrTrade = Repetir última receita ou troca
+key-action-chat = Abrir chat
+key-action-playerlist = Listar jogadores
+key-action-command = Abrir comando
+key-action-socialInteractions = Interações sociais
+key-action-otherPlayers = Outros jogadores
+key-action-friends = Amigos
+key-action-quickActions = Ações rápidas
+key-action-streamStartStop = Iniciar/parar transmissão
+key-action-streamPauseUnpause = Pausar/retomar transmissão
+key-action-streamCommercial = Exibir comerciais
+key-action-streamToggleMic = Falar/silenciar
+key-action-toggleGui = Alternar HUD
+key-action-debug-overlay = Tela de depuração
+key-action-debug-modifier = Modificador de depuração
+key-action-debug-reloadChunk = Recarregar chunks
+key-action-debug-showHitboxes = Mostrar hitboxes
+key-action-debug-showChunkBorders = Mostrar bordas de chunk
+key-action-debug-copyLocation = Copiar localização
+key-action-debug-crash = Travar o jogo
+key-action-saveToolbarActivator = Salvar barra de atalhos
+key-action-loadToolbarActivator = Carregar barra de atalhos
+key-action-fog = Alternar neblina
+key-action-screenshot = Capturar tela
+key-action-togglePerspective = Alternar perspectiva
+key-action-smoothCamera = Alternar câmera cinematográfica
+key-action-fullscreen = Alternar tela cheia
+key-action-spectatorOutlines = Destacar jogadores (espectadores)
+key-action-advancements = Progressos
+key-action-toggleSpectatorShaderEffects = Alternar efeitos de shader do espectador
+key-unbound = Sem tecla
+key-mouse-left = Clique esquerdo
+key-mouse-right = Clique direito
+key-mouse-middle = Clique do meio
+key-mouse-button = Mouse { $n }
+key-space = Espaço
+key-left-shift = Shift Esq.
+key-right-shift = Shift Dir.
+key-left-control = Ctrl Esq.
+key-right-control = Ctrl Dir.
+key-left-alt = Alt Esq.
+key-right-alt = Alt Dir.
+controls-categories = Categorias
+controls-category-mods = Mods
+controls-search-placeholder = Buscar ação ou tecla
+controls-format-named = options.txt · formato 1.13+
+controls-format-legacy = options.txt · formato antigo (LWJGL 2)
+controls-restore-defaults = Restaurar padrões
+controls-default = Padrão
+controls-default-is = Padrão: { $key }
+controls-press-key = Pressione uma tecla…
+controls-capture-hint = Esc cancela · Backspace limpa
+controls-empty = Nenhum atalho aqui.
+controls-footer = Alterações são gravadas no options.txt quando o jogo está fechado. Linhas desconhecidas e keybinds de mods são preservadas.
+controls-conflict = Conflito: “{ $key }” é usada por { $actions }.{ $count ->
+    [one] {""}
+   *[other] {" "}({ $count } conflitos)
+}
+controls-pending = { $count ->
+    [one] { $count } alteração pendente: aplicada quando o jogo fechar (ou quando ele criar o options.txt).
+   *[other] { $count } alterações pendentes: aplicadas quando o jogo fechar (ou quando ele criar o options.txt).
+}
+
+## Logs tab
+logs-filter-placeholder = Filtrar log
+logs-current-session = Sessão atual · { $time }
+logs-last-session = Última sessão · { $time }
+logs-no-session = Nenhuma sessão ainda
+logs-live = Sessão ao vivo
+logs-history = Sessões anteriores
+logs-refresh-history = Atualizar lista
+logs-follow = Acompanhar o fim
+logs-copy = Copiar linhas visíveis
+logs-open-folder = Abrir pasta de logs
+logs-empty = Inicie o jogo para ver a saída aqui, ou escolha uma sessão anterior.
+logs-compressed = Este log está compactado (.log.gz). Abra a pasta de logs para lê-lo.
+logs-simulated = Sessão simulada: o pipeline de lançamento ainda não está conectado, nenhum processo do jogo foi iniciado.
+logs-running-pid = Em execução · PID { $pid }
+logs-not-running = Parado
+logs-line-count = { $count ->
+    [one] { $count } linha
+   *[other] { $count } linhas
+}
+logs-sandbox-events = { $count ->
+    [one] { $count } evento do sandbox nesta sessão
+   *[other] { $count } eventos do sandbox nesta sessão
+}
+
+## Instance settings
+settings-override-global = Sobrescrever global
+inst-settings-general = Geral
+inst-settings-java = Java e memória
+inst-settings-sandbox = Sandbox e rede
+inst-settings-read-only = Esta instância foi criada por uma versão mais nova do Hermes: as configurações são somente leitura.
+inst-settings-general-desc = Nome, grupo, ícone e notas da instância.
+inst-settings-name = Nome
+inst-settings-group = Grupo
+inst-settings-notes = Notas
+inst-settings-created = Criada em { $date }
+java-install-title = Instalação do Java
+java-managed-title = Automático (Java { $major } gerenciado pelo Hermes)
+java-managed-desc = Baixa e atualiza o runtime certo quando necessário.
+java-recommended = Recomendado
+java-detect = Detectar novamente
+java-detecting = Detectando…
+java-browse = Procurar executável…
+memory-title = Memória
+memory-min = Mínima (-Xms)
+memory-max = Máxima (-Xmx)
+memory-apply-recommendation = Aplicar recomendação
+gc-title = Coletor de lixo e desempenho
+gc-desc = Presets testados por versão do Java. Flags inválidas para a JVM selecionada são bloqueadas antes do lançamento.
+gc-g1 = G1GC
+gc-g1-desc = Padrão, estável
+gc-zgc = ZGC Geracional
+gc-zgc-desc = Java 21+, pausas mínimas
+gc-shenandoah = Shenandoah
+gc-shenandoah-desc = Baixa latência
+gc-custom = Personalizado
+gc-custom-desc = Somente flags manuais
+args-title = Argumentos personalizados
+args-desc = Adicionados após o preset. Um argumento por linha ou separados por espaço.
+args-global = Argumentos globais (aplicados antes): { $args }
+args-line-error = Linha { $line }: { $message }
+args-check = Verificar com o Java selecionado
+env-title = Variáveis de ambiente
+env-add = Adicionar variável
+sandbox-status-on = Esta instância roda isolada
+sandbox-status-off = Esta instância roda sem isolamento
+sandbox-tech-windows = Windows AppContainer + Job Object
+sandbox-tech-unix = bubblewrap / Landlock (Linux) · App Sandbox (macOS)
+advisory-title = Vulnerabilidade conhecida no Minecraft { $version }: Minecraft2Shell
+advisory-body = Fontes manipuladas em pacotes de recursos podem executar código nativo. Mantenha os pacotes de servidores desativados; o sandbox contém o restante.
+advisory-action = Desativar pacotes de servidores
+toast-server-packs-disabled = Pacotes de recursos de servidores desativados nesta instância.
+sandbox-profile-title = Perfil de isolamento
+sandbox-profile-desc = Define os padrões abaixo. Você pode ajustar permissões individuais.
+sandbox-profile-strict-desc = Sem rede fora da lista, sem links/clipboard, sem pacotes de servidor, nenhuma pasta extra.
+sandbox-profile-balanced-desc = Rede liberada para servidores; links e clipboard pedem confirmação. Recomendado.
+sandbox-profile-off-desc = O jogo roda com as mesmas permissões que você. Não recomendado.
+sandbox-off-confirm = Sem o sandbox, mods podem ler seus arquivos, navegadores e credenciais. Desligar mesmo assim?
+sandbox-off-ok = Desligar
+perm-title = Permissões
+perm-desc = Aplicadas pelo sistema operacional, não pelo jogo.
+perm-files = Arquivos
+perm-files-desc = Somente a pasta da instância (leitura e escrita). mods/, Java, bibliotecas e assets em somente leitura.
+perm-network = Rede
+perm-network-desc = Servidores da lista + serviços Mojang/Microsoft. A lista estrita no Windows requer o serviço auxiliar.
+perm-gpu = GPU e áudio
+perm-gpu-desc = Acesso ao driver gráfico e saída de áudio.
+perm-microphone = Microfone
+perm-microphone-desc = Necessário apenas para mods de voz.
+perm-server-packs = Pacotes de recursos de servidores
+perm-server-packs-desc = Baixados pelo jogo ao entrar em servidores. Fontes e shaders são analisados entre sessões.
+perm-clipboard = Área de transferência
+perm-clipboard-desc = Mediada pelo Hermes: leitura pede confirmação.
+perm-links = Abrir links e arquivos
+perm-links-desc = O jogo pede ao Hermes; você confirma antes de abrir.
+perm-children = Processos filhos
+perm-children-desc = Mods, pacotes de recursos ou exploits não podem iniciar outros programas.
+perm-allow = Permitido
+perm-ask = Perguntar
+perm-deny = Bloqueado
+perm-isolated = Isolado
+perm-net-all = Liberada
+perm-net-list = Restrita
+perm-net-blocked = Bloqueada
+perm-profile-default = Padrão do perfil
+mounts-title = Pastas extras
+mounts-desc = Mapeadas para dentro da instância. Úteis para compartilhar screenshots ou schematics.
+mounts-add = Adicionar pasta
+mount-read-only = Somente leitura
+mount-write-only = Somente escrita
+mount-read-write = Leitura e escrita
+scanner-title = Verificação antes de jogar
+scanner-desc = Analisa jars e pacotes de recursos novos ou alterados: hash nas plataformas, assinaturas conhecidas e conteúdo suspeito.
+scanner-block = Bloquear lançamento se houver detecção crítica
+scanner-quarantine = Colocar arquivos suspeitos em quarentena
+java-install-desc = O Minecraft { $version } exige Java { $major }. { $count ->
+    [0] Nenhuma instalação detectada.
+    [one] { $count } instalação detectada.
+   *[other] { $count } instalações detectadas.
+}
+memory-desc = Heap da JVM (-Xms / -Xmx). Memória do sistema: { $ram }.
+memory-recommendation = Recomendado para { $mods } mods: { $min }–{ $max } GB. Valores acima de 12 GB tendem a aumentar as pausas do GC.
+
+## Launch
+launch-no-account = Adicione uma conta (Contas e skins) antes de jogar, ou use “Jogar offline”.

@@ -18,6 +18,15 @@ dotenvy = "0.15"
 hermes-core.workspace = true
 hermes-store.workspace = true
 hermes-theme.workspace = true
+hermes-instance = { workspace = true, features = ["srv"] }
+hermes-auth.workspace = true
+hermes-java.workspace = true
+hermes-meta.workspace = true
+hermes-net.workspace = true
+hermes-platforms.workspace = true
+hermes-launch.workspace = true
+time = { workspace = true, features = ["local-offset"] }
+tokio-util.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -32,6 +41,17 @@ unic-langid = "0.9"
 sys-locale = "0.3"
 
 raw-window-handle = "0.6"
+# Screens (U2): image fetch/cache, skins, QR code, native file dialog.
+reqwest.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+# MIT/Apache-2.0
+image = { version = "0.25", default-features = false, features = ["png"] }
+# MIT/Apache-2.0
+qrcode = { version = "0.14", default-features = false }
+# MIT
+rfd = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 # Only for restoring a maximized window from our caption button (GPUI's `zoom_window` only maximizes on Windows).
@@ -39,3 +59,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Wind
 
 [dev-dependencies]
 tempfile.workspace = true
+zip.workspace = true

@@ -20,15 +20,9 @@ pub struct AppSettings {
 impl Global for AppSettings {}
 
 impl AppSettings {
-    /// Loads `config.toml` and the user themes. Never fails: problems are logged and defaults used.
-    pub fn load(fonts: (gpui_kit::SharedString, gpui_kit::SharedString)) -> Self {
-        let dirs = match DataDirs::discover() {
-            Ok(d) => Some(d),
-            Err(e) => {
-                tracing::warn!("could not resolve data directories: {e}");
-                None
-            }
-        };
+    /// Loads `config.toml` and the user themes from `dirs` (`None` = defaults, in memory only).
+    /// Never fails: problems are logged and defaults used.
+    pub fn load(fonts: (gpui_kit::SharedString, gpui_kit::SharedString), dirs: Option<DataDirs>) -> Self {
         let mut config = GlobalConfig::default();
         let mut themes = ThemeRegistry::new();
         if let Some(d) = &dirs {

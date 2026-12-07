@@ -1,7 +1,7 @@
 # hermes-app
 
-The Hermes Client binary (`hermes`): the GPUI user interface. Phase 1 renders the prototype screens with
-mock data; the domain crates plug in later.
+The Hermes Client binary (`hermes`): the GPUI user interface, wired to the domain crates through the services
+layer (`src/services`). Mock data stays available for screenshots and UI work.
 
 ## Running
 
@@ -13,6 +13,13 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 ```
 
 `RUST_LOG=debug` shows missing translations and other diagnostics.
+
+| Variable / argument | Effect |
+|---|---|
+| `--mock` or `HERMES_MOCK=1` | Mock data (no disk/network access, settings kept in memory) |
+| `HERMES_DATA_DIR=<dir>` | Everything under `<dir>` (tests, screenshots); otherwise `portable.txt` next to the exe, else the OS folders. Its vault master key uses a separate keyring entry |
+| `HERMES_START_ROUTE=<route>` | Opens a route at startup: `library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`, `instance/<id>/settings/<general\|java\|sandbox>` |
+| `HERMES_START_TASKS=1` | Opens the tasks popover at startup (screenshots) |
 
 ## UI stack: GPUI Kit 0.13 (gpui-component 0.13 + gpui-pre 0.3.16)
 
@@ -31,7 +38,7 @@ Why:
 
 - `gpui` on crates.io (0.2.x) is stale and Zed's `main` moves fast. `gpui-component` 0.13 pins
   `gpui-pre =0.3.16`, a published, versioned GPUI snapshot, so we never follow a floating git revision and never
-  fight version conflicts between GPUI and the component library (`docs/01-arquitetura.md` §3.1).
+  fight version conflicts between GPUI and the component library (`docs/01-architecture.md` §3.1).
 - `gpui-kit` re-exports GPUI (`gpui_kit::*`), the platform (`gpui_kit::application()`), the components
   (`gpui_kit::component`) and the icon assets (`gpui_kit::assets`), so the app lists a single UI dependency.
 - It builds and runs on Windows (verified on Windows 11: rendering, custom title bar, text input, tooltips).
@@ -54,12 +61,18 @@ emit `gpui::` paths — this is the alias GPUI Kit documents.
 | `i18n` | Fluent bundles, locale negotiation, locale-aware number formatting |
 | `assets` | Asset source (full Lucide catalog) and embedded fonts |
 | `model` | View models rendered by the screens |
-| `mock` | **Mock data, isolated** — the only place to replace when wiring the domain crates |
-| `app` | Root view `HermesApp`: routes, history (Alt ←/→), overlays, actions and key bindings |
-| `ui::shell` | Rail, top bar (breadcrumb, Ctrl K search, running pill, tasks), command palette, tasks popover, new-instance modal |
+| `mock` | Mock data (`--mock`) |
+| `services` | **Extension point.** `Services` global (data dirs, HTTP, `InstanceRepo`, `IconLibrary`, `MetaClient`, `ModrinthClient`, `Downloader`, `AccountManager`, tokio handle) and `AppModels` global with the observable entities: `InstanceList`, `JobManager`, `AccountStore`, `RunningSessions`, `Settings`, `Toasts` |
+| `services::jobs` | Job queue: per-instance lock, max 4 in parallel, progress pulled at 20 Hz, cancel, retry, failures as `UserFacingError` |
+| `services::launch` | Adapter over `hermes-launch` (`prepare` → `launch` → `GameEvent` stream, kill) |
+| `services::{content, servers, controls, logs, java}` | Blocking/async domain helpers of the instance tabs (lock index + Modrinth update check, `servers.dat` + ping, `options.txt` keybinds, log parsing/history, Java helpers) |
+| `services::tokens` | `hermes-auth` `TokenStore` backed by the `hermes-store` encrypted vault |
+| `app` | Root view `HermesApp`: `Route` enum (incl. modal routes), history (Alt ←/→), overlays, context menu, per-screen state (`HermesApp::screen`) |
+| `ui::shell`, `ui::tasks`, `ui::menu` | Rail, top bar (breadcrumb, Ctrl K, running pill with stop, tasks badge), command palette; tasks popover and toasts; context menu |
 | `ui::window_controls` | Custom title bar: drag region and caption buttons |
-| `ui::library` | Library: collapsible groups, loader filters, text filter, fixed 126 px cards, play-time badges, states |
-| `ui::instance` | Instance header (play-time stats, Play, pencil on the icon), tabs, Content tab (mods table, toggles, selection, batch bar) |
+| `ui::library` | Library: real groups (+ "Ungrouped"), filters, fixed 126 px cards or 56 px list rows, context menu, drag cards between groups, empty state |
+| `ui::instance*` | Instance header (stats, Play + menu, more menu) and the Content, Servers, Controls, Logs and Settings (General / Java and memory / Sandbox and network) tabs |
+| `ui::{discover, new_instance, icon_picker, accounts, settings_pages::*}` | Routed screens (entry points `render(app, window, cx)`) |
 | `ui::settings_view` | Settings: Appearance (6 themes live, accent, language, follow system, density, reduce motion) |
 | `ui::widgets` | Buttons, chips, tags, keycaps, art, progress bar, "under construction" placeholder |
 

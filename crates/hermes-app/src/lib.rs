@@ -9,6 +9,7 @@ pub mod i18n;
 pub mod mock;
 pub mod model;
 pub mod rt;
+pub mod services;
 pub mod settings;
 pub mod theme;
 pub mod ui;
@@ -36,19 +37,30 @@ pub fn run() -> anyhow::Result<()> {
         .init();
 
     let tokio = rt::Tokio::build().context("failed to start the tokio runtime")?;
+    let mock = services::mock_requested();
+    let services = services::Services::init(tokio.handle_ref().clone(), mock)?;
+    if mock {
+        tracing::info!("running on mock data");
+    } else {
+        tracing::info!("data root: {}", services.dirs.root.display());
+    }
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx: &mut App| {
         cx.set_global(tokio);
         let fonts = assets::register_fonts(cx);
         gpui_kit::init(cx);
 
-        let settings = AppSettings::load(fonts);
+        // Mock mode keeps settings in memory (screenshots never touch the user's config).
+        let settings_dirs = (!services.mock).then(|| services.dirs.clone());
+        cx.set_global(services);
+        let settings = AppSettings::load(fonts, settings_dirs);
         let locale = settings.language().resolve();
         cx.set_global(settings);
         cx.set_global(I18n::new(locale));
         settings::apply_language(cx);
         settings::apply_theme(cx);
         app::bind_keys(cx);
+        services::AppModels::init(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

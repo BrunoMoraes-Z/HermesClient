@@ -1,0 +1,1529 @@
+//! Discover (prototype frame "Descobrir"): source segmented control (Modrinth / CurseForge / Technic /
+//! FTB), project type tabs, debounced search, sort, filters sidebar (game version, loader,
+//! categories, environment, hide installed), result list with remote icons, install button states
+//! (Install / Downloading x% / Installed) and an "Installing into <instance>" context card that
+//! locks the version and loader filters. Mods install with their required Modrinth dependencies
+//! (hash verified, `hermes.lock` updated); modpacks are downloaded and handed to the new-instance
+//! import flow. A detail panel shows the project description and its versions.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Subscription, Task,
+    WeakEntity, Window, div, img, px,
+};
+use hermes_core::jobs::{JobId, JobKind, JobState};
+use hermes_core::{Locale, LoaderKind, Localize as _, Message};
+use hermes_meta::CachePolicy;
+use hermes_platforms::curseforge::{CurseForgeClient, CurseForgeConfig};
+use hermes_platforms::ftb::FtbClient;
+use hermes_platforms::technic::TechnicClient;
+use hermes_platforms::{
+    ContentProvider, Platform, ProjectDetails, ProjectType, ProjectVersion, SearchQuery, SearchSort, VersionFilter,
+};
+
+use crate::app::HermesApp;
+use crate::i18n::{I18n, t, ta};
+use crate::services::{AppModels, JobRequest, Services, user_error, user_error_from};
+use crate::theme::colors;
+use crate::ui::content_install::{self, InstallTarget};
+use crate::ui::kit::{
+    Tone, activatable, banner, checkbox, float, dropdown_menu, dropdown_trigger, format_count, pill, segmented, tab_strip,
+};
+use crate::ui::new_instance_view::Load;
+use crate::ui::remote_image::remote_image;
+use crate::ui::widgets::{ButtonKind, button, icon, icon_button, progress_bar, section_label};
+
+const PAGE: u32 = 20;
+const DEBOUNCE: Duration = Duration::from_millis(350);
+const PLATFORMS: [Platform; 4] = [Platform::Modrinth, Platform::CurseForge, Platform::Technic, Platform::Ftb];
+const TYPES: [ProjectType; 5] =
+    [ProjectType::Modpack, ProjectType::Mod, ProjectType::ResourcePack, ProjectType::Shader, ProjectType::DataPack];
+const SORTS: [SearchSort; 5] =
+    [SearchSort::Relevance, SearchSort::Downloads, SearchSort::Follows, SearchSort::Newest, SearchSort::Updated];
+const LOADERS: [Option<LoaderKind>; 5] =
+    [None, Some(LoaderKind::Fabric), Some(LoaderKind::Quilt), Some(LoaderKind::Forge), Some(LoaderKind::NeoForge)];
+
+/// Instance the content goes into (filters locked to it).
+#[derive(Debug, Clone)]
+pub struct InstanceContext {
+    pub id: String,
+    pub name: String,
+    pub game_version: String,
+    pub loader: LoaderKind,
+    pub dir: Option<PathBuf>,
+}
+
+/// A result row, whatever the platform.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub platform: Platform,
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub description: String,
+    pub icon_url: Option<String>,
+    pub downloads: Option<u64>,
+    pub updated: Option<String>,
+    pub categories: Vec<String>,
+    pub page_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Sort,
+    GameVersion,
+    InstallTarget(usize),
+}
+
+struct Detail {
+    row: Row,
+    project: Load<Arc<ProjectDetails>>,
+    versions: Load<Arc<Vec<ProjectVersion>>>,
+}
+
+pub struct DiscoverState {
+    app: WeakEntity<HermesApp>,
+    platform: Platform,
+    ptype: ProjectType,
+    query: Entity<InputState>,
+    sort: SearchSort,
+    menu: Option<Menu>,
+    game_version: Option<String>,
+    loader: Option<LoaderKind>,
+    categories: BTreeSet<String>,
+    category_list: HashMap<ProjectType, Load<Arc<Vec<String>>>>,
+    show_all_categories: bool,
+    client_only: bool,
+    hide_installed: bool,
+    context: Option<InstanceContext>,
+    installed: HashSet<String>,
+    releases: Load<Arc<Vec<String>>>,
+    results: Load<Arc<Vec<Row>>>,
+    total: Option<u64>,
+    offset: u32,
+    loading_more: bool,
+    installs: HashMap<String, JobId>,
+    failed: HashMap<String, SharedString>,
+    detail: Option<Detail>,
+    search_task: Option<Task<()>>,
+    debounce: Option<Task<()>>,
+    placeholder: Option<(Locale, Platform)>,
+    _subs: Vec<Subscription>,
+}
+
+fn curseforge_enabled() -> bool {
+    CurseForgeConfig::from_env().api_key.is_some()
+}
+
+fn type_label_id(t: ProjectType) -> &'static str {
+    match t {
+        ProjectType::Modpack => "discover-type-modpacks",
+        ProjectType::Mod => "discover-type-mods",
+        ProjectType::ResourcePack => "discover-type-resourcepacks",
+        ProjectType::Shader => "discover-type-shaders",
+        ProjectType::DataPack => "discover-type-datapacks",
+    }
+}
+
+fn sort_label_id(s: SearchSort) -> &'static str {
+    match s {
+        SearchSort::Relevance => "discover-sort-relevance",
+        SearchSort::Downloads => "discover-sort-downloads",
+        SearchSort::Follows => "discover-sort-follows",
+        SearchSort::Newest => "discover-sort-newest",
+        SearchSort::Updated => "discover-sort-updated",
+    }
+}
+
+/// Technic and FTB only list modpacks.
+fn platform_types(p: Platform) -> &'static [ProjectType] {
+    match p {
+        Platform::Modrinth | Platform::CurseForge => &TYPES,
+        Platform::Technic | Platform::Ftb => &TYPES[..1],
+    }
+}
+
+/// `"2026-12-01T…"` → whole days before now.
+pub fn days_since(iso: &str) -> Option<i64> {
+    let ts = time::OffsetDateTime::parse(iso, &time::format_description::well_known::Rfc3339).ok()?;
+    Some((time::OffsetDateTime::now_utc() - ts).whole_days().max(0))
+}
+
+/// `"world-generation"` → `"World generation"` (category slugs are platform data, not UI text).
+pub fn humanize_slug(s: &str) -> String {
+    let s = s.replace(['-', '_'], " ");
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+impl DiscoverState {
+    pub fn new(app: WeakEntity<HermesApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| InputState::new(window, cx));
+        let subs = vec![
+            cx.subscribe(&query, |this, _, ev: &InputEvent, cx| match ev {
+                InputEvent::Change => this.schedule_search(cx),
+                InputEvent::PressEnter { .. } => this.search(false, cx),
+                _ => {}
+            }),
+            cx.observe_global::<I18n>(|_, cx| cx.notify()),
+        ];
+        let mut this = Self {
+            app,
+            platform: Platform::Modrinth,
+            ptype: ProjectType::Mod,
+            query,
+            sort: SearchSort::Relevance,
+            menu: None,
+            game_version: None,
+            loader: None,
+            categories: BTreeSet::new(),
+            category_list: HashMap::new(),
+            show_all_categories: false,
+            client_only: true,
+            hide_installed: false,
+            context: None,
+            installed: HashSet::new(),
+            releases: Load::Idle,
+            results: Load::Idle,
+            total: None,
+            offset: 0,
+            loading_more: false,
+            installs: HashMap::new(),
+            failed: HashMap::new(),
+            detail: None,
+            search_task: None,
+            debounce: None,
+            placeholder: None,
+            _subs: subs,
+        };
+        this.load_releases(cx);
+        this.search(false, cx);
+        this
+    }
+
+    fn mock(cx: &App) -> bool {
+        Services::get(cx).mock
+    }
+
+    /// Locks the filters to an instance ("Installing into …"); `None` clears it.
+    pub fn set_context(&mut self, ctx: Option<InstanceContext>, cx: &mut Context<Self>) {
+        self.installed.clear();
+        if let Some(c) = &ctx {
+            self.game_version = Some(c.game_version.clone());
+            self.loader = (c.loader != LoaderKind::Vanilla).then_some(c.loader);
+            if self.ptype == ProjectType::Modpack {
+                self.ptype = ProjectType::Mod;
+            }
+            if let Some(dir) = c.dir.clone() {
+                let task = crate::rt::spawn_blocking(cx, move || content_install::installed_modrinth_projects(&dir));
+                cx.spawn(async move |this, cx| {
+                    if let Ok(set) = task.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.installed = set;
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            } else if Self::mock(cx) {
+                self.installed.insert("AANobbMI".into());
+            }
+        } else {
+            self.game_version = None;
+            self.loader = None;
+        }
+        self.context = ctx;
+        self.search(false, cx);
+    }
+
+    pub fn set_platform_and_type(&mut self, platform: Option<Platform>, ptype: Option<ProjectType>, cx: &mut Context<Self>) {
+        if let Some(p) = platform {
+            self.platform = p;
+        }
+        if let Some(t) = ptype {
+            self.ptype = t;
+        }
+        if !platform_types(self.platform).contains(&self.ptype) {
+            self.ptype = ProjectType::Modpack;
+        }
+        if self.ptype == ProjectType::Modpack && self.context.is_some() {
+            self.context = None;
+            self.game_version = None;
+            self.loader = None;
+        }
+        self.categories.clear();
+        self.search(false, cx);
+    }
+
+    fn load_releases(&mut self, cx: &mut Context<Self>) {
+        if Self::mock(cx) {
+            self.releases = Load::Ready(Arc::new(["1.21.4", "1.21.1", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"].map(String::from).to_vec()));
+            return;
+        }
+        self.releases = Load::Loading;
+        let meta = Services::get(cx).meta.clone();
+        let task = crate::rt::spawn(cx, async move { meta.manifest(CachePolicy::Normal).await });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.releases = match r {
+                    Ok(Ok(m)) => Load::Ready(Arc::new(
+                        m.filter(&[hermes_meta::VersionType::Release]).map(|v| v.id.clone()).take(60).collect(),
+                    )),
+                    _ => Load::Failed(SharedString::default()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_categories(&mut self, cx: &mut Context<Self>) {
+        if self.platform != Platform::Modrinth || self.category_list.contains_key(&self.ptype) {
+            return;
+        }
+        let ptype = self.ptype;
+        if Self::mock(cx) {
+            let list = ["optimization", "utility", "technology", "adventure", "decoration", "library", "magic", "storage"];
+            self.category_list.insert(ptype, Load::Ready(Arc::new(list.map(String::from).to_vec())));
+            return;
+        }
+        self.category_list.insert(ptype, Load::Loading);
+        let client = Services::get(cx).modrinth.clone();
+        let task = crate::rt::spawn(cx, async move { client.categories().await });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let v = match r {
+                    Ok(Ok(all)) => {
+                        let slug = ptype.modrinth_slug();
+                        let mut names: Vec<String> = all
+                            .into_iter()
+                            .filter(|c| c.project_type == slug && c.header == "categories")
+                            .map(|c| c.name)
+                            .collect();
+                        names.sort();
+                        names.dedup();
+                        Load::Ready(Arc::new(names))
+                    }
+                    _ => Load::Failed(SharedString::default()),
+                };
+                this.category_list.insert(ptype, v);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn schedule_search(&mut self, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(DEBOUNCE);
+        self.debounce = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| this.search(false, cx));
+        }));
+    }
+
+    fn query_for(&self, offset: u32, cx: &App) -> SearchQuery {
+        SearchQuery {
+            text: self.query.read(cx).value().trim().to_string(),
+            project_type: self.ptype,
+            game_version: self.game_version.clone(),
+            loader: if self.ptype == ProjectType::Mod || self.ptype == ProjectType::Modpack { self.loader } else { None },
+            categories: self.categories.iter().cloned().collect(),
+            client_side: self.client_only,
+            sort: self.sort,
+            offset,
+            limit: PAGE,
+        }
+    }
+
+    /// Runs the search (`more` = next page appended).
+    fn search(&mut self, more: bool, cx: &mut Context<Self>) {
+        self.debounce = None;
+        self.load_categories(cx);
+        let offset = if more { self.offset + PAGE } else { 0 };
+        if !more {
+            self.results = Load::Loading;
+            self.total = None;
+        } else {
+            self.loading_more = true;
+        }
+        if Self::mock(cx) {
+            let rows = mock_rows(self.platform, self.ptype, &self.query.read(cx).value().to_lowercase());
+            self.total = Some(if rows.is_empty() { 0 } else { 12_483 });
+            self.results = Load::Ready(Arc::new(rows));
+            self.loading_more = false;
+            cx.notify();
+            return;
+        }
+        if self.platform == Platform::CurseForge && !curseforge_enabled() {
+            self.results = Load::Ready(Arc::new(Vec::new()));
+            self.total = Some(0);
+            cx.notify();
+            return;
+        }
+        let q = self.query_for(offset, cx);
+        let http = Services::get(cx).http.clone();
+        let modrinth = Services::get(cx).modrinth.clone();
+        let platform = self.platform;
+        let task = crate::rt::spawn(cx, async move { run_search(platform, q, http, modrinth).await });
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading_more = false;
+                match r {
+                    Ok(Ok((rows, total))) => {
+                        this.total = total;
+                        this.offset = offset;
+                        let rows = if more {
+                            let mut all: Vec<Row> = this.results.ready().map(|r| r.as_ref().clone()).unwrap_or_default();
+                            all.extend(rows);
+                            all
+                        } else {
+                            rows
+                        };
+                        this.results = Load::Ready(Arc::new(rows));
+                    }
+                    Ok(Err(e)) => this.results = Load::Failed(cx.global::<I18n>().message(&e.message()).into()),
+                    Err(e) => this.results = Load::Failed(e.to_string().into()),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn provider(&self, cx: &App) -> Option<Arc<dyn ContentProvider>> {
+        let s = Services::get(cx);
+        match self.platform {
+            Platform::Modrinth => Some(s.modrinth.clone() as Arc<dyn ContentProvider>),
+            Platform::CurseForge if curseforge_enabled() => {
+                Some(Arc::new(CurseForgeClient::new(s.http.clone(), CurseForgeConfig::from_env())))
+            }
+            _ => None,
+        }
+    }
+
+    fn open_detail(&mut self, row: Row, cx: &mut Context<Self>) {
+        let mut d = Detail { row: row.clone(), project: Load::Loading, versions: Load::Loading };
+        if Self::mock(cx) {
+            let (p, v) = mock_detail(&row);
+            d.project = Load::Ready(Arc::new(p));
+            d.versions = Load::Ready(Arc::new(v));
+            self.detail = Some(d);
+            cx.notify();
+            return;
+        }
+        let provider = if Self::mock(cx) { None } else { self.provider(cx) };
+        let Some(provider) = provider else {
+            d.project = Load::Failed(t(cx, "discover-detail-unavailable"));
+            d.versions = Load::Ready(Arc::new(Vec::new()));
+            self.detail = Some(d);
+            cx.notify();
+            return;
+        };
+        self.detail = Some(d);
+        let filter = VersionFilter {
+            game_version: self.game_version.clone(),
+            loader: if self.ptype == ProjectType::Mod { self.loader } else { None },
+        };
+        let id = row.id.clone();
+        let task = crate::rt::spawn(cx, async move {
+            let p = provider.project(&id).await;
+            let v = provider.versions(&id, &filter).await;
+            (p, v)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(d) = this.detail.as_mut().filter(|d| d.row.id == row.id) else { return };
+                let i18n = cx.global::<I18n>();
+                match r {
+                    Ok((p, v)) => {
+                        d.project = match p {
+                            Ok(p) => Load::Ready(Arc::new(p)),
+                            Err(e) => Load::Failed(i18n.message(&e.message()).into()),
+                        };
+                        d.versions = match v {
+                            Ok(v) => Load::Ready(Arc::new(v)),
+                            Err(e) => Load::Failed(i18n.message(&e.message()).into()),
+                        };
+                    }
+                    Err(e) => d.project = Load::Failed(e.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Install state of a row: `None` = not installed; `Some(None)` = installed; `Some(Some(f))` = in progress.
+    fn install_state(&self, row: &Row, cx: &App) -> InstallState {
+        if self.installed.contains(&row.id) {
+            return InstallState::Installed;
+        }
+        if let Some(e) = self.failed.get(&row.id) {
+            return InstallState::Failed(e.clone());
+        }
+        if let Some(job) = self.installs.get(&row.id) {
+            let jobs = AppModels::get(cx).jobs.read(cx);
+            return match jobs.get(*job).map(|j| j.state.clone()) {
+                Some(JobState::Succeeded) => {
+                    if self.ptype == ProjectType::Modpack {
+                        InstallState::Idle
+                    } else {
+                        InstallState::Installed
+                    }
+                }
+                Some(JobState::Failed { .. }) | Some(JobState::Cancelled) | None => InstallState::Idle,
+                Some(_) => InstallState::Downloading(jobs.get(*job).and_then(|j| j.fraction())),
+            };
+        }
+        InstallState::Idle
+    }
+
+    fn install(&mut self, row: Row, target: Option<InstanceContext>, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.failed.remove(&row.id);
+        if Self::mock(cx) {
+            self.installed.insert(row.id.clone());
+            cx.notify();
+            return;
+        }
+        if row.platform != Platform::Modrinth {
+            self.failed.insert(row.id.clone(), t(cx, "discover-install-unsupported"));
+            cx.notify();
+            return;
+        }
+        let services = Services::get(cx);
+        let client = services.modrinth.clone();
+        let http = services.http.clone();
+        let parallel = cx.global::<crate::settings::AppSettings>().config.downloads.max_parallel;
+        let title = Message::new("discover-job-install").arg("name", row.title.clone());
+        if self.ptype == ProjectType::Modpack {
+            // Download the .mrpack, then hand it to the new-instance import flow.
+            let cache = services.dirs.cache.join("packs");
+            let project = row.id.clone();
+            let app = self.app.clone();
+            let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+                jobs.submit(
+                    JobRequest::new(JobKind::ImportPack, title),
+                    move |ctx| {
+                        let (client, http, cache, project) = (client.clone(), http.clone(), cache.clone(), project.clone());
+                        async move {
+                            let versions = client.versions(&project, &VersionFilter::default()).await.map_err(|e| user_error(&e))?;
+                            let v = content_install::pick_version(&versions).cloned().ok_or_else(|| {
+                                user_error_from(
+                                    Message::new("discover-install-failed"),
+                                    Message::new("discover-error-no-compatible").arg("project", project.as_str()),
+                                    "no version",
+                                )
+                            })?;
+                            let file = v.primary_file().cloned().ok_or_else(|| {
+                                user_error_from(Message::new("discover-install-failed"), Message::new("discover-error-no-hash").arg("project", project.as_str()), "no file")
+                            })?;
+                            let url = file.download_url().map_err(|e| user_error(&e))?.to_owned();
+                            let name = hermes_platforms::pack::sanitize_file_name(&file.filename).map_err(|e| {
+                                user_error_from(Message::new("discover-install-failed"), Message::new("discover-error-bad-file").arg("file", file.filename.as_str()), e.to_string())
+                            })?;
+                            let dest = cache.join(name);
+                            let spec = hermes_net::DownloadSpec { url, dest: dest.clone(), hash: file.hashes.best_download_hash(), size: file.size };
+                            content_install::download_all(http, parallel, vec![spec], ctx.sink(), ctx.cancel.clone())
+                                .await
+                                .map_err(|e| user_error(&e))?;
+                            Ok(dest)
+                        }
+                    },
+                    move |path: PathBuf, cx| {
+                        let _ = app.update(cx, |app, cx| crate::ui::new_instance::open_import(app, path, cx));
+                    },
+                    cx,
+                )
+            });
+            self.installs.insert(row.id.clone(), job);
+            cx.notify();
+            return;
+        }
+        let Some(ctx) = target.or_else(|| self.context.clone()) else { return };
+        let Some(kind) = content_install::content_kind(self.ptype) else {
+            self.failed.insert(row.id.clone(), t(cx, "discover-install-unsupported"));
+            cx.notify();
+            return;
+        };
+        let Some(dir) = ctx.dir.clone() else { return };
+        let target = InstallTarget {
+            game_dir: dir.join(hermes_instance::repo::GAME_DIR),
+            instance_dir: dir,
+            game_version: ctx.game_version.clone(),
+            loader: ctx.loader,
+        };
+        let project = row.id.clone();
+        let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+            jobs.submit(
+                JobRequest::new(JobKind::UpdateContent, title).instance(ctx.id.clone()),
+                move |jctx| {
+                    let (client, http, target, project) = (client.clone(), http.clone(), target.clone(), project.clone());
+                    async move {
+                        let versions = content_install::resolve_with_dependencies(&client, &project, kind, &target)
+                            .await
+                            .map_err(|e| user_error(&e))?;
+                        jctx.detail(Message::new("discover-job-files").arg("count", versions.len() as i64));
+                        content_install::install_versions(http, parallel, &versions, kind, &target, jctx.sink(), &jctx.cancel)
+                            .await
+                            .map_err(|e| user_error(&e))
+                    }
+                },
+                |_rels: Vec<String>, _| {},
+                cx,
+            )
+        });
+        self.installs.insert(row.id.clone(), job);
+        cx.notify();
+    }
+
+    fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = (cx.global::<I18n>().locale(), self.platform);
+        if self.placeholder == Some(key) {
+            return;
+        }
+        self.placeholder = Some(key);
+        let p = ta(cx, "discover-search-placeholder", crate::args![("platform", self.platform.display_name())]);
+        self.query.update(cx, |s, cx| s.set_placeholder(p, window, cx));
+    }
+}
+
+#[derive(Debug, Clone)]
+enum InstallState {
+    Idle,
+    Downloading(Option<f32>),
+    Installed,
+    Failed(SharedString),
+}
+
+async fn run_search(
+    platform: Platform,
+    q: SearchQuery,
+    http: hermes_net::HttpClient,
+    modrinth: Arc<hermes_platforms::modrinth::ModrinthClient>,
+) -> Result<(Vec<Row>, Option<u64>), hermes_platforms::PlatformError> {
+    match platform {
+        Platform::Modrinth | Platform::CurseForge => {
+            let r = if platform == Platform::Modrinth {
+                modrinth.search(&q).await?
+            } else {
+                CurseForgeClient::new(http, CurseForgeConfig::from_env()).search(&q).await?
+            };
+            let rows = r
+                .hits
+                .into_iter()
+                .map(|h| Row {
+                    platform: h.platform,
+                    id: h.id,
+                    title: h.title,
+                    author: h.author,
+                    description: h.description,
+                    icon_url: h.icon_url,
+                    downloads: Some(h.downloads),
+                    updated: h.date_modified,
+                    categories: h.categories,
+                    page_url: Some(h.page_url),
+                })
+                .collect();
+            Ok((rows, Some(r.total)))
+        }
+        Platform::Technic => {
+            let text = if q.text.is_empty() { "modpack".to_owned() } else { q.text.clone() };
+            let hits = TechnicClient::new(http).search(&text).await?;
+            let rows: Vec<Row> = hits
+                .into_iter()
+                .take(50)
+                .map(|h| Row {
+                    platform: Platform::Technic,
+                    id: h.slug.clone(),
+                    title: h.name,
+                    author: String::new(),
+                    description: String::new(),
+                    icon_url: h.icon_url,
+                    downloads: None,
+                    updated: None,
+                    categories: Vec::new(),
+                    page_url: h.url,
+                })
+                .collect();
+            let n = rows.len() as u64;
+            Ok((rows, Some(n)))
+        }
+        Platform::Ftb => {
+            let client = FtbClient::new(http);
+            let ids = if q.text.is_empty() { client.popular(PAGE).await? } else { client.search(&q.text, PAGE).await? };
+            let mut rows = Vec::new();
+            for id in ids.into_iter().take(PAGE as usize) {
+                if let Ok(p) = client.modpack(id).await {
+                    rows.push(Row {
+                        platform: Platform::Ftb,
+                        id: p.id.to_string(),
+                        icon_url: p.icon_url().map(str::to_owned),
+                        title: p.name,
+                        author: p.authors.first().map(|a| a.name.clone()).unwrap_or_default(),
+                        description: p.synopsis.unwrap_or_default(),
+                        downloads: Some(p.installs),
+                        updated: None,
+                        categories: p.tags.into_iter().take(3).map(|t| t.name).collect(),
+                        page_url: None,
+                    });
+                }
+            }
+            let n = rows.len() as u64;
+            Ok((rows, Some(n)))
+        }
+    }
+}
+
+/// `(id, title, author, description, downloads, categories)`.
+type MockRow = (&'static str, &'static str, &'static str, &'static str, u64, &'static [&'static str]);
+
+fn mock_rows(platform: Platform, ptype: ProjectType, q: &str) -> Vec<Row> {
+    let data: &[MockRow] = match ptype {
+        ProjectType::Modpack => &[
+            ("cobblemon", "Cobblemon Official", "Cobblemon Team", "Pokémon in Minecraft, fully integrated with the survival experience.", 4_120_000, &["adventure"]),
+            ("atm10", "All the Mods 10", "ATMTeam", "Kitchen-sink pack with 400+ mods, quests and an endgame.", 2_900_000, &["technology", "magic"]),
+            ("prominence", "Prominence II", "Elocindev", "RPG adventure with bosses, classes and dungeons.", 1_700_000, &["adventure"]),
+        ],
+        _ => &[
+            ("AANobbMI", "Sodium", "jellysquid3", "Modern rendering engine that drastically improves performance.", 58_200_000, &["optimization", "client"]),
+            ("gvQqBUqZ", "Lithium", "jellysquid3", "Optimizes physics, mob AI and chunk ticking without changing gameplay.", 31_400_000, &["optimization", "client-server"]),
+            ("NcUtCpym", "Xaero's World Map", "xaero96", "Full-screen world map, waypoints and minimap compatibility.", 24_900_000, &["utility", "client"]),
+            ("LNytGWDc", "Create Fabric", "Fabricators of Create", "Gadgets, trains and automation with animated mechanical parts.", 9_800_000, &["technology", "decoration"]),
+            ("9eGKb6K1", "Simple Voice Chat", "henkelmax", "Proximity voice chat. Needs microphone permission in the sandbox.", 12_100_000, &["social", "client-server"]),
+        ],
+    };
+    data.iter()
+        .filter(|(_, title, ..)| q.is_empty() || title.to_lowercase().contains(q))
+        .enumerate()
+        .map(|(i, (id, title, author, desc, dl, cats))| Row {
+            platform,
+            id: (*id).into(),
+            title: (*title).into(),
+            author: (*author).into(),
+            description: (*desc).into(),
+            icon_url: None,
+            downloads: Some(*dl),
+            updated: Some(
+                (time::OffsetDateTime::now_utc() - time::Duration::days([2, 7, 5, 21, 4][i % 5]))
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_default(),
+            ),
+            categories: cats.iter().map(|c| (*c).into()).collect(),
+            page_url: None,
+        })
+        .collect()
+}
+
+fn mock_detail(row: &Row) -> (ProjectDetails, Vec<ProjectVersion>) {
+    let p = ProjectDetails {
+        platform: row.platform,
+        id: row.id.clone(),
+        slug: row.id.to_lowercase(),
+        title: row.title.clone(),
+        description: row.description.clone(),
+        body: Some(format!("{}
+
+Mock data: the real description comes from the platform API.", row.description)),
+        project_type: Some(ProjectType::Mod),
+        authors: vec![row.author.clone()],
+        icon_url: None,
+        gallery: Vec::new(),
+        categories: row.categories.clone(),
+        game_versions: vec!["1.21.1".into(), "1.20.1".into()],
+        loaders: vec!["fabric".into(), "quilt".into()],
+        downloads: row.downloads.unwrap_or(0),
+        follows: 0,
+        license: Some("LGPL-3.0-only".into()),
+        client_side: hermes_platforms::SideSupport::Required,
+        server_side: hermes_platforms::SideSupport::Unsupported,
+        page_url: "https://modrinth.com/mod/sodium".into(),
+        source_url: Some("https://github.com/CaffeineMC/sodium".into()),
+        issues_url: Some("https://github.com/CaffeineMC/sodium/issues".into()),
+        wiki_url: None,
+        allow_distribution: None,
+        date_updated: None,
+    };
+    let v = |n: &str, ch: hermes_platforms::ReleaseChannel, gv: &str| ProjectVersion {
+        platform: row.platform,
+        id: n.into(),
+        project_id: row.id.clone(),
+        name: n.into(),
+        version_number: n.into(),
+        channel: ch,
+        game_versions: vec![gv.into()],
+        loaders: vec!["fabric".into()],
+        date: String::new(),
+        files: Vec::new(),
+        dependencies: Vec::new(),
+        changelog: None,
+    };
+    use hermes_platforms::ReleaseChannel as Ch;
+    (p, vec![v("0.6.5", Ch::Release, "1.21.1"), v("0.6.4", Ch::Release, "1.21.1"), v("0.6.0-beta.3", Ch::Beta, "1.21.1"), v("0.5.11", Ch::Release, "1.20.1")])
+}
+
+/// Gradient placeholder for rows without an icon (art is exempt from theme tokens).
+fn placeholder_icon(id: &str, size: f32) -> AnyElement {
+    let a = crate::services::instances::art_for(id, None, None);
+    crate::ui::widgets::art(&a, size, 12.).into_any_element()
+}
+
+fn row_icon(row: &Row, size: f32, cx: &mut Context<DiscoverState>) -> AnyElement {
+    if let Some(url) = &row.icon_url
+        && let Some(image) = remote_image(url, cx)
+    {
+        return img(image).size(px(size)).rounded(px(12.)).object_fit(ObjectFit::Cover).into_any_element();
+    }
+    placeholder_icon(&row.id, size)
+}
+
+impl DiscoverState {
+    fn ago(&self, iso: &str, cx: &App) -> Option<SharedString> {
+        let d = days_since(iso)?;
+        Some(match d {
+            0 => t(cx, "discover-ago-today"),
+            1..=6 => ta(cx, "discover-ago-days", crate::args![("count", d)]),
+            7..=59 => ta(cx, "discover-ago-weeks", crate::args![("count", d / 7)]),
+            _ => ta(cx, "discover-ago-months", crate::args![("count", d / 30)]),
+        })
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let mut col = div().flex().flex_col().gap(px(8.));
+        if let Some(ctx) = &self.context {
+            let loader = if ctx.loader == LoaderKind::Vanilla { "Vanilla".to_owned() } else { ctx.loader.display_name().to_owned() };
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .p(px(12.))
+                    .mb(px(8.))
+                    .rounded(px(10.))
+                    .bg(c.accent_soft)
+                    .border_1()
+                    .border_color(c.accent)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(c.accent)
+                            .child(icon(IconName::Target, 13., c.accent))
+                            .child(t(cx, "discover-context-title")),
+                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(ctx.name.clone()))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child(ta(cx, "discover-context-meta", crate::args![("loader", loader), ("version", ctx.game_version.clone())])),
+                    )
+                    .child(activatable(
+                        div()
+                            .id("discover-context-clear")
+                            .mt(px(4.))
+                            .text_size(px(12.))
+                            .text_color(c.accent)
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .child(t(cx, "discover-context-clear")),
+                        cx,
+                        |this, _, cx| this.set_context(None, cx),
+                    )),
+            );
+        }
+        // Game version.
+        let locked = self.context.is_some();
+        col = col.child(section_label(t(cx, "discover-filter-version"), &c));
+        if locked {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(34.))
+                    .px(px(12.))
+                    .rounded(px(8.))
+                    .bg(c.surface2)
+                    .child(icon(IconName::Lock, 13., c.muted))
+                    .child(self.game_version.clone().unwrap_or_default()),
+            );
+        } else {
+            let label: SharedString = self.game_version.clone().map(Into::into).unwrap_or_else(|| t(cx, "discover-filter-any"));
+            let open = self.menu == Some(Menu::GameVersion);
+            col = col.child(
+                div()
+                    .relative()
+                    .child(dropdown_trigger("discover-version", None, label, open, cx, |this, _, cx| {
+                        this.menu = if this.menu == Some(Menu::GameVersion) { None } else { Some(Menu::GameVersion) };
+                        cx.notify();
+                    }))
+                    .when(open, |d| {
+                        let releases = self.releases.ready().cloned().unwrap_or_default();
+                        let mut items = vec![(t(cx, "discover-filter-any"), self.game_version.is_none())];
+                        items.extend(releases.iter().map(|v| (SharedString::from(v.clone()), self.game_version.as_ref() == Some(v))));
+                        d.child(float(dropdown_menu("discover-version-items", items, cx, move |this, i, _, cx| {
+                            this.game_version = if i == 0 { None } else { releases.get(i - 1).cloned() };
+                            this.menu = None;
+                            this.search(false, cx);
+                        })))
+                    }),
+            );
+        }
+        // Loader (mods / modpacks).
+        if matches!(self.ptype, ProjectType::Mod | ProjectType::Modpack) {
+            col = col.child(section_label(t(cx, "discover-filter-loader"), &c).pt(px(10.)));
+            if locked {
+                col = col.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(34.))
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .bg(c.surface2)
+                        .child(icon(IconName::Lock, 13., c.muted))
+                        .child(self.loader.map(|l| l.display_name()).unwrap_or("Vanilla")),
+                );
+            } else {
+                let items: Vec<AnyElement> = LOADERS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        let label: SharedString = l.map(|l| SharedString::from(l.display_name())).unwrap_or_else(|| t(cx, "discover-filter-any"));
+                        let on = self.loader == *l;
+                        checkbox(("discover-loader", i), label, on, None, cx, move |this, _, _, cx| {
+                            this.loader = LOADERS[i];
+                            this.search(false, cx);
+                        })
+                        .into_any_element()
+                    })
+                    .collect();
+                col = col.children(items);
+            }
+        }
+        // Categories (Modrinth).
+        if self.platform == Platform::Modrinth
+            && let Some(Load::Ready(list)) = self.category_list.get(&self.ptype)
+        {
+            col = col.child(section_label(t(cx, "discover-filter-categories"), &c).pt(px(10.)));
+            let n = if self.show_all_categories { list.len() } else { list.len().min(6) };
+            let items: Vec<AnyElement> = list
+                .iter()
+                .take(n)
+                .enumerate()
+                .map(|(i, cat)| {
+                    let on = self.categories.contains(cat);
+                    let cat2 = cat.clone();
+                    checkbox(("discover-cat", i), humanize_slug(cat).into(), on, None, cx, move |this, v, _, cx| {
+                        if v {
+                            this.categories.insert(cat2.clone());
+                        } else {
+                            this.categories.remove(&cat2);
+                        }
+                        this.search(false, cx);
+                    })
+                    .into_any_element()
+                })
+                .collect();
+            col = col.children(items);
+            if list.len() > 6 {
+                col = col.child(activatable(
+                    div()
+                        .id("discover-cat-more")
+                        .px(px(4.))
+                        .text_size(px(12.))
+                        .text_color(c.accent)
+                        .cursor_pointer()
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .child(if self.show_all_categories { t(cx, "discover-show-less") } else { t(cx, "discover-show-more") }),
+                    cx,
+                    |this, _, cx| {
+                        this.show_all_categories = !this.show_all_categories;
+                        cx.notify();
+                    },
+                ));
+            }
+        }
+        if matches!(self.platform, Platform::Modrinth | Platform::CurseForge) {
+            col = col
+                .child(section_label(t(cx, "discover-filter-environment"), &c).pt(px(10.)))
+                .child(checkbox("discover-env-client", t(cx, "discover-env-client"), self.client_only, None, cx, |this, v, _, cx| {
+                    this.client_only = v;
+                    this.search(false, cx);
+                }));
+        }
+        if self.context.is_some() {
+            col = col.child(div().h(px(10.))).child(checkbox(
+                "discover-hide-installed",
+                t(cx, "discover-hide-installed"),
+                self.hide_installed,
+                None,
+                cx,
+                |this, v, _, cx| {
+                    this.hide_installed = v;
+                    cx.notify();
+                },
+            ));
+        }
+        div()
+            .id("discover-sidebar")
+            .flex_none()
+            .w(px(250.))
+            .h_full()
+            .overflow_y_scroll()
+            .px(px(20.))
+            .py(px(20.))
+            .border_r_1()
+            .border_color(c.border)
+            .child(col)
+            .into_any_element()
+    }
+
+    fn render_install_button(&self, i: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let state = self.install_state(row, cx);
+        match state {
+            InstallState::Installed => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .w(px(130.))
+                .h(px(34.))
+                .rounded(px(8.))
+                .bg(c.success_soft)
+                .text_color(c.success)
+                .font_weight(FontWeight::MEDIUM)
+                .child(icon(IconName::Check, 15., c.success))
+                .child(t(cx, "discover-installed"))
+                .into_any_element(),
+            InstallState::Downloading(f) => div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .w(px(130.))
+                .child(
+                    div().text_size(px(12.)).text_color(c.accent).text_center().child(match f {
+                        Some(f) => ta(cx, "discover-downloading", crate::args![("percent", (f * 100.).round() as i64)]),
+                        None => t(cx, "discover-queued"),
+                    }),
+                )
+                .child(progress_bar(f.unwrap_or(0.), 130., &c))
+                .into_any_element(),
+            InstallState::Idle | InstallState::Failed(_) => {
+                let supported = matches!(row.platform, Platform::Modrinth) && self.ptype != ProjectType::DataPack;
+                let needs_target = self.ptype != ProjectType::Modpack && self.context.is_none();
+                let failed = if let InstallState::Failed(e) = &state { Some(e.clone()) } else { None };
+                let btn = button(
+                    ("discover-install", i),
+                    ButtonKind::Primary,
+                    Some(IconName::Download),
+                    if failed.is_some() { t(cx, "discover-retry") } else { t(cx, "discover-install") },
+                    false,
+                    cx,
+                )
+                .w(px(130.))
+                .justify_center()
+                .border_1()
+                .border_color(gpui_kit::transparent_black());
+                if !supported {
+                    let tip = t(cx, "discover-install-unsupported");
+                    return btn
+                        .opacity(0.5)
+                        .cursor_default()
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        .into_any_element();
+                }
+                let row2 = row.clone();
+                let open = self.menu == Some(Menu::InstallTarget(i));
+                let el = activatable(btn, cx, move |this, _, cx| {
+                    if needs_target {
+                        this.menu = if this.menu == Some(Menu::InstallTarget(i)) { None } else { Some(Menu::InstallTarget(i)) };
+                        cx.notify();
+                    } else {
+                        this.install(row2.clone(), None, cx);
+                    }
+                })
+                .when_some(failed, |d, e| {
+                    d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(e.clone()).build(w, cx))
+                });
+                let menu = open.then(|| {
+                    let instances: Vec<InstanceContext> = AppModels::get(cx)
+                        .instances
+                        .read(cx)
+                        .instances
+                        .iter()
+                        .map(|vm| InstanceContext {
+                            id: vm.id.clone(),
+                            name: vm.name.clone(),
+                            game_version: vm.mc_version.clone(),
+                            loader: vm.loader,
+                            dir: vm.dir.clone(),
+                        })
+                        .collect();
+                    let items: Vec<(SharedString, bool)> = if instances.is_empty() {
+                        vec![(t(cx, "discover-no-instances"), false)]
+                    } else {
+                        instances.iter().map(|ic| (format!("{} · {} {}", ic.name, ic.loader.display_name(), ic.game_version).into(), false)).collect()
+                    };
+                    let row3 = row.clone();
+                    dropdown_menu(format!("discover-target-{i}"), items, cx, move |this, k, _, cx| {
+                        if let Some(target) = instances.get(k).cloned() {
+                            this.install(row3.clone(), Some(target), cx);
+                        } else {
+                            this.menu = None;
+                            cx.notify();
+                        }
+                    })
+                    .left_auto()
+                    .w(px(280.))
+                });
+                div().relative().child(el).when_some(menu, |d, m| d.child(float(m))).into_any_element()
+            }
+        }
+    }
+
+    fn render_row(&self, i: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let icon_el = row_icon(row, 56., cx);
+        let by = (!row.author.is_empty()).then(|| ta(cx, "discover-by", crate::args![("author", row.author.clone())]));
+        let ago = row.updated.as_deref().and_then(|d| self.ago(d, cx));
+        let mic = row.description.to_lowercase().contains("microphone") || row.categories.iter().any(|c| c == "social");
+        let install = self.render_install_button(i, row, cx);
+        let row2 = row.clone();
+        div()
+            .id(("discover-row", i))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .h(px(90.))
+            .px(px(14.))
+            .rounded(px(12.))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.border)
+            .child(icon_el)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .child(activatable(
+                                div()
+                                    .id(("discover-title", i))
+                                    .flex_none()
+                                    .max_w(px(360.))
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black())
+                                    .hover(move |s| s.text_color(c.accent))
+                                    .child(row.title.clone()),
+                                cx,
+                                move |this, _, cx| this.open_detail(row2.clone(), cx),
+                            ))
+                            .when_some(by, |d, b| d.child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(b))),
+                    )
+                    .child(div().truncate().text_color(c.muted).child(row.description.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .children(row.categories.iter().take(3).map(|cat| pill(humanize_slug(cat), c.muted, c.surface2)))
+                            .when(mic, |d| d.child(pill(t(cx, "discover-tag-microphone"), c.warning, c.warning_soft))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .w(px(96.))
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .when_some(row.downloads, |d, n| {
+                        d.child(div().flex().items_center().gap(px(6.)).child(icon(IconName::Download, 13., c.muted)).child(format_count(n, cx)))
+                    })
+                    .when_some(ago, |d, a| d.child(div().flex().items_center().gap(px(6.)).child(icon(IconName::Clock, 13., c.muted)).child(a))),
+            )
+            .child(install)
+            .into_any_element()
+    }
+
+    fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        if self.platform == Platform::CurseForge && !curseforge_enabled() && !Self::mock(cx) {
+            return banner(Tone::Warning, t(cx, "discover-curseforge-disabled"), None, &c).into_any_element();
+        }
+        match &self.results {
+            Load::Ready(rows) => {
+                let rows: Vec<Row> = rows
+                    .iter()
+                    .filter(|r| !(self.hide_installed && self.installed.contains(&r.id)))
+                    .cloned()
+                    .collect();
+                if rows.is_empty() {
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(8.))
+                        .py(px(60.))
+                        .child(icon(IconName::SearchX, 28., c.muted))
+                        .child(div().text_color(c.muted).child(t(cx, "discover-empty")))
+                        .into_any_element();
+                }
+                let more = self.total.is_some_and(|t| u64::from(self.offset + PAGE) < t)
+                    && matches!(self.platform, Platform::Modrinth | Platform::CurseForge)
+                    && !Self::mock(cx);
+                let els: Vec<AnyElement> = rows.iter().enumerate().map(|(i, r)| self.render_row(i, r, cx)).collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(els)
+                    .when(more, |d| {
+                        d.child(
+                            div().flex().justify_center().py(px(8.)).child(activatable(
+                                button(
+                                    "discover-more",
+                                    ButtonKind::Secondary,
+                                    None,
+                                    if self.loading_more { t(cx, "discover-loading") } else { t(cx, "discover-load-more") },
+                                    false,
+                                    cx,
+                                ),
+                                cx,
+                                |this, _, cx| this.search(true, cx),
+                            )),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Load::Failed(m) => banner(Tone::Danger, m.clone(), None, &c).into_any_element(),
+            _ => div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children((0..4).map(|_| div().h(px(90.)).rounded(px(12.)).bg(c.surface).border_1().border_color(c.border)))
+                .into_any_element(),
+        }
+    }
+
+    fn render_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.detail.as_ref()?;
+        let c = colors(cx);
+        let row = d.row.clone();
+        let icon_el = row_icon(&row, 64., cx);
+        let body: AnyElement = match &d.project {
+            Load::Ready(p) => {
+                let links: Vec<(SharedString, String)> = [
+                    (t(cx, "discover-link-page"), Some(p.page_url.clone())),
+                    (t(cx, "discover-link-source"), p.source_url.clone()),
+                    (t(cx, "discover-link-issues"), p.issues_url.clone()),
+                    (t(cx, "discover-link-wiki"), p.wiki_url.clone()),
+                ]
+                .into_iter()
+                .filter_map(|(l, u)| u.filter(|u| u.starts_with("https://")).map(|u| (l, u)))
+                .collect();
+                let body_text: String = p.body.clone().unwrap_or_else(|| p.description.clone()).chars().take(2500).collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child(format!("{} · {}", format_count(p.downloads, cx), t(cx, "discover-downloads")))
+                            .when_some(p.license.clone(), |d, l| d.child(format!("· {l}"))),
+                    )
+                    .child(div().flex().flex_wrap().gap(px(8.)).children(links.into_iter().enumerate().map(|(i, (l, u))| {
+                        let u2 = u.clone();
+                        activatable(
+                            div()
+                                .id(("discover-link", i))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(12.))
+                                .text_color(c.accent)
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black())
+                                .child(icon(IconName::ExternalLink, 12., c.accent))
+                                .child(l),
+                            cx,
+                            move |_, _, cx| cx.open_url(&u2),
+                        )
+                    })))
+                    .child(div().text_color(c.text).child(body_text))
+                    .into_any_element()
+            }
+            Load::Failed(m) => banner(Tone::Warning, m.clone(), None, &c).into_any_element(),
+            _ => div().text_color(c.muted).child(t(cx, "discover-loading")).into_any_element(),
+        };
+        let versions: AnyElement = match &d.versions {
+            Load::Ready(vs) if vs.is_empty() => div().text_color(c.muted).child(t(cx, "discover-versions-empty")).into_any_element(),
+            Load::Ready(vs) => div()
+                .flex()
+                .flex_col()
+                .children(vs.iter().take(40).map(|v| {
+                    let ch = match v.channel {
+                        hermes_platforms::ReleaseChannel::Release => (t(cx, "discover-channel-release"), c.success, c.success_soft),
+                        hermes_platforms::ReleaseChannel::Beta => (t(cx, "discover-channel-beta"), c.warning, c.warning_soft),
+                        hermes_platforms::ReleaseChannel::Alpha => (t(cx, "discover-channel-alpha"), c.danger, c.danger_soft),
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .h(px(40.))
+                        .border_b_1()
+                        .border_color(c.border)
+                        .child(pill(ch.0, ch.1, ch.2))
+                        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(v.version_number.clone()))
+                        .child(
+                            div()
+                                .w(px(150.))
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(c.muted)
+                                .child(format!("{} · {}", v.loaders.join(", "), v.game_versions.iter().rev().take(2).cloned().collect::<Vec<_>>().join(", "))),
+                        )
+                }))
+                .into_any_element(),
+            Load::Failed(m) => banner(Tone::Warning, m.clone(), None, &c).into_any_element(),
+            _ => div().text_color(c.muted).child(t(cx, "discover-loading")).into_any_element(),
+        };
+        Some(
+            div()
+                .id("discover-detail")
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(px(460.))
+                .flex()
+                .flex_col()
+                .bg(c.surface)
+                .border_l_1()
+                .border_color(c.border_strong)
+                .occlude()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .p(px(18.))
+                        .border_b_1()
+                        .border_color(c.border)
+                        .child(icon_el)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(row.title.clone()))
+                                .child(div().text_size(px(12.)).text_color(c.muted).truncate().child(row.author.clone())),
+                        )
+                        .child(icon_button("discover-detail-close", IconName::X, 30., false, cx).tab_index(0).on_click(cx.listener(|this, _, _, cx| {
+                            this.detail = None;
+                            cx.notify();
+                        }))),
+                )
+                .child(
+                    div()
+                        .id("discover-detail-body")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(px(18.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .child(body)
+                        .child(section_label(t(cx, "discover-versions"), &c))
+                        .child(versions),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for DiscoverState {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_placeholder(window, cx);
+        let c = colors(cx);
+        let cf = curseforge_enabled() || Self::mock(cx);
+        let sources = segmented(
+            "discover-source",
+            PLATFORMS
+                .iter()
+                .map(|p| (SharedString::from(p.display_name()), *p == self.platform, *p != Platform::CurseForge || cf))
+                .collect(),
+            false,
+            cx,
+            |this, i, _, cx| this.set_platform_and_type(Some(PLATFORMS[i]), None, cx),
+        );
+        let types = platform_types(self.platform);
+        let tabs = tab_strip(
+            "discover-type",
+            types.iter().map(|ty| (t(cx, type_label_id(*ty)), *ty == self.ptype)).collect(),
+            cx,
+            |this, i, _, cx| {
+                let ty = platform_types(this.platform)[i];
+                this.set_platform_and_type(None, Some(ty), cx);
+            },
+        );
+        let sort_open = self.menu == Some(Menu::Sort);
+        let sort = div()
+            .relative()
+            .w(px(220.))
+            .child(dropdown_trigger(
+                "discover-sort",
+                None,
+                format!("{} {}", t(cx, "discover-sort"), t(cx, sort_label_id(self.sort))).into(),
+                sort_open,
+                cx,
+                |this, _, cx| {
+                    this.menu = if this.menu == Some(Menu::Sort) { None } else { Some(Menu::Sort) };
+                    cx.notify();
+                },
+            ))
+            .when(sort_open, |d| {
+                let items = SORTS.iter().map(|s| (t(cx, sort_label_id(*s)), *s == self.sort)).collect();
+                d.child(float(dropdown_menu("discover-sort-items", items, cx, |this, i, _, cx| {
+                    this.sort = SORTS[i];
+                    this.menu = None;
+                    this.search(false, cx);
+                })))
+            });
+        let count: Option<SharedString> = self.total.map(|n| ta(cx, "discover-results", crate::args![("count", n as i64)]));
+        let cf_note = (!cf).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .text_color(c.subtle)
+                .child(icon(IconName::KeyRound, 12., c.subtle))
+                .child(t(cx, "discover-curseforge-no-key"))
+        });
+        let sidebar = self.render_sidebar(cx);
+        let results = self.render_results(cx);
+        let detail = self.render_detail(cx);
+        div()
+            .id("discover")
+            .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && (this.detail.is_some() || this.menu.is_some()) {
+                    cx.stop_propagation();
+                    this.detail = None;
+                    this.menu = None;
+                    cx.notify();
+                }
+            }))
+            .relative()
+            .flex()
+            .size_full()
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.menu.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .child(sidebar)
+            .child(
+                div()
+                    .id("discover-main")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .px(px(28.))
+                    .py(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(div().flex().items_center().gap(px(16.)).child(sources).when_some(cf_note, |d, n| d.child(n)).child(div().flex_1()).child(tabs))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(10.))
+                            .child(div().flex_1().child(Input::new(&self.query).prefix(icon(IconName::Search, 16., c.muted))))
+                            .when(matches!(self.platform, Platform::Modrinth | Platform::CurseForge), |d| d.child(sort)),
+                    )
+                    .when_some(count, |d, n| d.child(div().text_size(px(12.)).text_color(c.muted).child(n)))
+                    .child(results),
+            )
+            .when_some(detail, |d, e| d.child(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_are_humanized() {
+        assert_eq!(humanize_slug("world-generation"), "World generation");
+        assert_eq!(humanize_slug(""), "");
+    }
+
+    #[test]
+    fn days_since_parses_rfc3339() {
+        let now = time::OffsetDateTime::now_utc() - time::Duration::days(3);
+        let s = now.format(&time::format_description::well_known::Rfc3339).unwrap();
+        assert_eq!(days_since(&s), Some(3));
+        assert_eq!(days_since("nope"), None);
+    }
+
+    #[test]
+    fn technic_and_ftb_only_list_modpacks() {
+        assert_eq!(platform_types(Platform::Technic), &[ProjectType::Modpack]);
+        assert_eq!(platform_types(Platform::Modrinth).len(), 5);
+    }
+
+    #[test]
+    fn mock_rows_filter_by_query() {
+        assert_eq!(mock_rows(Platform::Modrinth, ProjectType::Mod, "sod").len(), 1);
+        assert_eq!(mock_rows(Platform::Modrinth, ProjectType::Modpack, "").len(), 3);
+    }
+}

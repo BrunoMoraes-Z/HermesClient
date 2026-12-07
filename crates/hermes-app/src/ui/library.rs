@@ -1,37 +1,36 @@
-//! Library screen (prototype frame 01): collapsible groups of fixed-height instance cards.
+//! Library screen (prototype frame 01): collapsible groups of fixed-height instance cards (or a
+//! list), loader filters, context menu, drag and drop between groups and the empty state.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use hermes_core::LoaderKind;
 
-use crate::app::{HermesApp, InstanceTab, Overlay, Route, click};
+use crate::app::{HermesApp, InstanceTab, Route, click};
 use crate::i18n::{I18n, t, ta};
-use crate::model::{InstanceStatus, InstanceVm};
+use crate::model::{Group, InstanceStatus, InstanceVm};
+use crate::services::AppModels;
+use crate::services::launch::LaunchOptions;
 use crate::theme::colors;
+use crate::ui::menu::MenuEntry;
 use crate::ui::widgets::{ButtonKind, art, button, chip, icon};
 
 /// Card height is fixed for the whole grid (design system §1.5).
 pub const CARD_HEIGHT: f32 = 126.;
+/// Row height of the list view (fixed as well).
+pub const ROW_HEIGHT: f32 = 56.;
 const CARD_MIN_WIDTH: f32 = 260.;
 const GRID_GAP: f32 = 12.;
 const RAIL_WIDTH: f32 = 68.;
 const PAGE_PAD_X: f32 = 28.;
 
-/// Fixed-size grid cell: equal share of the row width, exactly `CARD_HEIGHT` tall.
-fn card_slot() -> gpui_kit::Div {
-    div()
-        .flex_1()
-        .flex_basis(px(0.))
-        .min_w_0()
-        .h(px(CARD_HEIGHT))
-        .min_h(px(CARD_HEIGHT))
-        .max_h(px(CARD_HEIGHT))
-        .overflow_hidden()
+/// Fixed-size grid cell: equal share of the row width, exactly `height` tall.
+fn slot(height: f32) -> gpui_kit::Div {
+    div().flex_1().flex_basis(px(0.)).min_w_0().h(px(height)).min_h(px(height)).max_h(px(height)).overflow_hidden()
 }
 
 /// Number of grid columns for a given window width.
@@ -41,7 +40,7 @@ pub fn grid_columns(window_width: f32) -> u16 {
 }
 
 /// Relative "last played" text (`3 days ago`, `yesterday`...).
-pub fn last_played_text(days: Option<u32>, cx: &gpui_kit::App) -> SharedString {
+pub fn last_played_text(days: Option<u32>, cx: &App) -> SharedString {
     match days {
         None => t(cx, "time-never"),
         Some(0) => t(cx, "time-today"),
@@ -53,56 +52,116 @@ pub fn last_played_text(days: Option<u32>, cx: &gpui_kit::App) -> SharedString {
     }
 }
 
-impl HermesApp {
-    fn visible_instances(&self, cx: &Context<Self>) -> Vec<&InstanceVm> {
-        let q = self.library_filter.read(cx).value().to_lowercase();
-        self.instances
-            .iter()
-            .filter(|i| self.loader_filter.is_none_or(|l| i.loader == l))
-            .filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q))
-            .collect()
+/// Status including live state: running game, active job (installing/launching).
+pub fn effective_status(inst: &InstanceVm, cx: &App) -> InstanceStatus {
+    let m = AppModels::get(cx);
+    if m.sessions.read(cx).is_running(&inst.id) {
+        return InstanceStatus::Running;
     }
+    if let Some(job) = m.jobs.read(cx).active_for(&inst.id) {
+        return InstanceStatus::Installing { progress: job.fraction().unwrap_or(0.) };
+    }
+    inst.status.clone()
+}
 
+/// Display name of a group (`""` = ungrouped).
+pub fn group_name(g: &Group, cx: &App) -> SharedString {
+    if g.id.is_empty() { t(cx, "library-ungrouped") } else { g.name.clone().into() }
+}
+
+/// Payload of a card being dragged.
+#[derive(Clone)]
+pub struct DraggedInstance {
+    pub id: String,
+    pub name: SharedString,
+}
+
+/// Drag preview: a small pill with the instance name.
+pub struct DragPreview {
+    name: SharedString,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = colors(cx);
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .bg(c.surface2)
+            .border_1()
+            .border_color(c.accent)
+            .text_color(c.text)
+            .text_size(px(13.))
+            .child(self.name.clone())
+    }
+}
+
+impl HermesApp {
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let i18n = cx.global::<I18n>();
-        let total_hours: u64 = self.instances.iter().map(|i| i.play_hours()).sum();
+        let models = AppModels::get(cx);
+        let (groups, instances, summary, loaded, broken) = {
+            let l = models.instances.read(cx);
+            (l.groups.clone(), l.instances.clone(), l.summary.clone(), l.loaded, l.broken.len())
+        };
+        let total_hours: u64 = instances.iter().map(|i| i.play_hours()).sum();
+        let size = match summary.disk_gb {
+            Some(gb) => format!("{} GB", cx.global::<I18n>().number(gb, 1)),
+            None => "—".into(),
+        };
+        let named_groups = groups.iter().filter(|g| !g.id.is_empty()).count();
         let subtitle = ta(
             cx,
             "library-subtitle",
             crate::args![
-                ("instances", self.instances.len() as i64),
-                ("groups", self.groups.len() as i64),
+                ("instances", instances.len() as i64),
+                ("groups", named_groups as i64),
                 ("hours", total_hours as i64),
-                ("size", format!("{} GB", i18n.number(self.summary.disk_gb, 1))),
+                ("size", size),
             ],
         );
         let cols = grid_columns(f32::from(window.viewport_size().width));
 
-        let loaders: [(Option<LoaderKind>, SharedString); 5] = [
+        let loaders: [(Option<LoaderKind>, SharedString); 6] = [
             (None, t(cx, "library-filter-all")),
             (Some(LoaderKind::Fabric), "Fabric".into()),
             (Some(LoaderKind::Forge), "Forge".into()),
             (Some(LoaderKind::NeoForge), "NeoForge".into()),
+            (Some(LoaderKind::Quilt), "Quilt".into()),
             (Some(LoaderKind::Vanilla), "Vanilla".into()),
         ];
-        let chips = loaders.into_iter().enumerate().map(|(i, (loader, label))| {
-            chip(("loader-chip", i), label, self.loader_filter == loader, cx).on_click(click(cx, move |this, _, cx| {
-                this.loader_filter = loader;
-                cx.notify();
-            }))
-        }).collect::<Vec<_>>();
+        let chips = loaders
+            .into_iter()
+            .enumerate()
+            .map(|(i, (loader, label))| {
+                chip(("loader-chip", i), label, self.loader_filter == loader, cx).on_click(click(cx, move |this, _, cx| {
+                    this.loader_filter = loader;
+                    cx.notify();
+                }))
+            })
+            .collect::<Vec<_>>();
 
-        let visible: Vec<InstanceVm> = self.visible_instances(cx).into_iter().cloned().collect();
-        let filtering = self.loader_filter.is_some() || !self.library_filter.read(cx).value().is_empty();
+        let q = self.library_filter.read(cx).value().to_lowercase();
+        let visible: Vec<InstanceVm> = instances
+            .iter()
+            .filter(|i| self.loader_filter.is_none_or(|l| i.loader == l))
+            .filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q))
+            .cloned()
+            .collect();
+        let filtering = self.loader_filter.is_some() || !q.is_empty();
         let mut sections: Vec<AnyElement> = Vec::new();
-        for g in self.groups.clone() {
+        if loaded && instances.is_empty() {
+            sections.push(self.render_empty_library(cx));
+        }
+        for g in groups.iter() {
             let members: Vec<&InstanceVm> = visible.iter().filter(|i| i.group == g.id).collect();
-            if members.is_empty() && filtering {
+            if members.is_empty() && (filtering || g.id.is_empty()) {
                 continue;
             }
-            let collapsed = self.collapsed.contains(&g.id) && !filtering;
+            let collapsed = g.collapsed && !filtering;
             let gid = g.id.clone();
+            let drop_gid = g.id.clone();
             let header = div()
                 .id(SharedString::from(format!("group-{}", g.id)))
                 .flex()
@@ -111,7 +170,7 @@ impl HermesApp {
                 .h(px(28.))
                 .cursor_pointer()
                 .child(icon(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }, 15., c.muted))
-                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(g.name.clone()))
+                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(group_name(g, cx)))
                 .child(
                     div()
                         .px(px(7.))
@@ -122,26 +181,40 @@ impl HermesApp {
                         .child(members.len().to_string()),
                 )
                 .child(div().flex_1().h(px(1.)).ml(px(6.)).bg(c.border))
-                .on_click(click(cx, move |this, _, cx| {
-                    if !this.collapsed.remove(&gid) {
-                        this.collapsed.insert(gid.clone());
-                    }
-                    cx.notify();
+                .on_click(click(cx, move |_, _, cx| {
+                    let m = AppModels::get(cx);
+                    m.instances.update(cx, |l, cx| {
+                        let now = l.groups.iter().find(|g| g.id == gid).is_some_and(|g| g.collapsed);
+                        l.set_group_collapsed(&gid, !now, cx);
+                    });
                 }));
-            let mut section = div().flex().flex_col().gap(px(10.)).child(header);
+            let mut section = div()
+                .id(SharedString::from(format!("group-section-{}", g.id)))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .rounded(px(10.))
+                .drag_over::<DraggedInstance>(move |s, _, _, _| s.bg(c.accent_soft))
+                .on_drop(move |d: &DraggedInstance, _, cx| {
+                    let target = (!drop_gid.is_empty()).then(|| drop_gid.clone());
+                    let id = d.id.clone();
+                    AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&id, target, cx));
+                })
+                .child(header);
             if !collapsed {
                 // Explicit flex rows instead of CSS grid: grid auto-rows grew some cards past
                 // CARD_HEIGHT. Every cell is a fixed-height, equal-width slot, and missing cells
                 // in the last row are padded with empty slots so widths stay level.
-                let cols = if self.list_view { 1 } else { usize::from(cols.max(1)) };
-                let mut grid = div().flex().flex_col().gap(px(GRID_GAP));
+                let (cols, height) = if self.list_view { (1, ROW_HEIGHT) } else { (usize::from(cols.max(1)), CARD_HEIGHT) };
+                let mut grid = div().flex().flex_col().gap(px(if self.list_view { 6. } else { GRID_GAP }));
                 for chunk in members.chunks(cols) {
                     let mut row = div().flex().gap(px(GRID_GAP));
                     for inst in chunk {
-                        row = row.child(card_slot().child(self.render_card(inst, cx)));
+                        let el = if self.list_view { self.render_row(inst, cx) } else { self.render_card(inst, cx) };
+                        row = row.child(slot(height).child(el));
                     }
                     for _ in chunk.len()..cols {
-                        row = row.child(card_slot());
+                        row = row.child(slot(height));
                     }
                     grid = grid.child(row);
                 }
@@ -149,14 +222,21 @@ impl HermesApp {
             }
             sections.push(section.into_any_element());
         }
-        if sections.is_empty() {
+        if sections.is_empty() && loaded {
+            sections.push(
+                div().py(px(60.)).flex().justify_center().text_color(c.muted).child(t(cx, "library-no-results")).into_any_element(),
+            );
+        }
+        if broken > 0 {
             sections.push(
                 div()
-                    .py(px(60.))
                     .flex()
-                    .justify_center()
-                    .text_color(c.muted)
-                    .child(t(cx, "library-no-results"))
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(c.warning)
+                    .child(icon(IconName::TriangleAlert, 14., c.warning))
+                    .child(ta(cx, "library-broken", crate::args![("count", broken as i64)]))
                     .into_any_element(),
             );
         }
@@ -210,19 +290,19 @@ impl HermesApp {
                             .flex_1()
                             .gap(px(4.))
                             .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(t(cx, "nav-library")))
-                            .child(div().text_color(c.muted).child(subtitle)),
+                            .child(div().text_color(c.muted).child(if loaded { subtitle } else { t(cx, "library-loading") })),
                     )
                     .child(
                         div()
                             .flex()
                             .gap(px(10.))
-                            .child(button("library-import", ButtonKind::Secondary, Some(IconName::FolderInput), t(cx, "library-import"), false, cx))
+                            .child(
+                                button("library-import", ButtonKind::Secondary, Some(IconName::FolderInput), t(cx, "library-import"), false, cx)
+                                    .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                            )
                             .child(
                                 button("library-new", ButtonKind::Primary, Some(IconName::Plus), t(cx, "library-new-instance"), false, cx)
-                                    .on_click(click(cx, |this, _, cx| {
-                                        this.overlay = Overlay::NewInstance;
-                                        cx.notify();
-                                    })),
+                                    .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
                             ),
                     ),
             )
@@ -231,11 +311,7 @@ impl HermesApp {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .w(px(260.))
-                            .child(Input::new(&self.library_filter).prefix(icon(IconName::ListFilter, 15., c.muted))),
-                    )
+                    .child(div().w(px(260.)).child(Input::new(&self.library_filter).prefix(icon(IconName::ListFilter, 15., c.muted))))
                     .child(div().flex().gap(px(6.)).ml(px(4.)).children(chips))
                     .child(div().flex_1())
                     .child(select_like(t(cx, "library-group-by"), t(cx, "library-group-category")))
@@ -257,11 +333,186 @@ impl HermesApp {
             .into_any_element()
     }
 
-    fn render_card(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> AnyElement {
+    /// Empty library: create, import, explore modpacks (design system §5).
+    fn render_empty_library(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let hours = inst.play_secs.map(|s| (s / 3600) as i64);
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .py(px(70.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(60.))
+                    .rounded(px(14.))
+                    .bg(c.surface2)
+                    .child(icon(IconName::LibraryBig, 28., c.muted)),
+            )
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "library-empty-title")))
+            .child(div().text_color(c.muted).child(t(cx, "library-empty-body")))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .pt(px(8.))
+                    .child(
+                        button("empty-create", ButtonKind::Primary, Some(IconName::Plus), t(cx, "library-new-instance"), false, cx)
+                            .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                    )
+                    .child(
+                        button("empty-import", ButtonKind::Secondary, Some(IconName::FolderInput), t(cx, "library-import"), false, cx)
+                            .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                    )
+                    .child(
+                        button("empty-explore", ButtonKind::Ghost, Some(IconName::Compass), t(cx, "library-explore-modpacks"), false, cx)
+                            .on_click(click(cx, |this, _, cx| this.navigate(Route::Discover, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Context menu of an instance (cards, list rows, instance header "…").
+    pub fn instance_menu(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let models = AppModels::get(cx);
+        let running = models.sessions.read(cx).is_running(&inst.id);
+        let busy = models.jobs.read(cx).is_locked(&inst.id);
+        let groups: Vec<Group> = models.instances.read(cx).groups.clone();
         let id = inst.id.clone();
-        let (status_icon, status_text, status_color) = match &inst.status {
+        let mut entries = Vec::new();
+        let i1 = id.clone();
+        let i2 = id.clone();
+        let i3 = id.clone();
+        if running {
+            entries.push(MenuEntry::item(IconName::Square, t(cx, "action-stop"), move |_, _, cx| {
+                AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&i1, cx));
+            }));
+        } else {
+            entries.push(
+                MenuEntry::item(IconName::Play, t(cx, "action-play"), move |_, _, cx| {
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&i1, LaunchOptions::default(), cx));
+                })
+                .disabled(busy),
+            );
+            entries.push(
+                MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |_, _, cx| {
+                    let opts = LaunchOptions { offline: true, ..Default::default() };
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&i2, opts, cx));
+                })
+                .disabled(busy),
+            );
+        }
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::item(IconName::Pencil, t(cx, "action-edit"), move |this, _, cx| {
+            this.instance_settings_page = crate::ui::instance_settings::SettingsSubPage::General;
+            this.navigate(Route::Instance { id: i3.clone(), tab: InstanceTab::Settings }, cx);
+        }));
+        let name = inst.name.clone();
+        let i4 = id.clone();
+        entries.push(
+            MenuEntry::item(IconName::Copy, t(cx, "action-duplicate"), move |_, _, cx| {
+                let copy = crate::i18n::ta(cx, "instance-copy-name", crate::args![("name", name.clone())]).to_string();
+                AppModels::get(cx).instances.update(cx, |l, cx| l.duplicate(&i4, copy, cx));
+            })
+            .disabled(inst.dir.is_none()),
+        );
+        entries.push(MenuEntry::Header(t(cx, "action-move-to-group")));
+        for g in groups.iter().filter(|g| g.id != inst.group) {
+            let gid = g.id.clone();
+            let iid = id.clone();
+            entries.push(MenuEntry::item(IconName::FolderInput, group_name(g, cx), move |_, _, cx| {
+                let target = (!gid.is_empty()).then(|| gid.clone());
+                AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&iid, target, cx));
+            }));
+        }
+        if !inst.group.is_empty() && !groups.iter().any(|g| g.id.is_empty()) {
+            let iid = id.clone();
+            entries.push(MenuEntry::item(IconName::FolderInput, t(cx, "library-ungrouped"), move |_, _, cx| {
+                AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&iid, None, cx));
+            }));
+        }
+        entries.push(MenuEntry::Separator);
+        let dir = inst.dir.clone();
+        entries.push(
+            MenuEntry::item(IconName::FolderOpen, t(cx, "action-open-folder"), move |_, _, cx| {
+                if let Some(d) = &dir {
+                    cx.open_with_system(d);
+                }
+            })
+            .disabled(inst.dir.is_none()),
+        );
+        let i5 = id.clone();
+        entries.push(
+            MenuEntry::item(IconName::Trash, t(cx, "action-delete"), move |this, _, cx| {
+                if matches!(&this.history.current, Route::Instance { id, .. } if *id == i5) {
+                    this.navigate(Route::Library, cx);
+                }
+                AppModels::get(cx).instances.update(cx, |l, cx| l.delete(&i5, cx));
+            })
+            .danger()
+            .disabled(running || busy || inst.dir.is_none()),
+        );
+        entries
+    }
+
+    fn open_instance_menu(&mut self, id: &str, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(inst) = AppModels::get(cx).instances.read(cx).get(id).cloned() else { return };
+        let entries = self.instance_menu(&inst, cx);
+        self.open_menu(ev.position, entries, cx);
+    }
+
+    fn card_action(&self, inst: &InstanceVm, status: &InstanceStatus, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let base = div()
+            .id(SharedString::from(format!("card-action-{}", inst.id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .rounded(px(8.))
+            .cursor_pointer();
+        let id = inst.id.clone();
+        match status {
+            InstanceStatus::Running => base
+                .bg(c.danger_soft)
+                .child(div().size(px(12.)).rounded(px(2.)).border_1().border_color(c.danger))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&id, cx));
+                }))
+                .into_any_element(),
+            InstanceStatus::Installing { .. } => base
+                .bg(c.surface3)
+                .hover(move |s| s.bg(c.border_strong))
+                .child(icon(IconName::X, 15., c.muted))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    let jobs = AppModels::get(cx).jobs;
+                    let job = jobs.read(cx).active_for(&id).map(|j| j.id);
+                    if let Some(j) = job {
+                        jobs.update(cx, |m, cx| m.cancel(j, cx));
+                    }
+                }))
+                .into_any_element(),
+            _ => base
+                .bg(c.accent)
+                .hover(move |s| s.bg(c.accent_hover))
+                .child(icon(IconName::Play, 15., c.accent_fg))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&id, LaunchOptions::default(), cx));
+                }))
+                .into_any_element(),
+        }
+    }
+
+    fn status_parts(&self, inst: &InstanceVm, status: &InstanceStatus, cx: &mut Context<Self>) -> (IconName, SharedString, gpui_kit::Hsla) {
+        let c = colors(cx);
+        match status {
             InstanceStatus::Running => (IconName::CirclePlay, t(cx, "status-running"), c.success),
             InstanceStatus::UpdateAvailable { version } => (
                 IconName::CircleArrowUp,
@@ -273,51 +524,59 @@ impl HermesApp {
                 ta(cx, "status-installing", crate::args![("percent", (progress * 100.).round() as i64)]),
                 c.accent,
             ),
-            InstanceStatus::Alerts { count } => (
-                IconName::ShieldAlert,
-                ta(cx, "status-alerts", crate::args![("count", *count as i64)]),
-                c.danger,
-            ),
+            InstanceStatus::Alerts { count } => {
+                (IconName::ShieldAlert, ta(cx, "status-alerts", crate::args![("count", *count as i64)]), c.danger)
+            }
             InstanceStatus::Idle => (IconName::Clock, last_played_text(inst.last_played_days, cx), c.muted),
-        };
+        }
+    }
+
+    fn hours_badge(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let c = colors(cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.))
+            .h(px(24.))
+            .px(px(8.))
+            .rounded(px(6.))
+            .bg(c.surface2)
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(icon(IconName::Hourglass, 12., c.muted))
+            .child(match inst.play_secs {
+                Some(s) => ta(cx, "hours-short", crate::args![("hours", (s / 3600) as i64)]),
+                None => "—".into(),
+            })
+    }
+
+    fn shield(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        div()
+            .id(SharedString::from(format!("card-shield-{}", inst.id)))
+            .flex_none()
+            .tooltip({
+                let tip = if inst.sandbox_ok { t(cx, "sandbox-ok") } else { t(cx, "sandbox-alert") };
+                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+            })
+            .child(if inst.sandbox_ok {
+                icon(IconName::ShieldCheck, 16., c.success)
+            } else {
+                icon(IconName::ShieldAlert, 16., c.danger)
+            })
+            .into_any_element()
+    }
+
+    fn render_card(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let status = effective_status(inst, cx);
+        let id = inst.id.clone();
+        let menu_id = inst.id.clone();
+        let (status_icon, status_text, status_color) = self.status_parts(inst, &status, cx);
         let name: SharedString = inst.name.clone().into();
         let tooltip_name = name.clone();
-
-        let action = {
-            let base = div()
-                .id(SharedString::from(format!("card-action-{}", inst.id)))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(32.))
-                .rounded(px(8.))
-                .cursor_pointer();
-            match &inst.status {
-                InstanceStatus::Running => base
-                    .bg(c.danger_soft)
-                    .child(div().size(px(12.)).rounded(px(2.)).border_1().border_color(c.danger))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.stop_running(cx);
-                    })),
-                InstanceStatus::Installing { .. } => base
-                    .bg(c.surface3)
-                    .hover(move |s| s.bg(c.border_strong))
-                    .child(icon(IconName::X, 15., c.muted)),
-                _ => base
-                    .bg(c.accent)
-                    .hover(move |s| s.bg(c.accent_hover))
-                    .child(icon(IconName::Play, 15., c.accent_fg))
-                    .on_click({
-                        let id = id.clone();
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.play(&id, cx);
-                        })
-                    }),
-            }
-        };
+        let drag = DraggedInstance { id: inst.id.clone(), name: name.clone() };
 
         div()
             .id(SharedString::from(format!("card-{}", inst.id)))
@@ -333,9 +592,9 @@ impl HermesApp {
             .border_color(c.border)
             .cursor_pointer()
             .hover(move |s| s.border_color(c.border_strong))
-            .on_click(click(cx, move |this, _, cx| {
-                this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)
-            }))
+            .on_click(click(cx, move |this, _, cx| this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_instance_menu(&menu_id, ev, cx)))
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview { name: d.name.clone() }))
             .child(
                 div()
                     .flex()
@@ -356,9 +615,7 @@ impl HermesApp {
                                     .text_size(px(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .tooltip(move |w, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(tooltip_name.clone()).build(w, cx)
-                                    })
+                                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip_name.clone()).build(w, cx))
                                     .child(name),
                             )
                             .child(
@@ -388,57 +645,60 @@ impl HermesApp {
                             .child(icon(status_icon, 14., status_color))
                             .child(div().truncate().child(status_text)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(5.))
-                            .h(px(24.))
-                            .px(px(8.))
-                            .rounded(px(6.))
-                            .bg(c.surface2)
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(icon(IconName::Hourglass, 12., c.muted))
-                            .child(match hours {
-                                Some(h) => ta(cx, "hours-short", crate::args![("hours", h)]),
-                                None => "—".into(),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("card-shield-{}", inst.id)))
-                            .flex_none()
-                            .tooltip({
-                                let tip = if inst.sandbox_ok { t(cx, "sandbox-ok") } else { t(cx, "sandbox-alert") };
-                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-                            })
-                            .child(if inst.sandbox_ok {
-                                icon(IconName::ShieldCheck, 16., c.success)
-                            } else {
-                                icon(IconName::ShieldAlert, 16., c.danger)
-                            }),
-                    )
-                    .child(action),
+                    .child(self.hours_badge(inst, cx))
+                    .child(self.shield(inst, cx))
+                    .child(self.card_action(inst, &status, cx)),
             )
             .into_any_element()
     }
 
-    /// Mock launch: marks the instance as running (the real launcher replaces this).
-    pub fn play(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        if let Some(i) = self.instances.iter_mut().find(|i| i.id == id) {
-            i.status = InstanceStatus::Running;
-            self.running = Some(crate::model::RunningSession {
-                instance_id: i.id.clone(),
-                instance_name: i.name.clone(),
-                started_at: "12:41".into(),
-            });
-        }
-        cx.notify();
+    /// List view row (fixed height).
+    fn render_row(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let status = effective_status(inst, cx);
+        let id = inst.id.clone();
+        let menu_id = inst.id.clone();
+        let (status_icon, status_text, status_color) = self.status_parts(inst, &status, cx);
+        let name: SharedString = inst.name.clone().into();
+        let drag = DraggedInstance { id: inst.id.clone(), name: name.clone() };
+        div()
+            .id(SharedString::from(format!("row-{}", inst.id)))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .size_full()
+            .px(px(12.))
+            .rounded(px(10.))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.border)
+            .cursor_pointer()
+            .hover(move |s| s.border_color(c.border_strong))
+            .on_click(click(cx, move |this, _, cx| this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_instance_menu(&menu_id, ev, cx)))
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview { name: d.name.clone() }))
+            .child(art(&inst.art, 36., 8.))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+            .child(div().w(px(160.)).truncate().text_size(px(12.)).text_color(c.muted).child(format!(
+                "{}  •  {}",
+                inst.loader.display_name(),
+                inst.mc_version
+            )))
+            .child(
+                div()
+                    .w(px(170.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(status_color)
+                    .child(icon(status_icon, 14., status_color))
+                    .child(div().truncate().child(status_text)),
+            )
+            .child(self.hours_badge(inst, cx))
+            .child(self.shield(inst, cx))
+            .child(self.card_action(inst, &status, cx))
+            .into_any_element()
     }
 }
 

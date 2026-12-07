@@ -15,7 +15,7 @@ use crate::app::{HermesApp, Route, SettingsSection, click};
 use crate::i18n::{LanguagePref, t};
 use crate::settings::{self, AppSettings};
 use crate::theme::{Palette, colors, hsla};
-use crate::ui::widgets::{icon, under_construction};
+use crate::ui::widgets::icon;
 
 /// Localized name of a theme (built-ins are translated, user themes use their own name).
 pub fn theme_display_name(id: &str, cx: &App) -> SharedString {
@@ -66,15 +66,13 @@ impl HermesApp {
         }).collect::<Vec<_>>();
         let body = match section {
             SettingsSection::Appearance => self.render_appearance(window, cx),
-            other => {
-                let (_, id) = section_meta(other);
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(t(cx, id)))
-                    .child(under_construction(t(cx, "under-construction-title"), t(cx, "under-construction-body"), cx))
-                    .into_any_element()
-            }
+            SettingsSection::Java => crate::ui::settings_pages::java::render(self, window, cx),
+            SettingsSection::Sandbox => crate::ui::settings_pages::sandbox::render(self, window, cx),
+            SettingsSection::Downloads => crate::ui::settings_pages::downloads::render(self, window, cx),
+            SettingsSection::Accounts => crate::ui::settings_pages::accounts::render(self, window, cx),
+            SettingsSection::Shortcuts => crate::ui::settings_pages::shortcuts::render(self, window, cx),
+            SettingsSection::Advanced => crate::ui::settings_pages::advanced::render(self, window, cx),
+            SettingsSection::About => crate::ui::settings_pages::about::render(self, window, cx),
         };
         div()
             .flex()
@@ -265,7 +263,7 @@ impl HermesApp {
     }
 }
 
-fn radio(active: bool, c: &Palette) -> gpui_kit::Div {
+pub fn radio(active: bool, c: &Palette) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
@@ -277,7 +275,7 @@ fn radio(active: bool, c: &Palette) -> gpui_kit::Div {
         .when(active, |d| d.child(div().size(px(6.)).rounded(px(3.)).bg(c.accent)))
 }
 
-fn setting_row(title: SharedString, desc: SharedString, control: AnyElement, c: &Palette) -> gpui_kit::Div {
+pub fn setting_row(title: SharedString, desc: SharedString, control: AnyElement, c: &Palette) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
@@ -297,7 +295,7 @@ fn setting_row(title: SharedString, desc: SharedString, control: AnyElement, c: 
         .child(control)
 }
 
-fn segmented(
+pub fn segmented(
     id: &'static str,
     options: Vec<(SharedString, bool)>,
     cx: &mut Context<HermesApp>,

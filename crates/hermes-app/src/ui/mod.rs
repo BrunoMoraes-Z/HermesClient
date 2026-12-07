@@ -1,8 +1,34 @@
-//! Screens and widgets. Each screen is a set of `impl HermesApp` render methods.
+//! Screens and widgets.
+//!
+//! Existing screens are `impl HermesApp` render methods (library, instance, settings_view, shell);
+//! routed screens added later expose `render(app, window, cx)` free functions (see `crate::app`).
 
+pub mod accounts;
+pub mod discover;
+pub mod icon_picker;
 pub mod instance;
+pub mod instance_content;
+pub mod instance_controls;
+pub mod instance_logs;
+pub mod instance_servers;
+pub mod instance_settings;
 pub mod library;
+pub mod menu;
+pub mod new_instance;
+pub mod settings_pages;
 pub mod settings_view;
 pub mod shell;
+pub mod tasks;
 pub mod widgets;
 pub mod window_controls;
+// Helpers of the Discover / New instance / Icon picker / Accounts / Settings pages (U2).
+pub mod accounts_view;
+pub mod content_install;
+pub mod discover_view;
+pub mod icon_picker_view;
+pub mod kit;
+pub mod new_instance_view;
+pub mod pack_import;
+pub mod qr;
+pub mod remote_image;
+pub mod skin_view;

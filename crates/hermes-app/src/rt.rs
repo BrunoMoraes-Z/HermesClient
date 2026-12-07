@@ -1,4 +1,4 @@
-//! Bridge between the tokio runtime and GPUI executors (`docs/01-arquitetura.md` §4).
+//! Bridge between the tokio runtime and GPUI executors (`docs/01-architecture.md` §4).
 //!
 //! GPUI's executors do not provide a tokio reactor, while every domain crate (reqwest, tokio::fs,
 //! processes) needs one. We own a multi-thread tokio runtime stored as a GPUI [`Global`] and expose
@@ -32,6 +32,11 @@ impl Tokio {
             .enable_all()
             .build()?;
         Ok(Self { runtime })
+    }
+
+    /// Handle of the runtime (before it becomes a GPUI global).
+    pub fn handle_ref(&self) -> &Handle {
+        self.runtime.handle()
     }
 
     pub fn handle(cx: &App) -> Handle {

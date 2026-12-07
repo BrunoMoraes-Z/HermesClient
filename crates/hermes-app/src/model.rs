@@ -1,16 +1,22 @@
-//! View models: what the screens render. Today they are filled by [`crate::mock`]; the domain
-//! integration (hermes-instance, hermes-launch, hermes-platforms...) will build the same types.
+//! View models: what the screens render. Built by the services layer ([`crate::services`]) from
+//! the domain crates, or by [`crate::mock`] in mock mode.
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use hermes_core::{LoaderKind, SandboxProfile};
+use hermes_core::{InstanceConfig, LoaderKind, SandboxProfile};
 use hermes_theme::Rgba;
 
-/// Instance art: a Lucide glyph over a two-color gradient (art is exempt from theme tokens).
+/// Instance art: a Lucide glyph over a two-color gradient (art is exempt from theme tokens), or an
+/// image from the icon library.
 #[derive(Debug, Clone)]
 pub struct InstanceArt {
     pub glyph: IconName,
     pub from: Rgba,
     pub to: Rgba,
+    /// Icon image (PNG from the icon library) drawn instead of the glyph when present.
+    pub image: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,14 +31,17 @@ pub enum InstanceStatus {
 
 #[derive(Debug, Clone)]
 pub struct Group {
+    /// Group id (`""` = the implicit "Ungrouped" section).
     pub id: String,
     pub name: String,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct InstanceVm {
     pub id: String,
     pub name: String,
+    /// Group id (`""` = ungrouped).
     pub group: String,
     pub loader: LoaderKind,
     pub loader_version: String,
@@ -49,11 +58,24 @@ pub struct InstanceVm {
     pub sandbox: SandboxProfile,
     /// Scanner result: `false` shows the red shield.
     pub sandbox_ok: bool,
+    /// Instance folder (`None` in mock mode).
+    pub dir: Option<PathBuf>,
+    /// The full `instance.toml` (`None` in mock mode).
+    pub config: Option<Arc<InstanceConfig>>,
+    /// Newer schema than supported: never written.
+    pub read_only: bool,
+    /// Unix timestamp of the last session start (sorting).
+    pub last_played_ts: Option<i64>,
 }
 
 impl InstanceVm {
     pub fn play_hours(&self) -> u64 {
         self.play_secs.unwrap_or(0) / 3600
+    }
+
+    /// `<instance>/.minecraft`.
+    pub fn game_dir(&self) -> Option<PathBuf> {
+        self.dir.as_ref().map(|d| d.join(".minecraft"))
     }
 }
 
@@ -66,9 +88,13 @@ pub enum ContentSource {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContentStatus {
+    /// Hash matched a platform file.
     Verified,
     UpdateAvailable,
+    /// Unknown origin (local file not found on any platform).
     Unverified,
+    /// Not hashed/checked yet.
+    Pending,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +107,26 @@ pub struct ModVm {
     pub enabled: bool,
     pub glyph: IconName,
     pub color: Rgba,
+    /// Current path on disk (`None` in mock mode).
+    pub path: Option<PathBuf>,
+    /// File name without `.disabled`.
+    pub file_name: String,
+    pub sha1: Option<String>,
+    pub sha512: Option<String>,
+    pub size: u64,
+    /// Newest compatible version found by the update check.
+    pub update: Option<ModUpdate>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModUpdate {
+    pub version_number: String,
+    pub version_id: String,
+    pub file_name: String,
+    pub url: String,
+    pub sha1: Option<String>,
+    pub sha512: Option<String>,
+    pub size: u64,
 }
 
 /// A game session in progress (pill in the top bar).
@@ -100,7 +146,8 @@ pub struct TaskVm {
 }
 
 /// Library summary shown under the page title.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LibrarySummary {
-    pub disk_gb: f64,
+    /// Disk usage of all instances (GB). `None` until measured.
+    pub disk_gb: Option<f64>,
 }

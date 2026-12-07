@@ -10,13 +10,8 @@ use crate::model::*;
 pub fn groups() -> Vec<Group> {
     [("tech", "Technology"), ("adventure", "Adventure & RPG"), ("vanilla", "Vanilla+"), ("archive", "Archive")]
         .into_iter()
-        .map(|(id, name)| Group { id: id.into(), name: name.into() })
+        .map(|(id, name)| Group { id: id.into(), name: name.into(), collapsed: matches!(id, "vanilla" | "archive") })
         .collect()
-}
-
-/// Groups collapsed on first launch (as in the prototype).
-pub fn collapsed_groups() -> Vec<String> {
-    vec!["vanilla".into(), "archive".into()]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -47,7 +42,7 @@ fn inst(
         .into(),
         mc_version: mc.into(),
         java: if mc.starts_with("1.21") { 21 } else if mc.starts_with("1.20") { 17 } else { 8 },
-        art: InstanceArt { glyph, from: Rgba::hex(colors.0), to: Rgba::hex(colors.1) },
+        art: InstanceArt { glyph, from: Rgba::hex(colors.0), to: Rgba::hex(colors.1), image: None },
         sandbox_ok: !matches!(status, InstanceStatus::Alerts { .. }),
         status,
         play_secs: hours.map(|h| h * 3600),
@@ -55,6 +50,10 @@ fn inst(
         last_session_secs: 2 * 3600 + 5 * 60,
         sessions: hours.map(|h| (h / 2).max(1) as u32).unwrap_or(0),
         sandbox: SandboxProfile::Balanced,
+        dir: None,
+        config: None,
+        read_only: false,
+        last_played_ts: last_played_days.map(|d| 1_765_000_000 - i64::from(d) * 86_400),
     }
 }
 
@@ -160,7 +159,7 @@ pub fn instances() -> Vec<InstanceVm> {
 }
 
 pub fn summary() -> LibrarySummary {
-    LibrarySummary { disk_gb: 38.2 }
+    LibrarySummary { disk_gb: Some(38.2) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,6 +174,20 @@ fn m(
     color: u32,
 ) -> ModVm {
     ModVm {
+        file_name: format!("{}.jar", name.to_lowercase().replace(' ', "-")),
+        path: None,
+        sha1: None,
+        sha512: None,
+        size: 0,
+        update: (status == ContentStatus::UpdateAvailable).then(|| ModUpdate {
+            version_number: match name { "Fabric API" => "0.116.1+1.21.1", "Iris Shaders" => "1.8.4", _ => "latest" }.into(),
+            version_id: String::new(),
+            file_name: String::new(),
+            url: String::new(),
+            sha1: None,
+            sha512: None,
+            size: 0,
+        }),
         name: name.into(),
         author: author.map(Into::into),
         version: version.map(Into::into),
@@ -200,19 +213,20 @@ pub fn mods() -> Vec<ModVm> {
     ]
 }
 
-pub fn running() -> Option<RunningSession> {
-    Some(RunningSession {
-        instance_id: "create-ab".into(),
-        instance_name: "Create: Above & Beyond".into(),
-        started_at: "12:41".into(),
-    })
-}
-
-pub fn tasks() -> Vec<TaskVm> {
+/// Log lines of the mock running session (Logs tab).
+pub fn log_lines() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
     vec![
-        TaskVm { title: "Mekanism Solo".into(), detail: "142 / 230".into(), progress: Some(0.62) },
-        TaskVm { title: "Xaero's World Map 24.6.1".into(), detail: "3.1 / 4.8 MB".into(), progress: Some(0.64) },
-        TaskVm { title: "Temurin 21.0.5".into(), detail: String::new(), progress: None },
+        ("12:41:02", "INFO", "main", "Setting user: Bruno_MC"),
+        ("12:41:03", "INFO", "main", "Loading Minecraft 1.21.1 with Fabric Loader 0.16.9"),
+        ("12:41:04", "INFO", "FabricLoader", "Loading 142 mods: cobblemon 1.6.1, fabric-api 0.115.0, sodium 0.6.5, ..."),
+        ("12:41:07", "WARN", "Sodium", "Detected outdated graphics driver (NVIDIA 531.18). Consider updating."),
+        ("12:41:09", "SANDBOX", "broker", "Mediated request: open URL https://cobblemon.com/wiki (allowed by the user)"),
+        ("12:41:12", "INFO", "Render thread", "Backend library: LWJGL version 3.3.3"),
+        ("12:41:15", "SANDBOX", "policy", "Blocked: read of %LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cookies by coolmod-1.0.jar"),
+        ("12:41:15", "ERROR", "coolmod", "java.nio.file.AccessDeniedException: C:\\Users\\...\\Cookies"),
+        ("12:41:18", "INFO", "Render thread", "Created: 2048x1024x4 minecraft:textures/atlas/blocks.png-atlas"),
+        ("12:41:22", "INFO", "Server thread", "Preparing level \"Mundo Cobblemon\""),
+        ("12:41:25", "INFO", "Render thread", "Connecting to play.cobblebr.com.br, 25565"),
     ]
 }
 
@@ -225,6 +239,7 @@ mod tests {
         let groups = groups();
         for i in instances() {
             assert!(groups.iter().any(|g| g.id == i.group), "{}", i.id);
+            assert!(i.dir.is_none());
         }
         assert_eq!(instances().len(), 14);
     }

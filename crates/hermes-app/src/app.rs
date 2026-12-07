@@ -1,19 +1,39 @@
 //! Root view: shell (rail + top bar), router with history, overlays and keyboard shortcuts.
+//!
+//! ## Adding a screen (extension point)
+//!
+//! Every [`Route`] dispatches to a free function `crate::ui::<module>::render(app, window, cx)`
+//! returning an `AnyElement`. Screens read the app state from [`crate::services::AppModels`] and the
+//! domain services from [`crate::services::Services`]; the root view already re-renders whenever a
+//! model notifies. Screen-local state (inputs, selections, search results) lives in an entity owned
+//! by the screen module, obtained with [`HermesApp::screen`]:
+//!
+//! ```ignore
+//! pub struct DiscoverState { query: Entity<InputState>, ... }
+//! pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesApp>) -> AnyElement {
+//!     let state = app.screen::<DiscoverState>(cx, |cx| cx.new(|cx| DiscoverState::new(window, cx)));
+//!     ...
+//! }
+//! ```
+//!
+//! Modal routes ([`Route::is_modal`]: new instance, icon picker) are drawn over the previous page;
+//! their module renders the whole modal (scrim included) and closes it with
+//! [`HermesApp::close_modal`].
 
-use std::collections::{BTreeSet, HashSet};
+use std::any::{Any, TypeId};
+use std::collections::{BTreeSet, HashMap};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Window, div, px,
 };
 use hermes_core::{Locale, LoaderKind};
 
 use crate::i18n::{I18n, t};
-use crate::mock;
-use crate::model::*;
+use crate::services::AppModels;
 use crate::theme::colors;
 
 gpui_kit::actions!(
@@ -67,8 +87,9 @@ impl InstanceTab {
     }
 }
 
+/// Pages of the global Settings screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsSection {
+pub enum SettingsPage {
     Appearance,
     Java,
     Sandbox,
@@ -79,16 +100,19 @@ pub enum SettingsSection {
     About,
 }
 
-impl SettingsSection {
-    pub const ALL: [SettingsSection; 8] = [
-        SettingsSection::Appearance,
-        SettingsSection::Java,
-        SettingsSection::Sandbox,
-        SettingsSection::Downloads,
-        SettingsSection::Accounts,
-        SettingsSection::Shortcuts,
-        SettingsSection::Advanced,
-        SettingsSection::About,
+/// Former name, kept for existing code.
+pub type SettingsSection = SettingsPage;
+
+impl SettingsPage {
+    pub const ALL: [SettingsPage; 8] = [
+        SettingsPage::Appearance,
+        SettingsPage::Java,
+        SettingsPage::Sandbox,
+        SettingsPage::Downloads,
+        SettingsPage::Accounts,
+        SettingsPage::Shortcuts,
+        SettingsPage::Advanced,
+        SettingsPage::About,
     ];
 }
 
@@ -97,8 +121,20 @@ pub enum Route {
     Library,
     Instance { id: String, tab: InstanceTab },
     Discover,
-    Skins,
-    Settings(SettingsSection),
+    /// New-instance wizard (modal).
+    NewInstance,
+    /// Icon picker for an instance (modal).
+    IconPicker { instance: String },
+    /// Accounts and skins.
+    Accounts,
+    Settings(SettingsPage),
+}
+
+impl Route {
+    /// Modal routes are drawn over the previous page.
+    pub fn is_modal(&self) -> bool {
+        matches!(self, Route::NewInstance | Route::IconPicker { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +142,6 @@ pub enum Overlay {
     None,
     Palette,
     Tasks,
-    NewInstance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +215,14 @@ impl History {
             None => false,
         }
     }
+
+    /// The page under the current route: itself, or the last non-modal route when a modal is open.
+    pub fn page(&self) -> Route {
+        if !self.current.is_modal() {
+            return self.current.clone();
+        }
+        self.back.iter().rev().find(|r| !r.is_modal()).cloned().unwrap_or(Route::Library)
+    }
 }
 
 pub struct HermesApp {
@@ -187,25 +230,29 @@ pub struct HermesApp {
     pub history: History,
     pub overlay: Overlay,
 
-    pub groups: Vec<Group>,
-    pub instances: Vec<InstanceVm>,
-    pub summary: LibrarySummary,
-    pub collapsed: HashSet<String>,
+    // Library UI state.
     pub loader_filter: Option<LoaderKind>,
     pub library_filter: Entity<InputState>,
     pub list_view: bool,
 
-    pub mods: Vec<ModVm>,
+    // Content tab UI state (per open instance; reset on navigation).
     pub selected_mods: BTreeSet<usize>,
     pub mod_filter: ModFilter,
     pub content_kind: ContentKind,
     pub mod_filter_input: Entity<InputState>,
 
-    pub running: Option<RunningSession>,
-    pub tasks: Vec<TaskVm>,
-
     pub palette_input: Entity<InputState>,
     pub compact_density: bool,
+
+    /// Instance whose "Browse content" opened Discover (Discover locks version/loader to it).
+    pub discover_for: Option<String>,
+    /// Open context menu (see `ui::menu`).
+    pub menu: Option<crate::ui::menu::MenuState>,
+    /// Instance settings sub-page (Settings tab).
+    pub instance_settings_page: crate::ui::instance_settings::SettingsSubPage,
+
+    /// Screen-local state entities, keyed by type (see [`HermesApp::screen`]).
+    screens: HashMap<TypeId, Box<dyn Any>>,
 
     placeholders_locale: Option<Locale>,
     /// Linux: left button pressed on the drag region (a move starts on the next mouse move).
@@ -236,38 +283,85 @@ impl HermesApp {
         subs.push(cx.observe_global::<I18n>(|_, cx| cx.notify()));
         // Grid columns and the maximize/restore icon depend on the window size/state.
         subs.push(cx.observe_window_bounds(window, |_, _, cx| cx.notify()));
+        // Every app model re-renders the shell.
+        let m = AppModels::get(cx);
+        subs.push(cx.observe(&m.instances, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.jobs, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.accounts, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.sessions, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.settings, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.toasts, |_, _, cx| cx.notify()));
 
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let (start, settings_page) = start_route();
+        // `HERMES_START_PLAY=online|offline` presses Play on the start instance once it is loaded
+        // (end-to-end checks of the launch flow).
+        if let (Route::Instance { id, .. }, Some(mode)) = (&start, std::env::var("HERMES_START_PLAY").ok()) {
+            let id = id.clone();
+            let instances = m.instances.clone();
+            let sessions = m.sessions.clone();
+            cx.spawn(async move |_, cx| {
+                for _ in 0..100 {
+                    if instances.read_with(cx, |l, _| l.loaded) {
+                        break;
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                }
+                let opts = crate::services::launch::LaunchOptions { offline: mode == "offline", server: None };
+                sessions.update(cx, |s, cx| s.play(&id, opts, cx));
+            })
+            .detach();
+        }
         Self {
             focus,
-            history: History::new(Route::Library),
-            overlay: Overlay::None,
-            groups: mock::groups(),
-            instances: mock::instances(),
-            summary: mock::summary(),
-            collapsed: mock::collapsed_groups().into_iter().collect(),
+            history: History::new(start),
+            // `HERMES_START_TASKS=1` opens the tasks popover (screenshots).
+            overlay: if std::env::var_os("HERMES_START_TASKS").is_some() { Overlay::Tasks } else { Overlay::None },
             loader_filter: None,
             library_filter,
             list_view: false,
-            mods: mock::mods(),
-            selected_mods: [1, 3].into_iter().collect(),
+            selected_mods: BTreeSet::new(),
             mod_filter: ModFilter::All,
             content_kind: ContentKind::Mods,
             mod_filter_input,
-            running: mock::running(),
-            tasks: mock::tasks(),
             palette_input,
             compact_density: false,
+            discover_for: None,
+            menu: None,
+            instance_settings_page: settings_page,
+            screens: HashMap::new(),
             placeholders_locale: None,
             titlebar_pressed: false,
             _subscriptions: subs,
         }
     }
 
+    /// Screen-local state of type `T`, created on first use with `init` and kept for the app's life.
+    /// The root view re-renders when the entity notifies.
+    pub fn screen<T: 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        init: impl FnOnce(&mut Context<Self>) -> Entity<T>,
+    ) -> Entity<T> {
+        if let Some(e) = self.screens.get(&TypeId::of::<T>()).and_then(|b| b.downcast_ref::<Entity<T>>()) {
+            return e.clone();
+        }
+        let entity = init(cx);
+        self._subscriptions.push(cx.observe(&entity, |_, _, cx| cx.notify()));
+        self.screens.insert(TypeId::of::<T>(), Box::new(entity.clone()));
+        entity
+    }
+
+    /// Screen-local state of type `T` if it was already created.
+    pub fn screen_existing<T: 'static>(&self, _cx: &App) -> Option<Entity<T>> {
+        self.screens.get(&TypeId::of::<T>()).and_then(|b| b.downcast_ref::<Entity<T>>()).cloned()
+    }
+
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         self.history.push(route);
         self.overlay = Overlay::None;
+        self.menu = None;
         self.selected_mods.clear();
         cx.notify();
     }
@@ -277,8 +371,14 @@ impl HermesApp {
         cx.notify();
     }
 
-    pub fn instance(&self, id: &str) -> Option<&InstanceVm> {
-        self.instances.iter().find(|i| i.id == id)
+    /// Closes a modal route (back to the page under it).
+    pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if self.history.current.is_modal() {
+            if !self.history.back() {
+                self.history.replace(Route::Library);
+            }
+            cx.notify();
+        }
     }
 
     fn open_palette(&mut self, _: &OpenPalette, window: &mut Window, cx: &mut Context<Self>) {
@@ -295,12 +395,11 @@ impl HermesApp {
     }
 
     fn new_instance(&mut self, _: &NewInstance, _: &mut Window, cx: &mut Context<Self>) {
-        self.overlay = Overlay::NewInstance;
-        cx.notify();
+        self.navigate(Route::NewInstance, cx);
     }
 
     fn open_settings(&mut self, _: &OpenSettings, _: &mut Window, cx: &mut Context<Self>) {
-        self.navigate(Route::Settings(SettingsSection::Appearance), cx);
+        self.navigate(Route::Settings(SettingsPage::Appearance), cx);
     }
 
     pub fn go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
@@ -317,11 +416,15 @@ impl HermesApp {
         }
     }
 
-    /// Esc: close the overlay, else clear the selection.
+    /// Esc: close the overlay/menu/modal, else clear the selection.
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay != Overlay::None {
             self.overlay = Overlay::None;
             self.focus.focus(window, cx);
+        } else if self.menu.is_some() {
+            self.menu = None;
+        } else if self.history.current.is_modal() {
+            self.close_modal(cx);
         } else {
             self.selected_mods.clear();
         }
@@ -341,43 +444,29 @@ impl HermesApp {
         }
         self.placeholders_locale = Some(locale);
         let lib = t(cx, "library-filter-placeholder");
-        let mods = crate::i18n::ta(cx, "content-filter-placeholder", crate::args![("count", self.mods.len() as i64)]);
         let pal = t(cx, "palette-placeholder");
         self.library_filter.update(cx, |s, cx| s.set_placeholder(lib, window, cx));
-        self.mod_filter_input.update(cx, |s, cx| s.set_placeholder(mods, window, cx));
         self.palette_input.update(cx, |s, cx| s.set_placeholder(pal, window, cx));
     }
 
-    fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        match self.history.current.clone() {
+    fn render_page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match route {
             Route::Library => self.render_library(window, cx),
             Route::Instance { id, tab } => self.render_instance(&id, tab, window, cx),
-            Route::Discover => self.render_placeholder_page("nav-discover", cx),
-            Route::Skins => self.render_placeholder_page("nav-skins", cx),
-            Route::Settings(section) => self.render_settings(section, window, cx),
+            Route::Discover => crate::ui::discover::render(self, window, cx),
+            Route::Accounts => crate::ui::accounts::render(self, window, cx),
+            Route::Settings(page) => self.render_settings(page, window, cx),
+            // Modal routes never reach here (`History::page` skips them).
+            Route::NewInstance | Route::IconPicker { .. } => self.render_library(window, cx),
         }
     }
 
-    fn render_placeholder_page(&self, title_id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let c = colors(cx);
-        div()
-            .flex()
-            .flex_col()
-            .px(px(28.))
-            .py(px(24.))
-            .child(
-                div()
-                    .text_size(px(24.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.text)
-                    .child(t(cx, title_id)),
-            )
-            .child(crate::ui::widgets::under_construction(
-                t(cx, "under-construction-title"),
-                t(cx, "under-construction-body"),
-                cx,
-            ))
-            .into_any_element()
+    fn render_modal(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match route {
+            Route::NewInstance => Some(crate::ui::new_instance::render(self, window, cx)),
+            Route::IconPicker { instance } => Some(crate::ui::icon_picker::render(self, &instance, window, cx)),
+            _ => None,
+        }
     }
 }
 
@@ -394,13 +483,16 @@ impl Render for HermesApp {
         let font: SharedString = cx.global::<crate::theme::ActiveTheme>().fonts.ui.clone();
         let rail = self.render_rail(cx);
         let topbar = self.render_topbar(window, cx);
-        let content = self.render_content(window, cx);
+        let page = self.history.page();
+        let content = self.render_page(page, window, cx);
+        let modal = self.render_modal(self.history.current.clone(), window, cx);
         let batch_bar = self.render_batch_bar(cx);
+        let toasts = crate::ui::tasks::render_toasts(cx);
+        let menu = self.render_menu(cx);
         let overlay = match self.overlay {
             Overlay::None => None,
             Overlay::Palette => Some(self.render_palette(window, cx)),
             Overlay::Tasks => Some(self.render_tasks(cx)),
-            Overlay::NewInstance => Some(self.render_new_instance(cx)),
         };
         div()
             .id("hermes-root")
@@ -437,13 +529,55 @@ impl Render for HermesApp {
                             .overflow_y_scroll()
                             .child(content),
                     )
-                    .when_some(batch_bar, |d, b| d.child(b)),
+                    .when_some(batch_bar, |d, b| d.child(b))
+                    .when_some(toasts, |d, b| d.child(b)),
             )
+            .when_some(menu, |d, m| d.child(m))
+            .when_some(modal, |d, m| d.child(m))
             .when_some(overlay, |d, o| d.child(o))
     }
 }
 
-/// Click handler helper: `on_click(listener(cx, |this, cx| ...))`.
+/// Development/screenshot helper: `HERMES_START_ROUTE` opens a route at startup
+/// (`library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`,
+/// `instance/<id>/settings/<general|java|sandbox>`).
+fn start_route() -> (Route, crate::ui::instance_settings::SettingsSubPage) {
+    use crate::ui::instance_settings::SettingsSubPage;
+    let raw = std::env::var("HERMES_START_ROUTE").unwrap_or_default();
+    let parts: Vec<&str> = raw.split('/').filter(|p| !p.is_empty()).collect();
+    let tab = |s: &str| match s {
+        "worlds" => InstanceTab::Worlds,
+        "servers" => InstanceTab::Servers,
+        "controls" => InstanceTab::Controls,
+        "logs" => InstanceTab::Logs,
+        "settings" => InstanceTab::Settings,
+        _ => InstanceTab::Content,
+    };
+    let sub = |s: Option<&&str>| match s.copied() {
+        Some("java") => SettingsSubPage::Java,
+        Some("sandbox") => SettingsSubPage::Sandbox,
+        _ => SettingsSubPage::General,
+    };
+    match parts.as_slice() {
+        ["discover"] => (Route::Discover, SettingsSubPage::General),
+        ["accounts"] => (Route::Accounts, SettingsSubPage::General),
+        ["new-instance"] => (Route::NewInstance, SettingsSubPage::General),
+        ["settings", page] => {
+            let p = SettingsPage::ALL
+                .into_iter()
+                .find(|p| format!("{p:?}").eq_ignore_ascii_case(page))
+                .unwrap_or(SettingsPage::Appearance);
+            (Route::Settings(p), SettingsSubPage::General)
+        }
+        ["instance", id, rest @ ..] => {
+            let t = rest.first().map(|s| tab(s)).unwrap_or(InstanceTab::Content);
+            (Route::Instance { id: (*id).to_owned(), tab: t }, sub(rest.get(1)))
+        }
+        _ => (Route::Library, SettingsSubPage::General),
+    }
+}
+
+/// Click handler helper: `on_click(click(cx, |this, window, cx| ...))`.
 pub fn click<F>(cx: &mut Context<HermesApp>, f: F) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static
 where
     F: Fn(&mut HermesApp, &mut Window, &mut Context<HermesApp>) + 'static,
@@ -460,12 +594,12 @@ mod tests {
         let mut h = History::new(Route::Library);
         assert!(!h.can_back());
         h.push(Route::Discover);
-        h.push(Route::Skins);
+        h.push(Route::Accounts);
         assert!(h.back());
         assert_eq!(h.current, Route::Discover);
         assert!(h.can_forward());
         assert!(h.forward());
-        assert_eq!(h.current, Route::Skins);
+        assert_eq!(h.current, Route::Accounts);
         h.back();
         h.push(Route::Library);
         assert!(!h.can_forward(), "a new navigation clears the forward stack");
@@ -478,5 +612,17 @@ mod tests {
         let mut h = History::new(Route::Instance { id: "x".into(), tab: InstanceTab::Content });
         h.replace(Route::Instance { id: "x".into(), tab: InstanceTab::Logs });
         assert!(!h.can_back());
+    }
+
+    #[test]
+    fn modal_routes_render_over_the_previous_page() {
+        let mut h = History::new(Route::Library);
+        h.push(Route::Instance { id: "x".into(), tab: InstanceTab::Settings });
+        h.push(Route::IconPicker { instance: "x".into() });
+        assert_eq!(h.page(), Route::Instance { id: "x".into(), tab: InstanceTab::Settings });
+        let mut h = History::new(Route::NewInstance);
+        assert_eq!(h.page(), Route::Library);
+        h.push(Route::Discover);
+        assert_eq!(h.page(), Route::Discover);
     }
 }

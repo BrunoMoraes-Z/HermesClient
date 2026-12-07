@@ -9,9 +9,10 @@ use gpui_kit::{
 };
 
 use crate::app::{GoBack, GoForward, HermesApp, Overlay, Route, SettingsSection, click};
+use crate::services::AppModels;
 use crate::i18n::{t, ta};
 use crate::theme::colors;
-use crate::ui::widgets::{ButtonKind, button, icon, keycap, progress_bar};
+use crate::ui::widgets::{icon, keycap};
 use crate::ui::window_controls::{DRAW_CAPTION_BUTTONS, MACOS_TRAFFIC_LIGHTS_INSET, TOPBAR_HEIGHT};
 
 #[derive(Clone)]
@@ -19,6 +20,7 @@ enum PaletteAction {
     Go(Route),
     Theme(String),
     NewInstance,
+    Play(String),
 }
 
 struct PaletteItem {
@@ -90,7 +92,7 @@ impl HermesApp {
                 t(cx, "nav-discover"),
                 cx,
             ))
-            .child(nav("nav-skins", IconName::Shirt, matches!(current, Route::Skins), Route::Skins, t(cx, "nav-skins"), cx))
+            .child(nav("nav-skins", IconName::Shirt, matches!(current, Route::Accounts), Route::Accounts, t(cx, "nav-skins"), cx))
             .child(div().flex_1())
             .child(nav(
                 "nav-settings",
@@ -123,20 +125,20 @@ impl HermesApp {
                             .child(div().size(px(4.)).bg(rgb(0x3A4FA0)))
                             .child(div().size(px(4.)).bg(rgb(0x3A4FA0))),
                     )
-                    .on_click(click(cx, |this, _, cx| this.navigate(Route::Skins, cx))),
+                    .on_click(click(cx, |this, _, cx| this.navigate(Route::Accounts, cx))),
             )
             .into_any_element()
     }
 
     fn breadcrumb(&self, cx: &mut Context<Self>) -> Vec<SharedString> {
-        match &self.history.current {
-            Route::Library => vec![t(cx, "nav-library")],
+        match self.history.page() {
+            Route::Library | Route::NewInstance | Route::IconPicker { .. } => vec![t(cx, "nav-library")],
             Route::Instance { id, .. } => {
-                let name = self.instance(id).map(|i| i.name.clone()).unwrap_or_default();
+                let name = AppModels::get(cx).instances.read(cx).get(&id).map(|i| i.name.clone()).unwrap_or_default();
                 vec![t(cx, "nav-library"), name.into()]
             }
             Route::Discover => vec![t(cx, "nav-discover")],
-            Route::Skins => vec![t(cx, "nav-skins")],
+            Route::Accounts => vec![t(cx, "breadcrumb-accounts")],
             Route::Settings(_) => vec![t(cx, "nav-settings")],
         }
     }
@@ -159,6 +161,11 @@ impl HermesApp {
                 .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(c.surface2)))
                 .child(icon(glyph, 16., if enabled { c.muted } else { c.subtle }))
         };
+        let running = {
+            let s = AppModels::get(cx).sessions.read(cx);
+            s.sessions.first().map(|f| (f.instance_id.clone(), f.instance_name.clone(), f.started_label.clone(), s.sessions.len() - 1))
+        };
+        let jobs_active = AppModels::get(cx).jobs.read(cx).active_count() > 0;
         self.drag_region(div().id("topbar"), cx)
             .flex()
             .flex_none()
@@ -227,9 +234,13 @@ impl HermesApp {
                     .child(keycap("Ctrl K", &c))
                     .on_click(cx.listener(|this, _, w, cx| this.open_palette_from_click(w, cx))),
             )
-            .when_some(self.running.clone(), |d, run| {
-                let label = format!("{} · {}", run.instance_name, run.started_at);
-                let id = run.instance_id.clone();
+            .when_some(running, |d, (run_id, run_name, run_at, more)| {
+                let label = if more > 0 {
+                    format!("{run_name} · {run_at} (+{more})")
+                } else {
+                    format!("{run_name} · {run_at}")
+                };
+                let id = run_id.clone();
                 d.child(
                     div()
                         .id("running-pill")
@@ -261,9 +272,9 @@ impl HermesApp {
                                     move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                                 })
                                 .child(div().size(px(10.)).rounded(px(2.)).border_1().border_color(c.danger))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.stop_running(cx);
+                                    AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&run_id, cx));
                                 })),
                         ),
                 )
@@ -284,7 +295,7 @@ impl HermesApp {
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.surface2))
                     .child(icon(IconName::Download, 16., c.muted))
-                    .when(self.tasks.iter().any(|t| t.progress.is_some()), |d| {
+                    .when(jobs_active, |d| {
                         d.child(
                             div()
                                 .absolute()
@@ -317,15 +328,6 @@ impl HermesApp {
         cx.notify();
     }
 
-    pub fn stop_running(&mut self, cx: &mut Context<Self>) {
-        if let Some(run) = self.running.take()
-            && let Some(i) = self.instances.iter_mut().find(|i| i.id == run.instance_id)
-        {
-            i.status = crate::model::InstanceStatus::Idle;
-        }
-        cx.notify();
-    }
-
     fn palette_items(&self, cx: &mut Context<Self>) -> Vec<PaletteItem> {
         let query = self.palette_input.read(cx).value().to_lowercase();
         let mut items = vec![
@@ -351,7 +353,7 @@ impl HermesApp {
                 icon: IconName::Shirt,
                 label: t(cx, "nav-skins"),
                 hint: t(cx, "palette-kind-screen"),
-                action: PaletteAction::Go(Route::Skins),
+                action: PaletteAction::Go(Route::Accounts),
             },
             PaletteItem {
                 icon: IconName::Settings,
@@ -360,7 +362,16 @@ impl HermesApp {
                 action: PaletteAction::Go(Route::Settings(SettingsSection::Appearance)),
             },
         ];
-        for i in &self.instances {
+        let instances = AppModels::get(cx).instances.read(cx).instances.clone();
+        for i in &instances {
+            items.push(PaletteItem {
+                icon: IconName::Play,
+                label: ta(cx, "palette-play-instance", crate::args![("name", i.name.clone())]),
+                hint: t(cx, "palette-kind-action"),
+                action: PaletteAction::Play(i.id.clone()),
+            });
+        }
+        for i in &instances {
             items.push(PaletteItem {
                 icon: i.art.glyph,
                 label: ta(cx, "palette-open-instance", crate::args![("name", i.name.clone())]),
@@ -390,10 +401,10 @@ impl HermesApp {
         match action {
             PaletteAction::Go(r) => self.navigate(r, cx),
             PaletteAction::Theme(id) => crate::settings::set_theme(&id, cx),
-            PaletteAction::NewInstance => {
-                self.overlay = Overlay::NewInstance;
-                cx.notify();
-            }
+            PaletteAction::NewInstance => self.navigate(Route::NewInstance, cx),
+            PaletteAction::Play(id) => AppModels::get(cx)
+                .sessions
+                .update(cx, |s, cx| s.play(&id, crate::services::launch::LaunchOptions::default(), cx)),
         }
     }
 
@@ -486,131 +497,6 @@ impl HermesApp {
                             .text_size(px(12.))
                             .text_color(c.subtle)
                             .child(t(cx, "palette-footer")),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    pub fn render_tasks(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let c = colors(cx);
-        let rows = self.tasks.iter().map(|task| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .px(px(14.))
-                .py(px(10.))
-                .border_b_1()
-                .border_color(c.border)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(match task.progress {
-                            Some(_) => icon(IconName::LoaderCircle, 15., c.accent),
-                            None => icon(IconName::CircleCheck, 15., c.success),
-                        })
-                        .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(task.title.clone()))
-                        .child(div().text_size(px(12.)).text_color(c.muted).child(match task.progress {
-                            Some(p) => format!("{}%", (p * 100.).round() as u32).into(),
-                            None => t(cx, "tasks-done"),
-                        })),
-                )
-                .when_some(task.progress, |d, p| {
-                    d.child(progress_bar(p, 330., &c))
-                        .child(div().text_size(px(12.)).text_color(c.subtle).child(task.detail.clone()))
-                })
-        });
-        let rows: Vec<_> = rows.collect();
-        self.scrim("tasks-scrim", cx)
-            .bg(gpui_kit::transparent_black())
-            .child(
-                div()
-                    .id("tasks-panel")
-                    .occlude()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .absolute()
-                    .top(px(52.))
-                    .right(px(20.))
-                    .w(px(360.))
-                    .rounded(px(12.))
-                    .bg(c.surface)
-                    .border_1()
-                    .border_color(c.border_strong)
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .px(px(14.))
-                            .py(px(12.))
-                            .border_b_1()
-                            .border_color(c.border)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t(cx, "tasks-title")),
-                    )
-                    .children(rows),
-            )
-            .into_any_element()
-    }
-
-    pub fn render_new_instance(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let c = colors(cx);
-        self.scrim("new-instance-scrim", cx)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("new-instance")
-                    .occlude()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .flex()
-                    .flex_col()
-                    .w(px(640.))
-                    .rounded(px(14.))
-                    .bg(c.surface)
-                    .border_1()
-                    .border_color(c.border_strong)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .px(px(20.))
-                            .py(px(16.))
-                            .border_b_1()
-                            .border_color(c.border)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(17.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(t(cx, "new-instance-title")),
-                            )
-                            .child(
-                                crate::ui::widgets::icon_button("new-instance-close", IconName::X, 30., false, cx)
-                                    .on_click(cx.listener(|this, _, w, cx| this.close_overlay(w, cx))),
-                            ),
-                    )
-                    .child(crate::ui::widgets::under_construction(
-                        t(cx, "under-construction-title"),
-                        t(cx, "new-instance-body"),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(10.))
-                            .px(px(20.))
-                            .py(px(14.))
-                            .border_t_1()
-                            .border_color(c.border)
-                            .child(
-                                button("new-instance-cancel", ButtonKind::Secondary, None, t(cx, "action-cancel"), false, cx)
-                                    .on_click(cx.listener(|this, _, w, cx| this.close_overlay(w, cx))),
-                            ),
                     ),
             )
             .into_any_element()
