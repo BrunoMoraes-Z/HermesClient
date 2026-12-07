@@ -52,7 +52,14 @@ pub fn access_mask(access: GrantAccess) -> u32 {
         }
         // FILE_GENERIC_EXECUTE includes FILE_TRAVERSE (directory traversal).
         GrantAccess::WriteOnly => FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE,
+        // Applied without inheritance (see `inherits`).
+        GrantAccess::ListOnly => FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
     }
+}
+
+/// Whether a grant on a directory propagates to its children.
+fn inherits(access: GrantAccess) -> bool {
+    access != GrantAccess::ListOnly
 }
 
 fn map_generic(mask: u32) -> u32 {
@@ -209,7 +216,7 @@ pub fn ensure(
         } else {
             sids.push(all_restricted.0);
         }
-        dacl_covers(dacl, &sids, wanted, is_dir)
+        dacl_covers(dacl, &sids, wanted, is_dir && inherits(access))
     };
 
     let mut changed = false;
@@ -217,7 +224,7 @@ pub fn ensure(
         let ea = EXPLICIT_ACCESS_W {
             grfAccessPermissions: wanted,
             grfAccessMode: GRANT_ACCESS,
-            grfInheritance: if is_dir { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE },
+            grfInheritance: if is_dir && inherits(access) { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE },
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: std::ptr::null_mut(),
                 MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -240,7 +247,8 @@ pub fn ensure(
     }
 
     let mut labeled = false;
-    if opts.low_label && access != GrantAccess::ReadOnly && !has_low_label(path, &wpath, is_dir)? {
+    let writable = matches!(access, GrantAccess::ReadWrite | GrantAccess::WriteOnly);
+    if opts.low_label && writable && !has_low_label(path, &wpath, is_dir)? {
         set_label(path, &wpath, if is_dir { "S:(ML;OICI;NW;;;LW)" } else { "S:(ML;;NW;;;LW)" })?;
         labeled = true;
     }
@@ -357,5 +365,21 @@ mod tests {
         revoke(&g).unwrap();
         // After revoking, a grant is needed again.
         assert!(ensure(dir.path(), sid.0, sid_str, GrantAccess::ReadWrite, &opts).unwrap().is_some());
+    }
+
+    #[test]
+    fn list_only_is_not_inherited() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("child");
+        std::fs::create_dir(&child).unwrap();
+        let sid_str = "S-1-15-2-1111111111-2222222222-3333333333-444444444-555555555-666666666-777777778";
+        let sid = LocalSid::from_string(sid_str).unwrap();
+        let opts = EnsureOpts { accept_all_app_packages: false, low_label: true };
+        let g = ensure(dir.path(), sid.0, sid_str, GrantAccess::ListOnly, &opts).unwrap().expect("changed");
+        assert!(!g.low_label, "list-only never labels");
+        assert!(ensure(dir.path(), sid.0, sid_str, GrantAccess::ListOnly, &opts).unwrap().is_none());
+        // The child did not inherit anything.
+        assert!(ensure(&child, sid.0, sid_str, GrantAccess::ListOnly, &opts).unwrap().is_some());
+        revoke(&g).unwrap();
     }
 }

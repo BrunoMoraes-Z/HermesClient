@@ -24,7 +24,15 @@ drop(game);                       // closes the only Job handle => KILL_ON_JOB_C
 
 Other items:
 
-- `SpawnOptions { allow_lan, experimental_lpac, process_mitigations, grant_java_home, label_read_write_low, acl_ledger }`.
+- `SpawnOptions { allow_lan, experimental_lpac, process_mitigations, grant_java_home, label_read_write_low, acl_ledger, virtual_drive, extra_drives }`
+  (`drives()` lists all of them).
+- Virtual drive (decision "option A", see below): `VirtualDrive::acquire(root) -> VirtualDriveGuard`
+  (`letter()`, `map(host_path)`, `contains()`, `mapping() -> &DriveMapping`),
+  `VirtualDrive::cleanup_stale(root)`, `VirtualDrive::current(root)`; `DriveMapping { letter,
+  host_root }` is the pure translation (`to_drive`, `to_host`, `map_or_keep`,
+  `listable_ancestors`, `nt_target`); `map_any`/`host_any`/`mapping_for` translate across several
+  independent roots (most specific root wins). `GrantAccess::ListOnly` (non-inherited
+  list/traverse). `SpawnReport::virtual_drive`, `SpawnReport::extra_drives`.
 - `SandboxEvent`: `ProcessCreated`, `ChildProcessBlocked`, `ProcessExited`, `AbnormalExit`, `MemoryLimitExceeded`, `AllProcessesExited`, `Other`.
 - `SandboxError`: `InvalidPlan`, `Unsupported`, `CommandLineTooLong`, `Os`, `AclFailed`, `AppContainerFailed { stage, profile, code, detail }`, `Io`.
   Technical English `Display`; `SandboxError` and `SandboxEvent` implement `hermes_core::Localize`
@@ -32,6 +40,49 @@ Other items:
 - `appcontainer_name(&InstanceId)` -> `HermesClient.<instance-id>` (truncated + FNV-1a hash if > 64 chars).
 - Windows only: `revoke_ledger(path)`, `delete_appcontainer_profile(&InstanceId)`.
 - `AclLedger`, `AclGrant`, `GrantAccess`, `windows_mitigations()`.
+
+## Virtual drive (architecture decision A)
+
+JDK 24+ (`java.security` is loaded through `toRealPath()`) and Fabric/mods call
+`Path.toRealPath()`, which runs `FindFirstFile` on every path component and therefore needs
+*list* rights on every ancestor; an AppContainer cannot list `C:\` or `C:\Users\<user>`. So
+while a sandboxed game runs, the Hermes data root is mapped to a drive letter and the whole
+`LaunchPlan` (Java, libraries, assets, natives, gameDir, tmpdir) uses paths on that drive.
+
+- `VirtualDrive::acquire(root)`: canonicalizes the root, reuses this process' mapping
+  (reference count per root) or an existing mapping to the same folder (stale one from a crashed
+  run, adopted), otherwise picks the first free letter from `Z:` down to `D:` (skipping letters in
+  `GetLogicalDrives`, letters that `QueryDosDeviceW` resolves, and persistent network drives in
+  `HKCU\Network\<letter>`), and calls `DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, "Z:", root)`.
+  No admin rights: the definition lives in the logon session's DOS device namespace, which the
+  AppContainer process shares. The definition is verified after creation (race with another
+  process → next letter).
+- The guard's `Drop` decrements the count; the last one removes the definition with
+  `DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_RAW_TARGET_PATH` (only our target).
+- `VirtualDrive::cleanup_stale(root)` (call at startup) removes untracked mappings to the root.
+- `SpawnOptions::virtual_drive`: grants are translated back to **host** paths (the ACL ledger
+  stays valid after the drive is gone), and the container SID gets `GrantAccess::ListOnly`
+  (read+execute on *this folder only*, never inherited) on the root and every folder between it
+  and each granted path (e.g. `root`, `root\instances`, `root\instances\<id>`). Sibling folders
+  stay unreadable; only their names are visible.
+- Cost: a drive letter is visible in the session while a game runs (Explorer is not notified).
+  Elevated processes do not see it (different logon session LUID).
+- **Several independent roots.** `acquire` keeps one entry per canonical root (one letter each,
+  own reference count); a new root never gets a letter this process already maps (the letters
+  of the other entries are passed to the OS mapper as reserved, on top of the in-use checks).
+  The bookkeeping (`Registry`) is pure and unit-tested with a fake mapper.
+- **System JDK home drive** (`SpawnOptions::extra_drives`). A system JDK 24+ (e.g.
+  `C:\Program Files\Java\jdk-25`) gets its *own* drive whose root is the JDK folder
+  (`X:\bin\javaw.exe`). `toRealPath()` on `X:\conf\security\java.security` then only lists the
+  JDK folder and its subfolders, which `ALL APPLICATION PACKAGES` may read under `Program Files`
+  (checked with `icacls`: inherited `(RX)` + `(OI)(CI)(IO)(GR,GE)` on `C:\Program Files\Java`
+  and every JDK folder), so **no ACL is written there** (and none could be without admin).
+  Grants on extra drives are translated back to host paths like the data-root drive; the Java
+  home grant is a no-op because the existing ACE already covers it. A JDK in a user folder
+  (e.g. `%USERPROFILE%\.jdks`) gets a normal read grant on its home and nothing above it.
+  Quirk: the Java launcher derives `java.home` by stripping `\bin\java.exe`, so it reports the
+  bare `X:` (drive-relative); it resolves to `X:\` because the process never sets a current
+  directory on that drive (Java cannot `chdir`), and every probe below works.
 
 ## What `Sandbox::spawn` does on Windows
 
@@ -96,7 +147,37 @@ Integration tests (`tests/windows_sandbox.rs`) really spawn processes:
 | JDK 25 probe | **fails**: `InternalError: Error loading java.security file` (see risks) |
 | JDK 25 from a **copy** under a `subst` drive whose root the container may list (ignored test) | **works** (temp file, SecureRandom, everything above) |
 
-Not tested yet: OpenGL/GLFW window, LWJGL, audio, Minecraft itself, LPAC, exFAT/GDI/keyboard canaries.
+Virtual drive (`tests/virtual_drive.rs`, 3 run by default + 1 ignored):
+
+| Check | Result |
+|---|---|
+| Acquire twice → same letter; drop one → still mapped; drop both → removed | OK |
+| Stale `subst` mapping to the root → adopted by `acquire` and removed with the last guard; `cleanup_stale` removes untracked ones and leaves tracked roots alone | OK |
+| `cmd /c dir Z:\ & dir Z:\instances & type Z:\instances\other\secret.txt` in the AppContainer | root and `instances` listed (ListOnly), sibling instance content **denied**; ledger has host paths only |
+| JDK 25 (copy inside the data root) via `Z:` in the AppContainer (ignored test) | `java -version` OK; `toRealPath()` → `Z:\instances\vd-jdk25-1\.minecraft` and `Z:\instances\vd-jdk25-1` **OK**; temp file and `SecureRandom` OK |
+| Same probe: `Files.isWritable()` on a writable dir/file | **false** (see risks: JDK limitation); `ZipFileSystem` opens read-only |
+
+System JDK home drive (`tests/java_home_drive.rs`, ignored, `HERMES_E2E=1`; JDKs ≥ 24 found
+under `Program Files`, extra homes via `HERMES_JDK_HOMES`). Data root on one letter, JDK home on
+another, AppContainer, network Blocked:
+
+| JDK | `java -version` | `java.security` / `SecureRandom` / TLS `SSLContext.getDefault()` | `toRealPath()` game dir, instance dir, `java.security` | temp file | preflight `-XshowSettings:security:properties` |
+|---|---|---|---|---|---|
+| Temurin 25.0.1 (`C:\Program Files\Java\jdk-25`) via its own drive | OK | OK / OK / OK (31 suites) | OK (`Z:\instances\...`, `Y:\conf\security\java.security`) | OK | exit 0 |
+| Same JDK from its host path (control) | — | — | — | — | exit 1, `InternalError: Error loading java.security file` |
+
+No ACL grant was written outside the temporary data root. This machine has no other JDK ≥ 24
+(discovery: Oracle 8/11/17/21/23, Microsoft 11/21, OpenJDK 23 in `~\.jdks`), so JDK 24 and
+other vendors (Adoptium/Zulu/Corretto folders) were not run; they use the same layout and the
+same inherited `Program Files` ACEs.
+
+Real Minecraft launches through `hermes-launch` (offline account, Balanced, virtual drive):
+see `crates/hermes-launch/README.md`. Summary: vanilla 1.21.1, 26.3 (Java 25), 1.12.2 (Java 8,
+LWJGL 2) and Forge 1.20.1 reach the title screen with OpenGL on the NVIDIA driver
+(`Using graphics device: NVIDIA GeForce RTX 5070 Ti`) and OpenAL audio on the real device;
+Fabric 1.21.1 fails (risk 9).
+
+Not tested yet: LPAC, Strict/ServerList, exFAT/GDI/keyboard canaries, AMD/Intel GPUs alone.
 
 Practical findings that shaped the code:
 
@@ -115,7 +196,10 @@ Practical findings that shaped the code:
 
 ## Risks and open issues
 
-1. **`toRealPath()` in AppContainer (critical for F0).** The JDK's Windows `toRealPath`
+1. **`toRealPath()` in AppContainer — solved by the virtual drive (decision A, validated),
+   also for system JDK 24+ through a second drive mapped to the JDK home (validated with
+   Temurin 25 from `Program Files`).**
+   Original analysis kept for reference. The JDK's Windows `toRealPath`
    (`WindowsLinkSupport.getRealPath`) calls `FindFirstFile` on every path component, which needs
    *list* rights on every ancestor directory. An AppContainer cannot list `C:\` (nor
    `C:\Users\<user>`) on a default install. Consequences measured here: any `toRealPath` on the
@@ -137,7 +221,10 @@ Practical findings that shaped the code:
    `SetTokenInformation(TokenIntegrityLevel)`, `CreateProcessAsUserW` with the same attribute list.
    No network isolation at that level. `check_startup` already returns a typed error so the UI can
    offer it explicitly; nothing falls back silently.
-3. **GPU/OpenGL** inside the AppContainer is still unvalidated (no LWJGL test yet). It is the main
+3. **GPU/OpenGL**: validated on NVIDIA (RTX 5070 Ti, driver 32.0.16.2101) with real Minecraft
+   launches (OpenGL 3.3 core context, OpenAL/WASAPI audio). AMD/Intel not validated alone (this
+   machine also has an AMD iGPU, unused by the game).
+   Original note: It is the main
    reason for the fallback in (2).
 4. **`HANDLES` UI restriction** may break IMEs/overlays (unvalidated with a real window).
 5. **`extra_mounts`**: only the host path is granted; projecting `game_path` into the gameDir
@@ -148,3 +235,23 @@ Practical findings that shaped the code:
 7. Tests leave AppContainer profiles named `HermesClient.hermes-test-*` registered for the user
    (harmless; reused on the next run).
 8. Linux/macOS have no isolation yet.
+9. **`Files.isWritable()` is always `false` inside the AppContainer (JDK limitation, found in F0).**
+   `WindowsFileSystemProvider.checkAccess(WRITE)` runs `AccessCheck` on a security descriptor
+   read with DACL/owner/group only; without the label Windows assumes the default Medium
+   mandatory label, and the Low-IL AppContainer token fails the no-write-up check, although real
+   writes succeed (`isExecutable` passes, `checkAccess(WRITE)` throws). The explicit Low label
+   does not help (the JDK never reads it). Consequence: `jdk.zipfs` opens existing/created jars
+   **read-only**, which breaks Fabric Loader's game-jar remapping on obfuscated versions
+   (≤ 1.21.x): `IOException: the jar file ...client-intermediary.jar.tmp can't be written`.
+   Candidate fixes: (a) a Hermes-shipped `java.nio.file.spi.DefaultFileSystemProvider` shim
+   (JDK 9+) whose `checkAccess(WRITE)` tries an actual open; (b) produce Fabric's
+   `.fabric/remappedJars/minecraft-<game>-<loader>/client-intermediary.jar` before the launch
+   (Fabric logs "Remapped files exist already, reusing them"); (c) the N1 level at Medium IL.
+10. **Natives and the `IMAGE_LOAD_NO_LOW_LABEL` mitigation.** Files written by the game are
+    Low-labelled and cannot be loaded as DLLs. LWJGL 3 normally extracts its natives itself
+    (and test-loads a copy to validate the folder), so `hermes-launch` pre-extracts natives,
+    keeps the `natives-*` jars off the classpath and passes `-Dorg.lwjgl.librarypath`. Mods that
+    extract natives at runtime (sqlite-jdbc, voice chat codecs...) will fail to load them under
+    this mitigation: decide per profile whether to keep it.
+11. **WMI/PDH (oshi)** queries are denied inside the AppContainer (`Win32_Processor`,
+    `Win32_PhysicalMemory`, Perflib registry): harmless warnings, missing data in crash reports.

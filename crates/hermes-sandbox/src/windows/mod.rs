@@ -5,6 +5,7 @@ pub mod acl;
 pub mod appcontainer;
 mod job;
 mod util;
+pub(crate) mod vdrive;
 
 use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
@@ -152,6 +153,33 @@ fn wanted_grants(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions)
     if !covered {
         v.push((plan.cwd.clone(), GrantAccess::ReadOnly));
     }
+    let drives = opts.drives();
+    if drives.is_empty() { v } else { to_host_grants(&drives, v) }
+}
+
+/// Translates drive paths back to host paths and adds `ListOnly` grants on
+/// every folder from the drive root down to each granted path (exclusive), so
+/// `FindFirstFile` on each component (what `toRealPath()` does) succeeds.
+fn to_host_grants(drives: &[crate::DriveMapping], wanted: Vec<(PathBuf, GrantAccess)>) -> Vec<(PathBuf, GrantAccess)> {
+    let mut out: Vec<(PathBuf, GrantAccess)> = Vec::new();
+    let mut lists: Vec<PathBuf> = Vec::new();
+    for (p, access) in wanted {
+        let host = crate::host_any(drives, &p).unwrap_or(p);
+        let ancestors = crate::mapping_for(drives, &host).map(|m| m.listable_ancestors(&host)).unwrap_or_default();
+        for a in ancestors {
+            if !lists.iter().any(|l| l.as_os_str().eq_ignore_ascii_case(a.as_os_str())) {
+                lists.push(a);
+            }
+        }
+        out.push((host, access));
+    }
+    // Ancestors first (cheap, non-inherited), skipping folders that already get a full grant.
+    let mut v: Vec<(PathBuf, GrantAccess)> = lists
+        .into_iter()
+        .filter(|l| !out.iter().any(|(p, _)| p.as_os_str().eq_ignore_ascii_case(l.as_os_str())))
+        .map(|l| (l, GrantAccess::ListOnly))
+        .collect();
+    v.extend(out);
     v
 }
 
@@ -277,6 +305,8 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
         child_process_restricted: !policy.allow_child_processes,
         mitigations: if opts.process_mitigations { cmdline::MITIGATIONS } else { 0 },
         acl_grants: vec![],
+        virtual_drive: opts.virtual_drive.clone(),
+        extra_drives: opts.extra_drives.clone(),
     };
 
     let container_name = crate::appcontainer_name(&plan.instance);

@@ -36,12 +36,14 @@ use tokio::sync::mpsc;
 mod cmdline;
 mod ledger;
 mod messages;
+mod vdrive;
 
 #[cfg(windows)]
 mod windows;
 
 pub use crate::cmdline::appcontainer_name;
 pub use crate::ledger::{AclGrant, AclLedger, GrantAccess};
+pub use crate::vdrive::{DriveMapping, VirtualDrive, VirtualDriveGuard, host_any, map_any, mapping_for};
 #[cfg(windows)]
 pub use crate::windows::{delete_appcontainer_profile, revoke_ledger};
 
@@ -112,6 +114,25 @@ pub struct SpawnOptions {
     /// JSON file where applied ACL grants are recorded (for revocation).
     /// `None`: they are only reported in [`SpawnReport`].
     pub acl_ledger: Option<PathBuf>,
+    /// The plan's paths are on this virtual drive (see [`VirtualDrive`]).
+    /// ACLs are then applied to the **host** paths (so the ledger stays valid
+    /// after the drive is removed), and the container SID also gets
+    /// [`GrantAccess::ListOnly`] on the drive root and every folder between it
+    /// and each granted path, so `Path.toRealPath()` works.
+    pub virtual_drive: Option<DriveMapping>,
+    /// Further independent virtual drives the plan uses, e.g. a system JDK
+    /// home mapped to its own letter (`Y:\bin\javaw.exe`) so that JDK 24+
+    /// can load `java.security` through `toRealPath()`. Treated like
+    /// [`SpawnOptions::virtual_drive`]: grants go to host paths, `ListOnly`
+    /// on the folders between each drive root and the granted paths.
+    pub extra_drives: Vec<DriveMapping>,
+}
+
+impl SpawnOptions {
+    /// Every drive mapping the plan uses (`virtual_drive` first).
+    pub fn drives(&self) -> Vec<DriveMapping> {
+        self.virtual_drive.iter().chain(&self.extra_drives).cloned().collect()
+    }
 }
 
 impl Default for SpawnOptions {
@@ -123,6 +144,8 @@ impl Default for SpawnOptions {
             grant_java_home: true,
             label_read_write_low: false,
             acl_ledger: None,
+            virtual_drive: None,
+            extra_drives: Vec::new(),
         }
     }
 }
@@ -166,6 +189,12 @@ pub struct SpawnReport {
     /// ACL grants **applied by this launch** (pre-existing ones are not listed;
     /// see the ledger).
     pub acl_grants: Vec<AclGrant>,
+    /// Virtual drive the plan runs from, if any.
+    #[serde(default)]
+    pub virtual_drive: Option<DriveMapping>,
+    /// Other virtual drives (e.g. a system JDK home), see [`SpawnOptions::extra_drives`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_drives: Vec<DriveMapping>,
 }
 
 /// Job Object (completion port) and process lifecycle events.

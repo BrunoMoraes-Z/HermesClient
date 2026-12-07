@@ -95,6 +95,8 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, _opts: &SpawnOptions) ->
             child_process_restricted: false,
             mitigations: 0,
             acl_grants: vec![],
+            virtual_drive: None,
+            extra_drives: Vec::new(),
         },
         stdout,
         stderr,

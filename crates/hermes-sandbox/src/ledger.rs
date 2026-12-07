@@ -16,6 +16,10 @@ pub enum GrantAccess {
     ReadWrite,
     /// Write/create only (no content read).
     WriteOnly,
+    /// List + traverse + read attributes of **this directory only** (not
+    /// inherited): what `toRealPath()` needs on the ancestors of a granted path
+    /// on the virtual drive. Leaks child *names*, not contents.
+    ListOnly,
 }
 
 /// An ACE granted by Hermes.
