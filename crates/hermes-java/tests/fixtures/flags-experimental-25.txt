@@ -1,0 +1,5 @@
+Error: VM option 'G1NewSizePercent' is experimental and must be enabled via -XX:+UnlockExperimentalVMOptions.
+Error: The unlock option must precede 'G1NewSizePercent'.
+Improperly specified VM option 'G1NewSizePercent=20'
+Error: Could not create the Java Virtual Machine.
+Error: A fatal exception has occurred. Program will exit.

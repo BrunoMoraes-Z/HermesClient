@@ -1,0 +1,39 @@
+[package]
+name = "hermes-java"
+description = "Java runtime discovery, validation and installation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+hermes-core.workspace = true
+hermes-store.workspace = true
+hermes-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zip.workspace = true
+url.workspace = true
+# MIT/Apache-2.0
+tar = "0.4"
+# MIT/Apache-2.0
+flate2 = "1"
+# MIT
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+
+[target.'cfg(windows)'.dependencies]
+# MIT
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

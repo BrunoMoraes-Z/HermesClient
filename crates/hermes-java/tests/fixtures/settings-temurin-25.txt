@@ -1,0 +1,59 @@
+Property settings:
+    file.encoding = UTF-8
+    file.separator = \
+    java.class.path = 
+    java.class.version = 69.0
+    java.home = C:\Program Files\Java\jdk-25
+    java.io.tmpdir = C:\Users\user\AppData\Local\Temp\
+    java.library.path = C:\Program Files\Java\jdk-25\bin
+        C:\WINDOWS\Sun\Java\bin
+        C:\WINDOWS\system32
+    java.runtime.name = OpenJDK Runtime Environment
+    java.runtime.version = 25.0.1+8-LTS
+    java.specification.name = Java Platform API Specification
+    java.specification.vendor = Oracle Corporation
+    java.specification.version = 25
+    java.vendor = Eclipse Adoptium
+    java.vendor.url = https://adoptium.net/
+    java.vendor.url.bug = https://github.com/adoptium/adoptium-support/issues
+    java.vendor.version = Temurin-25.0.1+8
+    java.version = 25.0.1
+    java.version.date = 2025-10-21
+    java.vm.compressedOopsMode = Zero based
+    java.vm.info = mixed mode, sharing
+    java.vm.name = OpenJDK 64-Bit Server VM
+    java.vm.specification.name = Java Virtual Machine Specification
+    java.vm.specification.vendor = Oracle Corporation
+    java.vm.specification.version = 25
+    java.vm.vendor = Eclipse Adoptium
+    java.vm.version = 25.0.1+8-LTS
+    jdk.debug = release
+    line.separator = \r \n 
+    native.encoding = Cp1252
+    os.arch = amd64
+    os.name = Windows 11
+    os.version = 10.0
+    path.separator = ;
+    stderr.encoding = Cp1252
+    stdin.encoding = cp437
+    stdout.encoding = Cp1252
+    sun.arch.data.model = 64
+    sun.boot.library.path = C:\Program Files\Java\jdk-25\bin
+    sun.cpu.endian = little
+    sun.cpu.isalist = amd64
+    sun.io.unicode.encoding = UnicodeLittle
+    sun.java.launcher = SUN_STANDARD
+    sun.jnu.encoding = Cp1252
+    sun.management.compiler = HotSpot 64-Bit Tiered Compilers
+    sun.os.patch.level = 
+    user.country = US
+    user.dir = C:\Users\user\Documents\codes\home\HermesClient
+    user.home = C:\Users\user
+    user.language = en
+    user.name = user
+    user.script = 
+    user.variant = 
+
+openjdk version "25.0.1" 2025-10-21 LTS
+OpenJDK Runtime Environment Temurin-25.0.1+8 (build 25.0.1+8-LTS)
+OpenJDK 64-Bit Server VM Temurin-25.0.1+8 (build 25.0.1+8-LTS, mixed mode, sharing)

@@ -1,0 +1,64 @@
+Property settings:
+    awt.toolkit = sun.awt.windows.WToolkit
+    file.encoding = Cp1252
+    file.encoding.pkg = sun.io
+    file.separator = \
+    java.awt.graphicsenv = sun.awt.Win32GraphicsEnvironment
+    java.awt.printerjob = sun.awt.windows.WPrinterJob
+    java.class.path = .
+    java.class.version = 52.0
+    java.endorsed.dirs = C:\Program Files\Java\jre1.8.0_431\lib\endorsed
+    java.ext.dirs = C:\Program Files\Java\jre1.8.0_431\lib\ext
+        C:\WINDOWS\Sun\Java\lib\ext
+    java.home = C:\Program Files\Java\jre1.8.0_431
+    java.io.tmpdir = C:\Users\user\AppData\Local\Temp\
+    java.library.path = C:\Program Files\Java\jre1.8.0_431\bin
+        C:\WINDOWS\Sun\Java\bin
+        C:\WINDOWS\system32
+    java.runtime.name = Java(TM) SE Runtime Environment
+    java.runtime.version = 1.8.0_431-b10
+    java.specification.maintenance.version = 6
+    java.specification.name = Java Platform API Specification
+    java.specification.vendor = Oracle Corporation
+    java.specification.version = 1.8
+    java.vendor = Oracle Corporation
+    java.vendor.url = http://java.oracle.com/
+    java.vendor.url.bug = http://bugreport.sun.com/bugreport/
+    java.version = 1.8.0_431
+    java.vm.info = mixed mode
+    java.vm.name = Java HotSpot(TM) 64-Bit Server VM
+    java.vm.specification.name = Java Virtual Machine Specification
+    java.vm.specification.vendor = Oracle Corporation
+    java.vm.specification.version = 1.8
+    java.vm.vendor = Oracle Corporation
+    java.vm.version = 25.431-b10
+    line.separator = \r \n 
+    os.arch = amd64
+    os.name = Windows 11
+    os.version = 10.0
+    path.separator = ;
+    sun.arch.data.model = 64
+    sun.boot.class.path = C:\Program Files\Java\jre1.8.0_431\lib\resources.jar
+        C:\Program Files\Java\jre1.8.0_431\lib\rt.jar
+        C:\Program Files\Java\jre1.8.0_431\lib\jsse.jar
+    sun.boot.library.path = C:\Program Files\Java\jre1.8.0_431\bin
+    sun.cpu.endian = little
+    sun.cpu.isalist = amd64
+    sun.desktop = windows
+    sun.io.unicode.encoding = UnicodeLittle
+    sun.java.launcher = SUN_STANDARD
+    sun.jnu.encoding = Cp1252
+    sun.management.compiler = HotSpot 64-Bit Tiered Compilers
+    sun.os.patch.level = 
+    user.country = US
+    user.dir = C:\Users\user\Documents\codes\home\HermesClient
+    user.home = C:\Users\user
+    user.language = en
+    user.name = user
+    user.script = 
+    user.timezone = 
+    user.variant = 
+
+java version "1.8.0_431"
+Java(TM) SE Runtime Environment (build 1.8.0_431-b10)
+Java HotSpot(TM) 64-Bit Server VM (build 25.431-b10, mixed mode)
