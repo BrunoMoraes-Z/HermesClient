@@ -1,0 +1,445 @@
+//! Windows implementation: Job Object + AppContainer + CreateProcessW with
+//! `STARTUPINFOEXW` (docs §2.5).
+
+pub mod acl;
+pub mod appcontainer;
+mod job;
+mod util;
+
+use std::os::windows::io::OwnedHandle;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hermes_core::launch::LaunchPlan;
+use hermes_core::sandbox::{MountMode, NetworkPolicy, SandboxPolicy, SandboxProfile};
+use tokio::sync::mpsc;
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows::Win32::Security::{SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows::Win32::System::JobObjects::TerminateJobObject;
+use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::SystemServices::SE_GROUP_ENABLED;
+use windows::Win32::System::Threading::{
+    CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+};
+use windows::core::PWSTR;
+
+use self::appcontainer::Capability;
+use self::util::{LocalSid, os_err, owned, pcwstr, raw, sid_to_string, wide};
+use crate::{
+    AclLedger, AppContainerStage, ExitStatus, GameProcess, GrantAccess, IsolationLevel, ProcessOutput,
+    SandboxError, SpawnOptions, SpawnReport, cmdline,
+};
+
+pub use self::appcontainer::delete_appcontainer_profile;
+
+const PROCESS_CREATION_CHILD_PROCESS_RESTRICTED: u32 = 0x01;
+const PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT: u32 = 0x01;
+
+pub type OutputInner = tokio::fs::File;
+
+pub struct ProcessInner {
+    process: Arc<OwnedHandle>,
+    job: OwnedHandle,
+    port: Arc<OwnedHandle>,
+}
+
+impl Drop for ProcessInner {
+    fn drop(&mut self) {
+        // The job handle field is closed right after ⇒ KILL_ON_JOB_CLOSE.
+        job::stop_events(&self.port);
+    }
+}
+
+impl ProcessInner {
+    pub async fn wait(&self) -> Result<ExitStatus, SandboxError> {
+        match self.wait_timeout_inner(None).await? {
+            Some(s) => Ok(s),
+            None => Err(SandboxError::Os { op: "WaitForSingleObject", code: 0, message: "infinite wait returned timeout".into() }),
+        }
+    }
+
+    pub async fn wait_timeout(&self, d: Duration) -> Result<Option<ExitStatus>, SandboxError> {
+        self.wait_timeout_inner(Some(d)).await
+    }
+
+    async fn wait_timeout_inner(&self, d: Option<Duration>) -> Result<Option<ExitStatus>, SandboxError> {
+        let process = Arc::clone(&self.process);
+        let ms = d.map_or(INFINITE, |d| u32::try_from(d.as_millis()).unwrap_or(INFINITE - 1));
+        tokio::task::spawn_blocking(move || {
+            // SAFETY: process handle is valid while the Arc lives.
+            let w = unsafe { WaitForSingleObject(raw(&process), ms) };
+            if w == WAIT_TIMEOUT {
+                return Ok(None);
+            }
+            if w != WAIT_OBJECT_0 {
+                return Err(os_err("WaitForSingleObject", windows::core::Error::from_thread()));
+            }
+            let mut code = 0u32;
+            // SAFETY: same as above.
+            unsafe { GetExitCodeProcess(raw(&process), &mut code) }.map_err(|e| os_err("GetExitCodeProcess", e))?;
+            Ok(Some(ExitStatus { code: i64::from(code) }))
+        })
+        .await
+        .map_err(|e| SandboxError::Io(std::io::Error::other(e)))?
+    }
+
+    pub fn kill(&self) -> Result<(), SandboxError> {
+        // SAFETY: valid job handle.
+        unsafe { TerminateJobObject(raw(&self.job), 1) }.map_err(|e| os_err("TerminateJobObject", e))
+    }
+}
+
+/// Revokes every grant recorded in the ledger (instance deletion or "repair
+/// permissions") and empties the file. Failed revocations stay in the ledger.
+pub fn revoke_ledger(path: &Path) -> Result<(), SandboxError> {
+    let mut ledger = AclLedger::load(path)?;
+    let mut failed = Vec::new();
+    for g in ledger.grants.drain(..) {
+        if let Err(e) = acl::revoke(&g) {
+            tracing::warn!(path = %g.path.display(), error = %e, "failed to revoke ACL");
+            failed.push(g);
+        }
+    }
+    ledger.grants = failed;
+    ledger.save(path)?;
+    match ledger.grants.first() {
+        None => Ok(()),
+        Some(g) => Err(SandboxError::AclFailed {
+            path: g.path.clone(),
+            code: 0,
+            message: format!("{} grants could not be revoked", ledger.grants.len()),
+        }),
+    }
+}
+
+fn java_home(java: &Path) -> Option<PathBuf> {
+    let bin = java.parent()?;
+    if bin.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) { bin.parent().map(Path::to_path_buf) } else { Some(bin.to_path_buf()) }
+}
+
+/// (path, access) pairs the container SID must receive.
+fn wanted_grants(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> Vec<(PathBuf, GrantAccess)> {
+    let mut v: Vec<(PathBuf, GrantAccess)> = Vec::new();
+    v.extend(plan.fs.read_write.iter().map(|p| (p.clone(), GrantAccess::ReadWrite)));
+    v.extend(plan.fs.read_only.iter().map(|p| (p.clone(), GrantAccess::ReadOnly)));
+    for m in &policy.extra_mounts {
+        // TODO(F1+): project `game_path` into the gameDir (junction created by the
+        // launcher). For now only the host path is granted.
+        let access = match m.mode {
+            MountMode::ReadOnly => GrantAccess::ReadOnly,
+            MountMode::WriteOnly => GrantAccess::WriteOnly,
+            MountMode::ReadWrite => GrantAccess::ReadWrite,
+        };
+        v.push((m.host_path.clone(), access));
+    }
+    if opts.grant_java_home
+        && let Some(home) = java_home(&plan.java)
+    {
+        v.push((home, GrantAccess::ReadOnly));
+    }
+    let covered = v.iter().any(|(p, _)| plan.cwd.starts_with(p));
+    if !covered {
+        v.push((plan.cwd.clone(), GrantAccess::ReadOnly));
+    }
+    v
+}
+
+struct AttrList {
+    buf: Vec<u8>,
+}
+
+impl AttrList {
+    fn new(count: u32) -> Result<Self, SandboxError> {
+        let mut size = 0usize;
+        // SAFETY: first call only queries the size (expected ERROR_INSUFFICIENT_BUFFER).
+        let _ = unsafe { InitializeProcThreadAttributeList(None, count, None, &mut size) };
+        let mut buf = vec![0u8; size];
+        // SAFETY: buffer of the requested size.
+        unsafe { InitializeProcThreadAttributeList(Some(LPPROC_THREAD_ATTRIBUTE_LIST(buf.as_mut_ptr().cast())), count, None, &mut size) }
+            .map_err(|e| os_err("InitializeProcThreadAttributeList", e))?;
+        Ok(Self { buf })
+    }
+
+    fn ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        LPPROC_THREAD_ATTRIBUTE_LIST(self.buf.as_mut_ptr().cast())
+    }
+
+    /// # Safety
+    /// `value` must stay valid until `CreateProcessW` returns.
+    unsafe fn set(&mut self, attr: u32, value: *const core::ffi::c_void, size: usize) -> Result<(), SandboxError> {
+        let p = self.ptr();
+        // SAFETY: guaranteed by the caller.
+        unsafe { UpdateProcThreadAttribute(p, 0, attr as usize, Some(value), size, None, None) }
+            .map_err(|e| os_err("UpdateProcThreadAttribute", e))
+    }
+}
+
+impl Drop for AttrList {
+    fn drop(&mut self) {
+        let p = self.ptr();
+        // SAFETY: list initialized in `new`.
+        unsafe { DeleteProcThreadAttributeList(p) };
+    }
+}
+
+fn inheritable_pipe() -> Result<(OwnedHandle, OwnedHandle), SandboxError> {
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: true.into(),
+    };
+    let mut r = HANDLE::default();
+    let mut w = HANDLE::default();
+    // SAFETY: valid pointers.
+    unsafe { CreatePipe(&mut r, &mut w, Some(&sa), 0) }.map_err(|e| os_err("CreatePipe", e))?;
+    // SAFETY: freshly created handles.
+    let (r, w) = unsafe { (owned(r), owned(w)) };
+    // The read end stays in the launcher only.
+    // SAFETY: valid handle.
+    unsafe { SetHandleInformation(raw(&r), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }
+        .map_err(|e| os_err("SetHandleInformation", e))?;
+    Ok((r, w))
+}
+
+fn inheritable_nul() -> Result<OwnedHandle, SandboxError> {
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: true.into(),
+    };
+    let name = wide("NUL")?;
+    // SAFETY: NUL-terminated name.
+    let h = unsafe {
+        CreateFileW(
+            pcwstr(&name),
+            FILE_GENERIC_READ.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            Some(&sa),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    }
+    .map_err(|e| os_err("CreateFileW(NUL)", e))?;
+    // SAFETY: freshly created handle.
+    Ok(unsafe { owned(h) })
+}
+
+pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> Result<GameProcess, SandboxError> {
+    let isolation = match (policy.profile, opts.experimental_lpac) {
+        (SandboxProfile::Off, _) => IsolationLevel::JobOnly,
+        (_, true) => IsolationLevel::Lpac,
+        (_, false) => IsolationLevel::AppContainer,
+    };
+    let isolated = isolation != IsolationLevel::JobOnly;
+    if isolated && !plan.env.keys().any(|k| k.eq_ignore_ascii_case("LOCALAPPDATA")) {
+        // Measured on Windows 11 26200: CreateProcessW with SECURITY_CAPABILITIES
+        // fails with ERROR_ENVVAR_NOT_FOUND without it. Windows then rewrites
+        // LOCALAPPDATA/TEMP/TMP to `<LOCALAPPDATA>\Packages\<name>\AC[\Temp]`.
+        return Err(SandboxError::InvalidPlan(
+            "AppContainer launches require LOCALAPPDATA in plan.env (point it inside the instance)".into(),
+        ));
+    }
+
+    // Command line and environment first (cheap errors before touching the OS).
+    let java = plan.java.to_string_lossy();
+    let mut cmd: Vec<u16> = cmdline::windows_command_line(&java, cmdline::argv(plan))?.encode_utf16().collect();
+    cmd.push(0);
+    let env_block = cmdline::windows_env_block(&plan.env);
+    let app = wide(&plan.java)?;
+    let cwd = wide(&plan.cwd)?;
+
+    // 1. Job Object (always).
+    let job_cfg = job::JobConfig::for_policy(policy);
+    let job = job::create(&job_cfg)?;
+
+    // 2. AppContainer + ACLs + capabilities.
+    let mut report = SpawnReport {
+        isolation,
+        appcontainer_name: None,
+        appcontainer_sid: None,
+        capabilities: vec![],
+        job_kill_on_close: true,
+        job_active_process_limit: job_cfg.active_process_limit,
+        job_memory_limit_bytes: job_cfg.memory_limit_bytes,
+        job_ui_restrictions: job_cfg.ui_names(),
+        child_process_restricted: !policy.allow_child_processes,
+        mitigations: if opts.process_mitigations { cmdline::MITIGATIONS } else { 0 },
+        acl_grants: vec![],
+    };
+
+    let container_name = crate::appcontainer_name(&plan.instance);
+    let container_sid = if isolated { Some(appcontainer::create_or_derive(&container_name)?) } else { None };
+    let mut cap_sids: Vec<LocalSid> = Vec::new();
+    let mut caps: Vec<SID_AND_ATTRIBUTES> = Vec::new();
+    let mut sec_caps = SECURITY_CAPABILITIES::default();
+    if let Some(sid) = &container_sid {
+        let sid_str = sid_to_string(sid.0)?;
+        report.appcontainer_name = Some(container_name.clone());
+        report.appcontainer_sid = Some(sid_str.clone());
+
+        let ensure_opts = acl::EnsureOpts {
+            accept_all_app_packages: isolation == IsolationLevel::AppContainer,
+            low_label: opts.label_read_write_low,
+        };
+        for (path, access) in wanted_grants(plan, policy, opts) {
+            if let Some(g) = acl::ensure(&path, sid.0, &sid_str, access, &ensure_opts)? {
+                report.acl_grants.push(g);
+            }
+        }
+        if let Some(ledger_path) = &opts.acl_ledger
+            && !report.acl_grants.is_empty()
+        {
+            let mut ledger = AclLedger::load(ledger_path)?;
+            ledger.merge(&report.acl_grants);
+            ledger.save(ledger_path)?;
+        }
+
+        let mut wanted_caps = Vec::new();
+        match policy.network {
+            NetworkPolicy::AllowAll => {
+                wanted_caps.push(Capability::InternetClient);
+                if opts.allow_lan {
+                    wanted_caps.push(Capability::PrivateNetworkClientServer);
+                }
+            }
+            NetworkPolicy::Blocked => {}
+            // Rejected in `Sandbox::spawn`.
+            NetworkPolicy::ServerList => {}
+        }
+        for c in wanted_caps {
+            let s = c.to_local_sid().map_err(|e| SandboxError::AppContainerFailed {
+                stage: AppContainerStage::Capabilities,
+                profile: container_name.clone(),
+                code: None,
+                detail: e.to_string(),
+            })?;
+            report.capabilities.push(c.name().to_owned());
+            cap_sids.push(s);
+        }
+        caps = cap_sids.iter().map(|s| SID_AND_ATTRIBUTES { Sid: s.0, Attributes: SE_GROUP_ENABLED as u32 }).collect();
+        sec_caps = SECURITY_CAPABILITIES {
+            AppContainerSid: sid.0,
+            Capabilities: if caps.is_empty() { std::ptr::null_mut() } else { caps.as_mut_ptr() },
+            CapabilityCount: caps.len() as u32,
+            Reserved: 0,
+        };
+    }
+
+    // 3. stdio: only these handles are inherited (HANDLE_LIST).
+    let (out_r, out_w) = inheritable_pipe()?;
+    let (err_r, err_w) = inheritable_pipe()?;
+    let nul = inheritable_nul()?;
+    let inherit = [raw(&nul), raw(&out_w), raw(&err_w)];
+    let job_list = [raw(&job.job)];
+    let child_policy: u32 = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+    let lpac_policy: u32 = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
+    let mitigations: u64 = cmdline::MITIGATIONS;
+
+    let restrict_children = !policy.allow_child_processes;
+    let count = 2
+        + u32::from(restrict_children)
+        + u32::from(opts.process_mitigations)
+        + u32::from(isolated)
+        + u32::from(isolation == IsolationLevel::Lpac);
+    let mut attrs = AttrList::new(count)?;
+    // SAFETY: every value below outlives CreateProcessW.
+    unsafe {
+        attrs.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.as_ptr().cast(), std::mem::size_of_val(&inherit))?;
+        attrs.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, job_list.as_ptr().cast(), std::mem::size_of_val(&job_list))?;
+        if restrict_children {
+            attrs.set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, (&child_policy as *const u32).cast(), 4)?;
+        }
+        if opts.process_mitigations {
+            attrs.set(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, (&mitigations as *const u64).cast(), 8)?;
+        }
+        if isolated {
+            attrs.set(
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                (&sec_caps as *const SECURITY_CAPABILITIES).cast(),
+                std::mem::size_of::<SECURITY_CAPABILITIES>(),
+            )?;
+        }
+        if isolation == IsolationLevel::Lpac {
+            attrs.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, (&lpac_policy as *const u32).cast(), 4)?;
+        }
+    }
+
+    let mut si = STARTUPINFOEXW::default();
+    si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = raw(&nul);
+    si.StartupInfo.hStdOutput = raw(&out_w);
+    si.StartupInfo.hStdError = raw(&err_w);
+    si.lpAttributeList = attrs.ptr();
+    let mut pi = PROCESS_INFORMATION::default();
+
+    // 4. CreateProcessW.
+    // SAFETY: NUL-terminated buffers; `cmd` is mutable as the API requires;
+    // double-NUL UTF-16 environment block; valid attributes.
+    let created = unsafe {
+        CreateProcessW(
+            pcwstr(&app),
+            Some(PWSTR(cmd.as_mut_ptr())),
+            None,
+            None,
+            true,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
+            Some(env_block.as_ptr().cast()),
+            pcwstr(&cwd),
+            &si.StartupInfo,
+            &mut pi,
+        )
+    };
+    drop(attrs);
+    // The write ends now belong to the child only.
+    drop((out_w, err_w, nul));
+    if let Err(e) = created {
+        return Err(if isolated {
+            SandboxError::AppContainerFailed {
+                stage: AppContainerStage::CreateProcess,
+                profile: container_name,
+                code: Some(e.code().0 as u32),
+                detail: format!("CreateProcessW: {}", e.message()),
+            }
+        } else {
+            os_err("CreateProcessW", e)
+        });
+    }
+    // SAFETY: handles returned by CreateProcessW.
+    unsafe {
+        let _ = CloseHandle(pi.hThread);
+    }
+    // SAFETY: same; sole owner.
+    let process = Arc::new(unsafe { owned(pi.hProcess) });
+    drop(caps);
+    drop(cap_sids);
+    drop(container_sid);
+
+    // 5. Events and async output.
+    let (tx, rx) = mpsc::unbounded_channel();
+    job::spawn_event_thread(Arc::clone(&job.port), tx)?;
+    let stdout = tokio::fs::File::from_std(std::fs::File::from(out_r));
+    let stderr = tokio::fs::File::from_std(std::fs::File::from(err_r));
+
+    tracing::info!(pid = pi.dwProcessId, isolation = ?report.isolation, "game started in sandbox");
+    Ok(GameProcess {
+        pid: pi.dwProcessId,
+        report,
+        stdout: Some(ProcessOutput { inner: stdout }),
+        stderr: Some(ProcessOutput { inner: stderr }),
+        events: Some(rx),
+        inner: ProcessInner { process, job: job.job, port: job.port },
+    })
+}
