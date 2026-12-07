@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# internal crates
+hermes-core = { path = "crates/hermes-core" }
+hermes-store = { path = "crates/hermes-store" }
+hermes-net = { path = "crates/hermes-net" }
+hermes-meta = { path = "crates/hermes-meta" }
+hermes-java = { path = "crates/hermes-java" }
+hermes-auth = { path = "crates/hermes-auth" }
+hermes-platforms = { path = "crates/hermes-platforms" }
+hermes-instance = { path = "crates/hermes-instance" }
+hermes-launch = { path = "crates/hermes-launch" }
+hermes-sandbox = { path = "crates/hermes-sandbox" }
+hermes-theme = { path = "crates/hermes-theme" }
+
+# common third-party (agents: prefer these versions; add new ones in your crate's Cargo.toml)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "process", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+directories = "6"
+tempfile = "3"
+async-trait = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -1,0 +1,11 @@
+[package]
+name = "hermes-launch"
+description = "Launch pipeline: resolves, downloads, verifies and builds the LaunchPlan."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+hermes-core.workspace = true
