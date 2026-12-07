@@ -1,0 +1,30 @@
+[package]
+name = "hermes-net"
+description = "HTTP client, HTTP cache and hash-verifying downloader."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+hermes-core.workspace = true
+hermes-store.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true
+url.workspace = true
+fastrand = "2"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+wiremock = "0.6"
