@@ -23,7 +23,7 @@
 ---
 
 > [!WARNING]
-> Hermes Client is in **early development (pre-alpha)**. The building blocks are implemented and tested, but the UI still runs on mock data and the game cannot be launched yet. See [Roadmap](#roadmap).
+> Hermes Client is in **early development (pre-alpha)**. Minecraft already launches inside the sandbox on Windows (vanilla from 1.2.5 to 26.x, Forge from 1.2.5 to 1.20.1, NeoForge), but Fabric/Quilt are not yet supported sandboxed, Microsoft login awaits Mojang's approval of the app, and there are no installers yet. See [Roadmap](#roadmap).
 
 ## Why Hermes?
 
@@ -41,15 +41,15 @@ Compromised mods (for example *fractureiser*) and malicious resource packs (for 
 
 | Area | What you get | Status |
 |---|---|---|
-| Instances | Create any version (alpha/beta to latest) with Fabric, Quilt, Forge or NeoForge; groups; duplicate; play time per instance and in total | Core done, UI in progress |
-| Content | Enable/disable/update/remove mods, change versions, batch actions, hash verification | Core done, UI in progress |
-| Modpacks | Modrinth (`.mrpack`), CurseForge, Technic, FTB (import) with zip-slip-safe extraction | Core done |
-| Discover | Search mods, modpacks, resource packs, shaders and data packs on Modrinth and CurseForge | Core done, UI planned |
-| Servers | Edit `servers.dat`, ping servers (modern and legacy protocol), join directly | Core done, UI planned |
-| Controls | Remap vanilla keybinds in `options.txt` (pre-1.13 and modern formats) with conflict detection | Core done, UI planned |
-| Java | Auto-detection, managed runtimes (Mojang/Adoptium), memory recommendation, G1/ZGC/Shenandoah presets, JVM argument validation and sanitizing | Core done, UI planned |
-| Accounts | Microsoft login (browser + PKCE, device code), multiple accounts, offline mode; skins and capes | Core done, UI planned |
-| Sandbox | Windows AppContainer + Job Object, per-instance policy (Strict / Balanced / Off) | Windows prototype done |
+| Instances | Create any version (alpha/beta to latest) with Fabric, Quilt, Forge or NeoForge; groups; duplicate; play time per instance and in total | Done (Fabric/Quilt not yet sandboxed) |
+| Content | Enable/disable/update/remove mods, change versions, batch actions, hash verification, Modrinth update checks | Done |
+| Modpacks | Modrinth (`.mrpack`), CurseForge, Technic, FTB (import) with zip-slip-safe extraction | `.mrpack`/CurseForge import done; Technic/FTB in progress |
+| Discover | Search mods, modpacks, resource packs, shaders and data packs on Modrinth and CurseForge, with dependency resolution | Done (CurseForge needs an API key) |
+| Servers | Edit `servers.dat`, ping servers (modern and legacy protocol), join directly | Done |
+| Controls | Remap vanilla keybinds in `options.txt` (pre-1.13 and modern formats) with conflict detection | Done |
+| Java | Auto-detection, managed runtimes (Mojang/Adoptium), memory recommendation, G1/ZGC/Shenandoah presets, JVM argument validation and sanitizing; system JDK 24+ supported in the sandbox | Done |
+| Accounts | Microsoft login (browser + PKCE, device code), multiple accounts, offline mode; skins and capes | Done (awaiting Mojang app approval) |
+| Sandbox | Windows AppContainer + Job Object + virtual drive, per-instance policy (Strict / Balanced / Off) and permission overrides | Working on Windows |
 | Appearance | Themes: Hermes, Light, Dracula, One Dark Pro, Darcula, Classic; accent color; custom TOML themes | Done |
 | Languages | English and Portuguese (Brazil), switchable at runtime | Done |
 
@@ -119,9 +119,12 @@ Design documents:
 - [x] Domain crates: storage, networking, metadata, Java, auth, platforms, instances
 - [x] Windows sandbox prototype: Java runs inside the AppContainer (JDK 8–23)
 - [x] Desktop shell: library, instance view, themes, English/Portuguese, custom title bar
-- [ ] Launch pipeline (`hermes-launch`), including Forge/NeoForge installers inside the sandbox
-- [ ] Sandbox: support for JDK 24+ and mod loaders (path resolution inside the AppContainer)
-- [ ] Wire the UI to the domain crates; remaining screens (servers, controls, Java, sandbox, logs, discover, accounts and skins)
+- [x] Launch pipeline (`hermes-launch`), including Forge/NeoForge installers running inside the sandbox
+- [x] Sandbox virtual drive: JDK 24+ (managed or system) and `toRealPath()` inside the AppContainer
+- [x] Legacy versions: 1.2.5–1.5.2 jar-mod Forge, FML runtime libraries, Forge 1.6–1.12.2, library corrections
+- [x] UI wired to the domain crates: library, instance tabs, discover, new instance, accounts and skins, settings
+- [ ] Fabric/Quilt inside the sandbox (JDK writability check in AppContainers)
+- [ ] Technic/FTB modpack install flows in the UI, worlds tab, legacy skin/sound fixes
 - [ ] Network allow-list for servers (WFP), Linux (bubblewrap/Landlock) and macOS sandboxes
 - [ ] Installers and signed auto-update
 
