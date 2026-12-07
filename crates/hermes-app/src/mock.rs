@@ -1,0 +1,231 @@
+//! Mock data for the UI phase. Isolated on purpose: the domain integration replaces these functions
+//! with real sources (instance store, running sessions, job manager) without touching the views.
+
+use gpui_kit::assets::IconName;
+use hermes_core::{LoaderKind, SandboxProfile};
+use hermes_theme::Rgba;
+
+use crate::model::*;
+
+pub fn groups() -> Vec<Group> {
+    [("tech", "Technology"), ("adventure", "Adventure & RPG"), ("vanilla", "Vanilla+"), ("archive", "Archive")]
+        .into_iter()
+        .map(|(id, name)| Group { id: id.into(), name: name.into() })
+        .collect()
+}
+
+/// Groups collapsed on first launch (as in the prototype).
+pub fn collapsed_groups() -> Vec<String> {
+    vec!["vanilla".into(), "archive".into()]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inst(
+    id: &str,
+    name: &str,
+    group: &str,
+    loader: LoaderKind,
+    mc: &str,
+    glyph: IconName,
+    colors: (u32, u32),
+    status: InstanceStatus,
+    hours: Option<u64>,
+    last_played_days: Option<u32>,
+) -> InstanceVm {
+    InstanceVm {
+        id: id.into(),
+        name: name.into(),
+        group: group.into(),
+        loader,
+        loader_version: match loader {
+            LoaderKind::Fabric => "0.16.9",
+            LoaderKind::Forge => "47.3.0",
+            LoaderKind::NeoForge => "21.1.77",
+            LoaderKind::Quilt => "0.27.1",
+            LoaderKind::Vanilla => "",
+        }
+        .into(),
+        mc_version: mc.into(),
+        java: if mc.starts_with("1.21") { 21 } else if mc.starts_with("1.20") { 17 } else { 8 },
+        art: InstanceArt { glyph, from: Rgba::hex(colors.0), to: Rgba::hex(colors.1) },
+        sandbox_ok: !matches!(status, InstanceStatus::Alerts { .. }),
+        status,
+        play_secs: hours.map(|h| h * 3600),
+        last_played_days,
+        last_session_secs: 2 * 3600 + 5 * 60,
+        sessions: hours.map(|h| (h / 2).max(1) as u32).unwrap_or(0),
+        sandbox: SandboxProfile::Balanced,
+    }
+}
+
+pub fn instances() -> Vec<InstanceVm> {
+    use InstanceStatus::*;
+    use LoaderKind::*;
+    let mut cobblemon = inst(
+        "cobblemon",
+        "Cobblemon Official",
+        "adventure",
+        Fabric,
+        "1.21.1",
+        IconName::Sparkles,
+        (0xF2B33D, 0xC97A1A),
+        Alerts { count: 2 },
+        Some(41),
+        Some(1),
+    );
+    cobblemon.play_secs = Some(41 * 3600 + 12 * 60);
+    cobblemon.sessions = 87;
+    vec![
+        inst(
+            "create-ab",
+            "Create: Above & Beyond",
+            "tech",
+            Forge,
+            "1.16.5",
+            IconName::Cog,
+            (0xE07B2E, 0xB4521A),
+            Running,
+            Some(312),
+            Some(0),
+        ),
+        inst(
+            "atm10",
+            "All the Mods 10",
+            "tech",
+            NeoForge,
+            "1.21.1",
+            IconName::Atom,
+            (0x4A63E0, 0x2F3FB0),
+            UpdateAvailable { version: "2.14".into() },
+            Some(87),
+            Some(2),
+        ),
+        inst(
+            "gtnh",
+            "GregTech: New Horizons",
+            "tech",
+            Forge,
+            "1.7.10",
+            IconName::Factory,
+            (0x6B7480, 0x454C56),
+            Idle,
+            Some(10_532),
+            Some(3),
+        ),
+        inst(
+            "mekanism",
+            "Mekanism Solo",
+            "tech",
+            NeoForge,
+            "1.21.1",
+            IconName::Zap,
+            (0x2FC2C8, 0x1A8E99),
+            Installing { progress: 0.62 },
+            None,
+            None,
+        ),
+        inst(
+            "bettermc",
+            "Better MC [FORGE]",
+            "adventure",
+            Forge,
+            "1.20.1",
+            IconName::Swords,
+            (0xD9473F, 0xA3261F),
+            Idle,
+            Some(64),
+            Some(1),
+        ),
+        inst(
+            "prominence",
+            "Prominence II",
+            "adventure",
+            Fabric,
+            "1.20.1",
+            IconName::Castle,
+            (0x8A4FD8, 0x5B2BA6),
+            Idle,
+            Some(5),
+            Some(7),
+        ),
+        cobblemon,
+        inst("fo", "Fabulously Optimized", "vanilla", Fabric, "1.21.1", IconName::Gauge, (0x3DBE7E, 0x23885A), Idle, Some(120), Some(10)),
+        inst("vanilla", "Vanilla 1.21", "vanilla", Vanilla, "1.21.4", IconName::Box, (0x7DA35A, 0x527538), Idle, Some(410), Some(21)),
+        inst("skyfactory", "SkyFactory 4", "archive", Forge, "1.12.2", IconName::TreePine, (0x5BA8E8, 0x2F6FB0), Idle, Some(2_210), Some(400)),
+        inst("rlcraft", "RLCraft", "archive", Forge, "1.12.2", IconName::Skull, (0x9C3B3B, 0x5E1E1E), Idle, Some(1_830), Some(380)),
+        inst("pixelmon", "Pixelmon Reforged", "archive", Forge, "1.16.5", IconName::Egg, (0xE0559F, 0xA8306E), Idle, Some(1_420), Some(300)),
+        inst("enigmatica", "Enigmatica 6", "archive", Forge, "1.16.5", IconName::FlaskConical, (0x4FB0A8, 0x2B7A74), Idle, Some(3_200), Some(200)),
+        inst("beta", "Beta 1.7.3", "archive", Vanilla, "b1.7.3", IconName::Pickaxe, (0x8C7355, 0x5E4A33), Idle, Some(1_356), Some(600)),
+    ]
+}
+
+pub fn summary() -> LibrarySummary {
+    LibrarySummary { disk_gb: 38.2 }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn m(
+    name: &str,
+    author: Option<&str>,
+    version: Option<&str>,
+    source: ContentSource,
+    status: ContentStatus,
+    enabled: bool,
+    glyph: IconName,
+    color: u32,
+) -> ModVm {
+    ModVm {
+        name: name.into(),
+        author: author.map(Into::into),
+        version: version.map(Into::into),
+        source,
+        status,
+        enabled,
+        glyph,
+        color: Rgba::hex(color),
+    }
+}
+
+pub fn mods() -> Vec<ModVm> {
+    use ContentSource::*;
+    use ContentStatus::*;
+    vec![
+        m("Cobblemon", Some("The Cobblemon Team"), Some("1.6.1"), Modrinth, Verified, true, IconName::Sparkles, 0xF2B33D),
+        m("Fabric API", Some("modmuss50"), Some("0.115.0+1.21.1"), Modrinth, UpdateAvailable, true, IconName::Box, 0xD9B48A),
+        m("Sodium", Some("jellysquid3"), Some("0.6.5"), Modrinth, Verified, true, IconName::Gauge, 0x3DBE7E),
+        m("Iris Shaders", Some("coderbot"), Some("1.8.1"), Modrinth, UpdateAvailable, true, IconName::Sun, 0x8B6CF0),
+        m("Jade", Some("Snownee"), Some("15.8.3"), CurseForge, Verified, true, IconName::Search, 0x4F6CF0),
+        m("Xaero's Minimap", Some("xaero96"), Some("24.6.1"), CurseForge, Verified, false, IconName::Map, 0x2F9C95),
+        m("coolmod-1.0.jar", None, None, Local, Unverified, true, IconName::Square, 0x7A8494),
+    ]
+}
+
+pub fn running() -> Option<RunningSession> {
+    Some(RunningSession {
+        instance_id: "create-ab".into(),
+        instance_name: "Create: Above & Beyond".into(),
+        started_at: "12:41".into(),
+    })
+}
+
+pub fn tasks() -> Vec<TaskVm> {
+    vec![
+        TaskVm { title: "Mekanism Solo".into(), detail: "142 / 230".into(), progress: Some(0.62) },
+        TaskVm { title: "Xaero's World Map 24.6.1".into(), detail: "3.1 / 4.8 MB".into(), progress: Some(0.64) },
+        TaskVm { title: "Temurin 21.0.5".into(), detail: String::new(), progress: None },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_instance_belongs_to_a_known_group() {
+        let groups = groups();
+        for i in instances() {
+            assert!(groups.iter().any(|g| g.id == i.group), "{}", i.id);
+        }
+        assert_eq!(instances().len(), 14);
+    }
+}
