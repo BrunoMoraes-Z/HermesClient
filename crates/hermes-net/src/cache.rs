@@ -1,4 +1,4 @@
-//! Simple HTTP cache for API/metadata GETs — `docs/01-arquitetura.md` §7.3.
+//! Simple HTTP cache for API/metadata GETs — `docs/01-architecture.md` §7.3.
 //!
 //! Layout: `<cache>/http/<sha256(url)>.body` + `<sha256(url)>.meta.json`
 //! (`{ url, etag, last_modified, fetched_at }`). Within `max_age` the local copy is used with

@@ -1,288 +1,290 @@
-# 02 — Sandbox de instâncias
+# 02 — Instance sandbox
 
-> **Status:** rascunho técnico v0.1 (fase de documentação, sem código de aplicação)
-> **Escopo:** isolamento do processo do jogo (JVM + mods) em Windows (prioridade), Linux e macOS; broker/IPC; política de rede; defesa em profundidade; tokens; UX; plano de implementação.
-> **Convenção:** itens marcados **[a validar com protótipo]** são hipóteses plausíveis, baseadas em documentação ou em precedentes, que ainda não foram verificadas por nós em hardware real. Nenhuma decisão final deve se apoiar nelas sem um spike.
+> **Status:** technical draft v0.2. Phase F1 (Windows: Job Object + AppContainer, Allow/Block network) is implemented in `crates/hermes-sandbox`; the real test results are in §2.7 and the data-root decision in §2.8.
+> **Scope:** isolation of the game process (JVM + mods) on Windows (priority), Linux and macOS; broker/IPC; network policy; defense in depth; tokens; UX; implementation plan.
+> **Convention:** items marked **[to be validated with a prototype]** are plausible hypotheses, based on documentation or precedent, that we have not yet verified on real hardware. No final decision should rest on them without a spike. Items already measured by the prototype say so explicitly and point to §2.7.
 
 ---
 
-## Sumário
+## Contents
 
-1. [Modelo de ameaça](#1-modelo-de-ameaça)
-2. [Windows](#2-windows-plataforma-principal)
+1. [Threat model](#1-threat-model)
+2. [Windows](#2-windows-primary-platform)
 3. [Linux](#3-linux)
 4. [macOS](#4-macos)
-5. [Broker, IPC e política de rede](#5-broker-ipc-e-política-de-rede)
-6. [Defesa em profundidade fora do sandbox](#6-defesa-em-profundidade-fora-do-sandbox)
-7. [Tokens de sessão](#7-tokens-de-sessão)
-8. [UX de permissões e relatórios](#8-ux-de-permissões-e-relatórios)
-9. [Plano de implementação, testes, riscos e decisões em aberto](#9-plano-de-implementação-testes-riscos-e-decisões-em-aberto)
-10. [Referências](#10-referências)
+5. [Broker, IPC and network policy](#5-broker-ipc-and-network-policy)
+6. [Defense in depth outside the sandbox](#6-defense-in-depth-outside-the-sandbox)
+7. [Session tokens](#7-session-tokens)
+8. [Permission and report UX](#8-permission-and-report-ux)
+9. [Implementation plan, tests, risks and open decisions](#9-implementation-plan-tests-risks-and-open-decisions)
+10. [References](#10-references)
 
 ---
 
-## 1. Modelo de ameaça
+## 1. Threat model
 
-### 1.1 Premissa central
+### 1.1 Core premise
 
-**Todo código que roda dentro do processo do jogo é potencialmente hostil.** Isso inclui o próprio Minecraft (cliente oficial, que é confiável, mas pode ter vulnerabilidades exploráveis por servidores), o mod loader (Forge/NeoForge/Fabric/Quilt), todos os mods, as bibliotecas nativas que eles embutem (JNI), scripts de modpack (KubeJS, CraftTweaker etc.) e qualquer coisa que um servidor consiga fazer executar por meio de uma vulnerabilidade.
+**All code running inside the game process is potentially hostile.** This includes Minecraft itself (the official client, which is trusted but may have vulnerabilities exploitable by servers), the mod loader (Forge/NeoForge/Fabric/Quilt), every mod, the native libraries they bundle (JNI), modpack scripts (KubeJS, CraftTweaker, etc.) and anything a server manages to execute through a vulnerability.
 
-O sandbox não tenta distinguir código "bom" de "ruim" dentro da JVM. Mecanismos do próprio Java (SecurityManager, agentes, ClassLoaders) **não são fronteira de segurança**: o SecurityManager foi deprecado (JEP 411) e desativado permanentemente no JDK 24 (JEP 486); e qualquer mod pode carregar uma DLL/.so nativa e fazer syscalls diretas. A fronteira de segurança é o **sistema operacional**.
+The sandbox does not try to tell "good" code from "bad" code inside the JVM. Java's own mechanisms (SecurityManager, agents, ClassLoaders) **are not a security boundary**: the SecurityManager was deprecated (JEP 411) and permanently disabled in JDK 24 (JEP 486), and any mod can load a native DLL/.so and make direct syscalls. The security boundary is the **operating system**.
 
-### 1.2 Ativos protegidos
+### 1.2 Protected assets
 
-| Ativo | Exemplo concreto | Por que importa |
+| Asset | Concrete example | Why it matters |
 |---|---|---|
-| Arquivos pessoais do usuário | `Documentos`, `Downloads`, `Desktop`, outras unidades, pastas de projetos | Exfiltração, ransomware, chantagem |
-| Dados de navegadores | Cookies, logins salvos, `Local State` (chave de cookies do Chromium), perfis do Firefox | Roubo de sessão (contorna 2FA), contas de e-mail e bancos |
-| Tokens de aplicativos | Discord (`leveldb` em `%APPDATA%\discord`), Telegram (`tdata`), Steam (`ssfn`, `config.vdf`), Epic | Revenda de contas, propagação de golpes |
-| Carteiras de criptomoedas | Exodus, Electrum, extensões como MetaMask (dentro do perfil do navegador) | Perda financeira direta |
-| **Credenciais do próprio Hermes** | Refresh token Microsoft/MSA, tokens Xbox/XSTS, cache de contas | Tomada da conta Microsoft/Minecraft |
-| Credenciais de outros launchers | `accounts.json` do Prism/PolyMC, `launcher_accounts.json` do launcher oficial, Feather, Lunar, Technic | O fractureiser visava exatamente estes |
-| Outras instâncias do Hermes | Mods, saves e configs de outra instância | Propagação lateral (infecção de outros jars), perda de saves |
-| Integridade da própria instância | `mods/`, `libraries/`, runtime Java | Persistência: o malware infecta jars e reexecuta a cada lançamento |
-| Integridade do sistema | Chaves `Run` do registro, pasta Startup, tarefas agendadas, serviços systemd de usuário, `LaunchAgents` | Persistência fora do jogo |
-| Privacidade em tempo real | Teclado (keylogging), tela, microfone, área de transferência | Espionagem, troca de endereços de carteira no clipboard |
-| Rede local | Roteador, NAS, impressoras, serviços em `localhost` (ex.: RPC do Discord em `127.0.0.1:6463`, painéis de admin) | Pivoteamento, SSRF local |
+| User's personal files | `Documents`, `Downloads`, `Desktop`, other drives, project folders | Exfiltration, ransomware, extortion |
+| Browser data | Cookies, saved logins, `Local State` (Chromium cookie key), Firefox profiles | Session theft (bypasses 2FA), email and bank accounts |
+| Application tokens | Discord (`leveldb` in `%APPDATA%\discord`), Telegram (`tdata`), Steam (`ssfn`, `config.vdf`), Epic | Account resale, scam propagation |
+| Cryptocurrency wallets | Exodus, Electrum, extensions such as MetaMask (inside the browser profile) | Direct financial loss |
+| **Hermes's own credentials** | Microsoft/MSA refresh token, Xbox/XSTS tokens, account cache | Takeover of the Microsoft/Minecraft account |
+| Other launchers' credentials | Prism/PolyMC `accounts.json`, official launcher `launcher_accounts.json`, Feather, Lunar, Technic | fractureiser targeted exactly these |
+| Other Hermes instances | Mods, saves and configs of another instance | Lateral spread (infecting other jars), loss of saves |
+| Integrity of the instance itself | `mods/`, `libraries/`, Java runtime | Persistence: malware infects jars and re-runs on every launch |
+| System integrity | Registry `Run` keys, Startup folder, scheduled tasks, systemd user services, `LaunchAgents` | Persistence outside the game |
+| Real-time privacy | Keyboard (keylogging), screen, microphone, clipboard | Espionage, swapping wallet addresses in the clipboard |
+| Local network | Router, NAS, printers, services on `localhost` (e.g. Discord RPC at `127.0.0.1:6463`, admin panels) | Pivoting, local SSRF |
 
-### 1.3 Adversários e vetores reais
+### 1.3 Adversaries and real-world vectors
 
-| Vetor | Caso real | O que fez | Implicação para o Hermes |
+| Vector | Real case | What it did | Implication for Hermes |
 |---|---|---|---|
-| **Mod legítimo contaminado na origem** | **fractureiser** (jun/2023): contas do CurseForge/Bukkit comprometidas; jars de mods populares republicados com backdoor | *Stage 0* injetado no inicializador estático da classe principal do mod: `URLClassLoader` apontando para IP fixo, strings ofuscadas como `new String(new byte[]{...})`, carregava a classe `Utility` e chamava `run`. *Stage 1* persistia via `HKCU\...\CurrentVersion\Run` ou pasta Startup (Windows) e unidades systemd (Linux). *Stage 3* roubava tokens de launchers (oficial, PolyMC/Prism, Technic, Feather, LabyMod), Credential Manager, tokens do Discord, cookies/logins de navegadores, carteiras; trocava endereços de cripto no clipboard; infectava **todos os jars de mods/plugins que encontrasse** no disco; detectava Windows Sandbox pelo usuário `WDAGUtilityAccount` e tentava escapar via atalhos maliciosos no clipboard. | Sandbox de arquivos é o controle mais importante. Hash contra Modrinth/CurseForge **não** pega este caso (o arquivo publicado era o infectado), mas listas de bloqueio pós-incidente e o scanner estático pegam. Clipboard é vetor de escape. |
-| **Mod falso / "cheat" com stealer** | **Stargazers Ghost Network** (Check Point, jun/2025): mods falsos hospedados no GitHub com estrelas falsas ("Oringo", "Taunahi", "Skyblock Extras", "Polar Client") | Loader Java → stealer Java → stealer .NET de terceiro estágio; checagem anti-VM/anti-análise; alvos: tokens Minecraft e Discord, Telegram, navegadores, VPN, carteiras. ~1.500 vítimas estimadas; loader indetectável por AVs no lançamento. | Antivírus não basta. O 3º estágio é um **executável .NET**: bloquear criação de processos filhos e escrita fora da instância quebra a cadeia. Rede bloqueada impede o download do 2º estágio. |
-| **Stealers de sessão em mods "Skyblock"** | Família recorrente (2020–hoje) de mods para Hypixel que enviam o token de sessão para webhooks do Discord | Leem `--accessToken` do processo/memória e exfiltram via HTTPS | O token passado ao jogo **é** roubável de dentro do processo (ver §7). Política de rede por instância reduz exfiltração. |
-| **RCE via rede em mod legítimo** | **BleedingPipe** (jul/2023): mods (EnderCore, LogisticsPipes, BDLib, Smart Moving etc.) usavam `ObjectInputStream` em pacotes de rede | Servidor malicioso (ou cliente, contra servidor) executa código arbitrário por desserialização | Mesmo com 100% dos jars "limpos", o jogo pode ser tomado remotamente. Só o sandbox de SO contém isso. |
-| **RCE no próprio jogo/bibliotecas** | **Log4Shell** (CVE-2021-44228, dez/2021): mensagem de chat disparava lookup JNDI no Log4j do cliente | RCE no cliente a partir de um servidor | Launcher deve aplicar mitigações conhecidas (configs de log4j corrigidas / `-Dlog4j2.formatMsgNoLookups=true` conforme a versão) **e** o sandbox contém o que escapar. |
-| **Argumentos de JVM maliciosos em modpacks** | Padrão conhecido (não atribuído a campanha específica) | `-XX:OnOutOfMemoryError="cmd /c ..."`, `-XX:OnError=...`, `-javaagent:` apontando para jar arbitrário, `-Djava.library.path` | Importação de modpack deve **sanitizar JVM args**; o sandbox deve bloquear processos filhos (o `OnError` dispara um processo filho). |
-| **Scripts de modpack** | KubeJS/CraftTweaker/Groovy | Código arbitrário fora dos jars, em arquivos de texto editáveis | Scanner não cobre bem; sandbox cobre. Pastas de script podem virar persistência dentro da instância. |
-| **Pacote de recursos malicioso (servidor ou manual)** | **Minecraft2Shell** (nov/2026): fonte manipulada dentro de um resource pack explora o FreeType (parser nativo de fontes) e executa código nativo no Windows. O servidor só precisa enviar o pack; instalar e ativar um pack manualmente também dispara. Status do patch é divergente entre fontes (há relato de correção com FreeType 2.15.0 nas versões 26.1+) **[a confirmar]**. Correlato: **TrackPack**, fingerprinting de contas via cache compartilhado de server packs (sem RCE). | Código **nativo** dentro do processo do jogo: ignora tudo que é proteção em nível Java e o scanner de jars. É exatamente o cenário em que só o sandbox de SO contém o dano (sem arquivos fora da instância, sem processos filhos, rede restrita). Ver §6.7 para as defesas específicas. |
-| **Natives embutidos em jars** | Comum em mods legítimos (Discord RPC, áudio, voz, aceleração) e em malware (`hook.dll` do fractureiser com `retrieveMSACredentials`) | Código nativo arbitrário | Scanner sinaliza; sandbox contém. |
+| **Legitimate mod compromised at the source** | **fractureiser** (Jun 2023): CurseForge/Bukkit accounts compromised; jars of popular mods republished with a backdoor | *Stage 0* injected into the static initializer of the mod's main class: `URLClassLoader` pointing at a hard-coded IP, strings obfuscated as `new String(new byte[]{...})`, loaded the `Utility` class and called `run`. *Stage 1* persisted via `HKCU\...\CurrentVersion\Run` or the Startup folder (Windows) and systemd units (Linux). *Stage 3* stole tokens from launchers (official, PolyMC/Prism, Technic, Feather, LabyMod), Credential Manager, Discord tokens, browser cookies/logins, wallets; swapped crypto addresses in the clipboard; infected **every mod/plugin jar it could find** on disk; detected Windows Sandbox via the `WDAGUtilityAccount` user and tried to escape via malicious shortcuts in the clipboard. | The file sandbox is the most important control. Hashing against Modrinth/CurseForge does **not** catch this case (the published file was the infected one), but post-incident blocklists and the static scanner do. The clipboard is an escape vector. |
+| **Fake mod / "cheat" with a stealer** | **Stargazers Ghost Network** (Check Point, Jun 2025): fake mods hosted on GitHub with fake stars ("Oringo", "Taunahi", "Skyblock Extras", "Polar Client") | Java loader → Java stealer → third-stage .NET stealer; anti-VM/anti-analysis checks; targets: Minecraft and Discord tokens, Telegram, browsers, VPN, wallets. ~1,500 estimated victims; loader undetected by AVs at launch. | Antivirus is not enough. The 3rd stage is a **.NET executable**: blocking child-process creation and writes outside the instance breaks the chain. A blocked network prevents downloading the 2nd stage. |
+| **Session stealers in "Skyblock" mods** | Recurring family (2020–present) of Hypixel mods that send the session token to Discord webhooks | Read `--accessToken` from the process/memory and exfiltrate over HTTPS | The token passed to the game **is** stealable from inside the process (see §7). Per-instance network policy reduces exfiltration. |
+| **Network RCE in a legitimate mod** | **BleedingPipe** (Jul 2023): mods (EnderCore, LogisticsPipes, BDLib, Smart Moving, etc.) used `ObjectInputStream` on network packets | A malicious server (or client, against a server) executes arbitrary code through deserialization | Even with 100% "clean" jars, the game can be taken over remotely. Only the OS sandbox contains this. |
+| **RCE in the game itself/libraries** | **Log4Shell** (CVE-2021-44228, Dec 2021): a chat message triggered a JNDI lookup in the client's Log4j | Client RCE from a server | The launcher must apply known mitigations (fixed log4j configs / `-Dlog4j2.formatMsgNoLookups=true` depending on the version) **and** the sandbox contains whatever slips through. |
+| **Malicious JVM arguments in modpacks** | Known pattern (not attributed to a specific campaign) | `-XX:OnOutOfMemoryError="cmd /c ..."`, `-XX:OnError=...`, `-javaagent:` pointing at an arbitrary jar, `-Djava.library.path` | Modpack import must **sanitize JVM args** (implemented: `hermes_java::sanitize_jvm_args`, see `04-java-and-instances.md` §3.5); the sandbox must block child processes (`OnError` spawns a child process). |
+| **Modpack scripts** | KubeJS/CraftTweaker/Groovy | Arbitrary code outside the jars, in editable text files | The scanner does not cover this well; the sandbox does. Script folders can become persistence inside the instance. |
+| **Malicious resource pack (server-sent or manual)** | **Minecraft2Shell** (Nov 2026): a crafted font inside a resource pack exploits FreeType (native font parser) and runs native code on Windows. The server only needs to send the pack; installing and enabling a pack manually also triggers it. Patch status differs between sources (one report says it is fixed with FreeType 2.15.0 in versions 26.1+) **[to be confirmed]**. Related: **TrackPack**, account fingerprinting through the shared server-pack cache (no RCE). | **Native** code inside the game process: bypasses every Java-level protection and the jar scanner. This is exactly the scenario where only the OS sandbox contains the damage (no files outside the instance, no child processes, restricted network). See §6.7 for the specific defenses. |
+| **Natives embedded in jars** | Common in legitimate mods (Discord RPC, audio, voice, acceleration) and in malware (fractureiser's `hook.dll` with `retrieveMSACredentials`) | Arbitrary native code | The scanner flags it; the sandbox contains it. |
 
-### 1.4 Objetivos de segurança (o que o sandbox DEVE garantir)
+### 1.4 Security objectives (what the sandbox MUST guarantee)
 
-- **O-1 Confidencialidade de arquivos:** o processo do jogo não lê nada fora de: pasta da instância, runtime Java da instância (RO), bibliotecas/assets compartilhados (RO), arquivos de sistema necessários para executar (RO), e pastas extras montadas explicitamente pelo usuário.
-- **O-2 Integridade:** o jogo não escreve fora das subpastas graváveis da instância. Por padrão `mods/`, `libraries/`, runtime e `versions/` são **somente leitura para o jogo**.
-- **O-3 Sem persistência fora da instância:** sem acesso a chaves `Run`, Startup, tarefas agendadas, systemd de usuário, `LaunchAgents`.
-- **O-4 Sem processos filhos** (por padrão), e todos os processos do jogo morrem quando o launcher fecha ou a instância é encerrada.
-- **O-5 Isolamento entre instâncias:** cada instância tem identidade de sandbox própria.
-- **O-6 Credenciais do launcher inacessíveis:** refresh token e tokens intermediários nunca entram no sandbox; o keyring do SO não é acessível de dentro.
-- **O-7 Rede controlada:** política por instância (permitir tudo / lista de servidores / bloquear), com LAN e `localhost` bloqueados por padrão.
-- **O-8 Observabilidade:** violações detectáveis viram eventos no relatório do sandbox, na medida do que cada SO permite.
+- **O-1 File confidentiality:** the game process reads nothing outside: the instance folder, the instance's Java runtime (RO), shared libraries/assets (RO), system files needed to run (RO), and extra folders explicitly mounted by the user.
+- **O-2 Integrity:** the game does not write outside the instance's writable subfolders. By default `mods/`, `libraries/`, the runtime and `versions/` are **read-only for the game**.
+- **O-3 No persistence outside the instance:** no access to `Run` keys, Startup, scheduled tasks, systemd user units, `LaunchAgents`.
+- **O-4 No child processes** (by default), and every game process dies when the launcher closes or the instance is stopped.
+- **O-5 Isolation between instances:** each instance has its own sandbox identity.
+- **O-6 Launcher credentials unreachable:** the refresh token and intermediate tokens never enter the sandbox; the OS keyring is not accessible from inside.
+- **O-7 Controlled network:** per-instance policy (allow all / server list / block), with LAN and `localhost` blocked by default.
+- **O-8 Observability:** detectable violations become events in the sandbox report, as far as each OS allows.
 
-### 1.5 Fora de escopo (riscos aceitos)
+### 1.5 Out of scope (accepted risks)
 
-- Exploits de kernel, de drivers de GPU em modo kernel (`dxgkrnl`, drivers WDDM, `nvidia.ko`, `amdgpu`), do hipervisor ou de firmware. O caminho para a GPU é a maior superfície de ataque restante e **não podemos removê-la** sem perder aceleração 3D.
-- Ataques de canal lateral (Spectre e similares, timing de cache).
-- Um usuário que deliberadamente desativa o sandbox ou concede acesso amplo (o sistema avisa, mas não impede).
-- Comprometimento do próprio launcher por outra via (ex.: binário do Hermes adulterado; supply chain das nossas dependências Rust). Tratado em documento separado.
-- Exfiltração de **dados da própria instância** (saves, configs, `servers.dat`) quando a rede está liberada: o jogo precisa ler e escrever esses dados.
-- Abuso do **token de sessão do Minecraft** dentro da janela de validade, quando a rede está liberada (mitigado, não eliminado; ver §7).
-- Abuso da GPU para mineração e ataques de negação de serviço local (mitigados parcialmente por limites de Job/cgroup).
-- Phishing dentro do jogo (ex.: tela falsa de login desenhada por um mod). Mitigação de UX: o Hermes **nunca** pede credenciais dentro do jogo.
+- Kernel exploits, kernel-mode GPU driver exploits (`dxgkrnl`, WDDM drivers, `nvidia.ko`, `amdgpu`), hypervisor or firmware exploits. The path to the GPU is the largest remaining attack surface and **we cannot remove it** without losing 3D acceleration.
+- Side-channel attacks (Spectre and similar, cache timing).
+- A user who deliberately disables the sandbox or grants broad access (the system warns but does not prevent it).
+- Compromise of the launcher itself through another route (e.g. a tampered Hermes binary; supply chain of our Rust dependencies). Covered in a separate document.
+- Exfiltration of **the instance's own data** (saves, configs, `servers.dat`) when the network is open: the game must read and write that data.
+- Abuse of the **Minecraft session token** within its validity window when the network is open (mitigated, not eliminated; see §7).
+- GPU abuse for mining and local denial-of-service attacks (partially mitigated by Job/cgroup limits).
+- In-game phishing (e.g. a fake login screen drawn by a mod). UX mitigation: Hermes **never** asks for credentials inside the game.
 
 ---
 
-## 2. Windows (plataforma principal)
+## 2. Windows (primary platform)
 
-Alvo: Windows 10 22H2 e Windows 11 (23H2/24H2/25H2), x64 e, em fase posterior, ARM64. A máquina de referência do usuário é Windows 11 Pro.
+Target: Windows 10 22H2 and Windows 11 (23H2/24H2/25H2), x64 and, in a later phase, ARM64. The user's reference machine is Windows 11 Pro.
 
-### 2.1 Blocos de construção disponíveis
+### 2.1 Available building blocks
 
 #### 2.1.1 AppContainer
 
-O AppContainer é o sandbox nativo do Windows (o mesmo das apps UWP/MSIX, do Edge legado e de processos do Chromium). Um processo em AppContainer:
+AppContainer is Windows' native sandbox (the same one used by UWP/MSIX apps, legacy Edge and Chromium processes). A process in an AppContainer:
 
-- Tem um **SID de pacote** (`S-1-15-2-...`) derivado do nome do perfil; o token roda com **integridade Low**.
-- Só acessa objetos protegidos (arquivos, chaves de registro, objetos nomeados) cuja DACL concede acesso **ao SID do AppContainer**, a um **SID de capability** presente no token, ou ao grupo `ALL APPLICATION PACKAGES` (`S-1-15-2-1`). Concessões a `Everyone`, `Users` ou ao próprio usuário **não bastam**: a verificação de acesso exige que o SID do usuário **e** o do AppContainer (ou de uma capability) sejam autorizados.
-- Tem rede bloqueada por padrão; só obtém rede com capabilities: `internetClient` (`S-1-15-3-1`, saída para internet), `internetClientServer` (`S-1-15-3-2`, também aceita conexões de entrada) e `privateNetworkClientServer` (`S-1-15-3-3`, rede doméstica/corporativa). **Loopback (`127.0.0.1`/`::1`) é bloqueado** mesmo com essas capabilities, salvo isenção explícita (`CheckNetIsolation LoopbackExempt` / `NetworkIsolationSetAppContainerConfig`, que exigem elevação e alteram estado global do firewall).
-- Tem namespace de objetos nomeados próprio (`\Sessions\N\AppContainerNamedObjects\<SID>`) e uma área própria de armazenamento (`%LOCALAPPDATA%\Packages\<nome>\AC\...`, obtida via `GetAppContainerFolderPath`).
-- Por ser Low IL, sofre **UIPI**: não consegue enviar mensagens de janela "para cima" nem instalar hooks (`SetWindowsHookEx`) em processos Medium IL.
+- Has a **package SID** (`S-1-15-2-...`) derived from the profile name; the token runs at **Low integrity**.
+- Can only access securable objects (files, registry keys, named objects) whose DACL grants access **to the AppContainer SID**, to a **capability SID** present in the token, or to the `ALL APPLICATION PACKAGES` group (`S-1-15-2-1`). Grants to `Everyone`, `Users` or the user themselves **are not enough**: the access check requires both the user SID **and** the AppContainer SID (or a capability) to be authorized.
+- Has no network by default; it only gets network access through capabilities: `internetClient` (`S-1-15-3-1`, outbound internet), `internetClientServer` (`S-1-15-3-2`, also accepts inbound connections) and `privateNetworkClientServer` (`S-1-15-3-3`, home/corporate network). **Loopback (`127.0.0.1`/`::1`) is blocked** even with these capabilities, unless explicitly exempted (`CheckNetIsolation LoopbackExempt` / `NetworkIsolationSetAppContainerConfig`, which require elevation and change global firewall state).
+- Has its own named-object namespace (`\Sessions\N\AppContainerNamedObjects\<SID>`) and its own storage area (`%LOCALAPPDATA%\Packages\<name>\AC\...`, obtained via `GetAppContainerFolderPath`).
+- Being Low IL, it is subject to **UIPI**: it cannot send window messages "upwards" nor install hooks (`SetWindowsHookEx`) into Medium IL processes.
 
-APIs relevantes (todas documentadas, em `userenv.h` / `processthreadsapi.h`):
+Relevant APIs (all documented, in `userenv.h` / `processthreadsapi.h`):
 
 - `CreateAppContainerProfile`, `DeleteAppContainerProfile`, `DeriveAppContainerSidFromAppContainerName`, `GetAppContainerFolderPath`.
-- `DeriveCapabilitySidsFromName` (Windows 10+): deriva SIDs de capabilities por nome, inclusive **capabilities customizadas** (ex.: `hermesSharedRuntime`). É a técnica que o Chromium usa com `lpacChromeInstallFiles`: o instalador concede leitura da pasta de instalação a esse SID de capability, e os processos sandboxed recebem a capability.
-- Lançamento: `CreateProcessW` com `EXTENDED_STARTUPINFO_PRESENT` e uma lista de atributos (`InitializeProcThreadAttributeList`/`UpdateProcThreadAttribute`):
-  - `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` → estrutura `SECURITY_CAPABILITIES { AppContainerSid, Capabilities, CapabilityCount }`.
-  - `PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY` com `PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT` → torna o processo **LPAC**.
-  - `PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY` com `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED` → impede criar processos filhos.
-  - `PROC_THREAD_ATTRIBUTE_JOB_LIST` (Windows 10+) → associa o processo ao Job **na criação** (sem a corrida de "criar suspenso e depois `AssignProcessToJobObject`").
-  - `PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY` → mitigações de processo (ver §2.1.6).
-  - `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` → herdar **somente** handles específicos (ex.: stdout/stderr para captura de log).
+- `DeriveCapabilitySidsFromName` (Windows 10+): derives capability SIDs by name, including **custom capabilities** (e.g. `hermesSharedRuntime`). This is the technique Chromium uses with `lpacChromeInstallFiles`: the installer grants read access to the install folder to that capability SID, and sandboxed processes receive the capability.
+- Launch: `CreateProcessW` with `EXTENDED_STARTUPINFO_PRESENT` and an attribute list (`InitializeProcThreadAttributeList`/`UpdateProcThreadAttribute`):
+  - `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` → `SECURITY_CAPABILITIES { AppContainerSid, Capabilities, CapabilityCount }` structure.
+  - `PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY` with `PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT` → makes the process **LPAC**.
+  - `PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY` with `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED` → prevents creating child processes.
+  - `PROC_THREAD_ATTRIBUTE_JOB_LIST` (Windows 10+) → associates the process with the Job **at creation** (no race from "create suspended, then `AssignProcessToJobObject`").
+  - `PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY` → process mitigations (see §2.1.6).
+  - `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` → inherit **only** specific handles (e.g. stdout/stderr for log capture).
 
 #### 2.1.2 LPAC (Less Privileged AppContainer)
 
-LPAC (Windows 10 1703+) é um AppContainer que **não** é membro de `ALL APPLICATION PACKAGES`. Consequência: tudo que o Windows concede genericamente às apps (grande parte de `C:\Windows`, `C:\Program Files`, muitas chaves de `HKLM`, objetos COM, serviços) deixa de ser acessível; só sobra o que é concedido a `ALL RESTRICTED APPLICATION PACKAGES` (`S-1-15-2-2`), ao SID específico ou a capabilities. Capabilities do tipo `lpac*` liberam pedaços específicos: o Chromium declara, em `sandbox/policy/win/lpac_capability.h`, `lpacPnpNotifications`, `lpacServicesManagement`, `lpacSessionManagement`, `lpacIdentityServices`, `lpacCryptoServices`, `lpacChromeInstallFiles` e `registryRead` (leitura ampla de registro).
+LPAC (Windows 10 1703+) is an AppContainer that is **not** a member of `ALL APPLICATION PACKAGES`. Consequence: everything Windows grants generically to apps (much of `C:\Windows`, `C:\Program Files`, many `HKLM` keys, COM objects, services) becomes inaccessible; only what is granted to `ALL RESTRICTED APPLICATION PACKAGES` (`S-1-15-2-2`), to the specific SID or to capabilities remains. `lpac*` capabilities unlock specific pieces: Chromium declares, in `sandbox/policy/win/lpac_capability.h`, `lpacPnpNotifications`, `lpacServicesManagement`, `lpacSessionManagement`, `lpacIdentityServices`, `lpacCryptoServices`, `lpacChromeInstallFiles` and `registryRead` (broad registry read).
 
-**Avaliação:** LPAC é o nível mais forte disponível sem virtualização, mas é onde drivers de GPU têm mais chance de quebrar (o driver em modo usuário roda **dentro** do nosso processo e lê registro, DriverStore, caches e objetos nomeados com as permissões do sandbox). Evidência pública: o Chromium tem, há anos, as features `GpuAppContainer` e `GpuLPAC` para o processo de GPU no Windows, e no código-fonte da versão 132 `GpuAppContainer` aparece **desativada por padrão**. O processo de GPU do Chrome no Windows continua sandboxed, mas via token restrito + Job, não via AppContainer. Leitura: o Google não considera AppContainer/LPAC seguro o suficiente, em compatibilidade, para o caminho de GPU de bilhões de usuários. Nosso caso é **mais difícil** que o do Chrome, porque usamos OpenGL (e, em breve, Vulkan) diretamente pelo ICD do fabricante, e não D3D11 via ANGLE.
+**Assessment:** LPAC is the strongest level available without virtualization, but it is where GPU drivers are most likely to break (the user-mode driver runs **inside** our process and reads the registry, DriverStore, caches and named objects with the sandbox's permissions). Public evidence: Chromium has had the `GpuAppContainer` and `GpuLPAC` features for the GPU process on Windows for years, and in the version 132 source `GpuAppContainer` is **disabled by default**. Chrome's GPU process on Windows is still sandboxed, but via restricted token + Job, not via AppContainer. Reading: Google does not consider AppContainer/LPAC compatible enough for the GPU path of billions of users. Our case is **harder** than Chrome's, because we use OpenGL (and soon Vulkan) directly through the vendor ICD, not D3D11 via ANGLE.
 
-#### 2.1.3 Tokens restritos e integridade Low
+#### 2.1.3 Restricted tokens and Low integrity
 
-`CreateRestrictedToken` permite: desabilitar privilégios (`DISABLE_MAX_PRIVILEGE`), marcar SIDs como *deny-only* e adicionar **SIDs restritivos**. Com SIDs restritivos, toda verificação de acesso é feita **duas vezes** (uma com os SIDs normais, outra só com os restritivos), e as duas precisam passar. Depois, `SetTokenInformation(TokenIntegrityLevel)` com `S-1-16-4096` (Low) e `CreateProcessAsUserW`.
+`CreateRestrictedToken` allows: disabling privileges (`DISABLE_MAX_PRIVILEGE`), marking SIDs as *deny-only* and adding **restricting SIDs**. With restricting SIDs, every access check is done **twice** (once with the normal SIDs, once with only the restricting ones), and both must pass. Then `SetTokenInformation(TokenIntegrityLevel)` with `S-1-16-4096` (Low) and `CreateProcessAsUserW`.
 
-Pontos importantes:
+Key points:
 
-- **Integridade Low sozinha não protege confidencialidade.** A política padrão do Windows é *no-write-up*; leitura de objetos Medium por processos Low continua permitida na maioria dos casos. Um stealer em Low IL ainda lê cookies do navegador. Low IL só serve contra escrita e contra UIPI.
-- **Token restrito com SIDs restritivos bem escolhidos protege leitura.** Os perfis de usuário (`C:\Users\<u>`) concedem acesso a `SYSTEM`, `Administrators` e ao usuário. Se a lista restritiva contiver apenas, por exemplo, `Everyone`, `Users`, `RESTRICTED` e um **SID customizado da instância**, a segunda verificação falha para o perfil e passa para a pasta da instância, desde que concedamos ACL a esse SID. Esse é, em essência, o modelo dos processos de renderização do Chromium antes do AppContainer (níveis `USER_LOCKDOWN`/`USER_LIMITED`), e é o que o **Codex (OpenAI) adotou em 2025** para seu sandbox Windows (tokens *write-restricted* + usuários locais dedicados + regras de firewall). **[a validar com protótipo]**: quais SIDs restritivos mantêm o subsistema gráfico (`win32k`, DWM, ICD OpenGL) funcional. Com `USER_LOCKDOWN` não há como criar janela; precisaremos de algo próximo de `USER_LIMITED` mais o SID da instância.
-- Vantagem sobre AppContainer: o caminho gráfico é exatamente o de um processo desktop comum (menos surpresas com drivers). Desvantagem: **não há isolamento de rede nativo** (o token restrito não é alvo de regra de firewall; o Codex precisou de usuários locais separados exatamente por isso) e o modelo é mais fácil de errar (muitas DACLs legadas concedem `Everyone`/`Users`; com SIDs restritivos esses objetos continuam acessíveis).
+- **Low integrity alone does not protect confidentiality.** Windows' default policy is *no-write-up*; Low processes can still read Medium objects in most cases. A stealer at Low IL can still read browser cookies. Low IL only helps against writes and via UIPI.
+- **A restricted token with well-chosen restricting SIDs protects reads.** User profiles (`C:\Users\<u>`) grant access to `SYSTEM`, `Administrators` and the user. If the restricting list contains only, say, `Everyone`, `Users`, `RESTRICTED` and a **custom instance SID**, the second check fails for the profile and passes for the instance folder, as long as we grant an ACL to that SID. This is essentially the model of Chromium's renderer processes before AppContainer (`USER_LOCKDOWN`/`USER_LIMITED` levels), and it is what **Codex (OpenAI) adopted in 2025** for its Windows sandbox (*write-restricted* tokens + dedicated local users + firewall rules). **[to be validated with a prototype]**: which restricting SIDs keep the graphics subsystem (`win32k`, DWM, OpenGL ICD) working. With `USER_LOCKDOWN` there is no way to create a window; we will need something close to `USER_LIMITED` plus the instance SID.
+- Advantage over AppContainer: the graphics path is exactly that of an ordinary desktop process (fewer driver surprises). Disadvantage: **no native network isolation** (a restricted token is not a firewall rule target; Codex needed separate local users precisely for that) and the model is easier to get wrong (many legacy DACLs grant `Everyone`/`Users`; with restricting SIDs those objects remain accessible).
 
 #### 2.1.4 Job Objects
 
-Aplicáveis em **todos** os níveis (inclusive "Desligado"). Configuração proposta:
+Applied at **every** level (including "Off"). Configuration (implemented in F1, see §2.7):
 
-| Limite | API/flag | Uso no Hermes |
+| Limit | API/flag | Use in Hermes |
 |---|---|---|
-| Kill-on-close | `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` | O launcher detém o único handle do Job; se o launcher morrer, todo o jogo morre. Também garante "Encerrar instância". |
-| Limite de processos | `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` = 1 | Junto com `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`: nenhum processo filho. Gera `JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT` na porta de conclusão → **alerta no relatório**. |
-| Sem breakaway | não definir `JOB_OBJECT_LIMIT_BREAKAWAY_OK` | Filhos não escapam do Job. |
-| Memória | `JOB_OBJECT_LIMIT_JOB_MEMORY` | Teto de memória comprometida = `Xmx` + margem para heap nativo, metaspace, driver de GPU e natives (proposta inicial: `Xmx × 1,5 + 2 GiB`, **[a validar com protótipo]**: drivers comprometem bastante memória e um limite apertado vira crash difícil de diagnosticar). Gera `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`. |
-| Exceção não tratada | `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` | Evita o diálogo de WER pendurado. |
-| CPU (opcional) | `JobObjectCpuRateControlInformation` | Modo "segundo plano" / limitar mineração. |
-| Restrições de UI | `JOBOBJECT_BASIC_UI_RESTRICTIONS` | Ver abaixo. |
-| Eventos | `JobObjectAssociateCompletionPortInformation` | `JOB_OBJECT_MSG_NEW_PROCESS`, `..._EXIT_PROCESS`, `..._ABNORMAL_EXIT_PROCESS`, limites → alimentam o relatório do sandbox. |
+| Kill-on-close | `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` | The launcher holds the only Job handle; if the launcher dies, the whole game dies. Also implements "Stop instance". |
+| Process limit | `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` = 1 | Together with `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`: no child processes. Raises `JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT` on the completion port → **alert in the report** (in practice, with the child-process policy active, creation is rejected before reaching the Job; see §2.7). |
+| No breakaway | do not set `JOB_OBJECT_LIMIT_BREAKAWAY_OK` | Children cannot escape the Job. |
+| Memory | `JOB_OBJECT_LIMIT_JOB_MEMORY` | Committed-memory ceiling = `Xmx` + headroom for native heap, metaspace, GPU driver and natives (initial proposal: `Xmx × 1.5 + 2 GiB`, **[to be validated with a prototype]**: drivers commit a lot of memory and a tight limit turns into a hard-to-diagnose crash). Raises `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`. |
+| Unhandled exception | `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` | Avoids a hanging WER dialog. |
+| CPU (optional) | `JobObjectCpuRateControlInformation` | "Background" mode / limit mining. |
+| UI restrictions | `JOBOBJECT_BASIC_UI_RESTRICTIONS` | See below. |
+| Events | `JobObjectAssociateCompletionPortInformation` | `JOB_OBJECT_MSG_NEW_PROCESS`, `..._EXIT_PROCESS`, `..._ABNORMAL_EXIT_PROCESS`, limits → feed the sandbox report. |
 
-Restrições de UI (`JOB_OBJECT_UILIMIT_*`) e impacto em Minecraft:
+UI restrictions (`JOB_OBJECT_UILIMIT_*`) and their impact on Minecraft:
 
-| Flag | Efeito | Recomendação |
+| Flag | Effect | Recommendation |
 |---|---|---|
-| `HANDLES` | Impede usar handles USER (janelas, hooks) de processos fora do Job | **Ligar** (dificulta keylogging/injeção de mensagens). **[a validar]**: IME e overlays. |
-| `GLOBALATOMS` | Tabela de átomos isolada | Ligar. |
-| `DESKTOP` | Impede criar/trocar desktops | Ligar. |
-| `EXITWINDOWS` | Impede logoff/desligar | Ligar. |
-| `SYSTEMPARAMETERS` | Impede `SystemParametersInfo` de escrita | Ligar. **[a validar]**: alguma versão do LWJGL altera parâmetros (ex.: sticky keys) em fullscreen. |
-| `DISPLAYSETTINGS` | Impede `ChangeDisplaySettings` | **Cuidado:** fullscreen exclusivo do LWJGL 2 (MC ≤ 1.12) e o modo de vídeo do LWJGL 3/GLFW usam troca de resolução. Ligar só no perfil Estrito, ou quando a resolução de fullscreen for igual à nativa. |
-| `READCLIPBOARD` / `WRITECLIPBOARD` | Bloqueia leitura/escrita da área de transferência | Configurável por instância (ver §5.2.1). |
+| `HANDLES` | Prevents using USER handles (windows, hooks) of processes outside the Job | **On** (makes keylogging/message injection harder). **[to be validated]**: IME and overlays. |
+| `GLOBALATOMS` | Isolated atom table | On. |
+| `DESKTOP` | Prevents creating/switching desktops | On. |
+| `EXITWINDOWS` | Prevents logoff/shutdown | On. |
+| `SYSTEMPARAMETERS` | Prevents `SystemParametersInfo` writes | On. **[to be validated]**: some LWJGL version changes parameters (e.g. sticky keys) in fullscreen. |
+| `DISPLAYSETTINGS` | Prevents `ChangeDisplaySettings` | **Careful:** LWJGL 2 exclusive fullscreen (MC ≤ 1.12) and the LWJGL 3/GLFW video mode switch resolutions. On only in the Strict profile, or when the fullscreen resolution equals the native one. |
+| `READCLIPBOARD` / `WRITECLIPBOARD` | Blocks clipboard reads/writes | Configurable per instance (see §5.2.1). |
 
-#### 2.1.5 ACLs para a instância e recursos compartilhados
+#### 2.1.5 ACLs for the instance and shared resources
 
-Layout proposto em disco (raiz do Hermes em `%LOCALAPPDATA%\Hermes`, nunca em `Documentos`, para evitar interação com o Acesso Controlado a Pastas do Defender e com o OneDrive):
+Proposed on-disk layout (Hermes root under `%LOCALAPPDATA%\Hermes`, never under `Documents`, to avoid interaction with Defender's Controlled Folder Access and OneDrive). With the virtual-drive decision (§2.8), this data root is also exposed through a drive letter during game sessions:
 
 ```
 %LOCALAPPDATA%\Hermes\
-  data\                 ← SOMENTE launcher (contas, cache, banco). Nenhuma ACE para sandbox.
-  runtimes\java-21\     ← RX para capability "hermesSharedRuntime"
-  libraries\            ← RX para capability "hermesSharedLibs"
-  assets\               ← RX para capability "hermesSharedLibs"
+  data\                 ← launcher ONLY (accounts, cache, database). No ACE for the sandbox.
+  java\<runtime>\       ← RX for capability "hermesSharedRuntime" (managed runtimes, see 04 §2.4)
+  libraries\            ← RX for capability "hermesSharedLibs"
+  assets\               ← RX for capability "hermesSharedLibs"
   instances\<id>\
-    .hermes\            ← SOMENTE launcher (manifesto de integridade, política)
-    natives\            ← RX para SID da instância (extraídos pelo launcher)
-    mods\               ← RX para SID da instância (RW apenas se o usuário permitir)
-    minecraft\          ← RW para SID da instância (config, saves, logs, screenshots…)
-    home\ tmp\          ← RW para SID da instância (user.home, java.io.tmpdir)
+    .hermes\            ← launcher ONLY (integrity manifest, policy)
+    natives\            ← RX for the instance SID (extracted by the launcher)
+    mods\               ← RX for the instance SID (RW only if the user allows it)
+    minecraft\          ← RW for the instance SID (config, saves, logs, screenshots…)
+    home\ tmp\          ← RW for the instance SID (user.home, java.io.tmpdir)
 ```
 
-- Concessão via `SetEntriesInAclW` + `SetNamedSecurityInfoW` com `EXPLICIT_ACCESS_W` (`TRUSTEE_IS_SID`, herança `SUB_CONTAINERS_AND_OBJECTS_INHERIT`).
-- **Recursos compartilhados recebem ACE a um SID de capability customizado**, derivado com `DeriveCapabilitySidsFromName`, e não ao SID de cada instância: aplicamos a ACL **uma vez** (sem reescrever a árvore de `libraries/` a cada instância) e revogamos de forma centralizada. O precedente é o `lpacChromeInstallFiles` do Chromium. **[a validar com protótipo]**: que capabilities customizadas funcionam fora de pacotes MSIX quando passadas em `SECURITY_CAPABILITIES`. O Chromium faz isso com executável não empacotado, então a expectativa é positiva.
-- Para LPAC, a pasta do runtime Java e as DLLs que ela carrega também precisam de RX via capability, porque `ALL APPLICATION PACKAGES` não vale.
-- **Problema conhecido de travessia:** o token de AppContainer tem `SeChangeNotifyPrivilege` (*bypass traverse checking*), então abrir `C:\Users\u\AppData\Local\Hermes\instances\x\minecraft\options.txt` funciona sem ACE nos ancestrais. Mas **listar** ou **canonicalizar** ancestrais falha, e o `File.getCanonicalPath()` do JDK no Windows historicamente consulta cada componente do caminho. **[a validar com protótipo]**: comportamento do JDK 8/17/21/25; mitigação: sempre passar caminhos já canônicos e longos (sem nomes 8.3) e definir `user.dir` dentro da instância.
-- ACLs são aplicadas na criação da instância e verificadas (não reescritas) a cada lançamento; **reparo** só se houver divergência (aplicar ACL em árvores grandes é lento — problema relatado pelo Codex).
-- Na exclusão da instância: `DeleteAppContainerProfile` + remoção das ACEs (ou da pasta).
+- Granting via `SetEntriesInAclW` + `SetNamedSecurityInfoW` with `EXPLICIT_ACCESS_W` (`TRUSTEE_IS_SID`, `SUB_CONTAINERS_AND_OBJECTS_INHERIT` inheritance).
+- **Shared resources get an ACE for a custom capability SID**, derived with `DeriveCapabilitySidsFromName`, not for each instance SID: we apply the ACL **once** (without rewriting the `libraries/` tree for every instance) and revoke centrally. The precedent is Chromium's `lpacChromeInstallFiles`. **[to be validated with a prototype]**: that custom capabilities work outside MSIX packages when passed in `SECURITY_CAPABILITIES`. Chromium does this with an unpackaged executable, so the expectation is positive. *F1 status:* the prototype grants per-instance-SID ACEs (see §2.7); custom capabilities are still TODO.
+- For LPAC, the Java runtime folder and the DLLs it loads also need RX via a capability, because `ALL APPLICATION PACKAGES` does not apply.
+- **Known traversal problem:** the AppContainer token has `SeChangeNotifyPrivilege` (*bypass traverse checking*), so opening `C:\Users\u\AppData\Local\Hermes\instances\x\minecraft\options.txt` works without ACEs on the ancestors. But **listing** or **canonicalizing** ancestors fails. *Measured by the prototype (§2.7):* `Path.toRealPath()` fails with `AccessDeniedException` on every JDK tested, and JDK 24+ cannot even initialize `java.security`. This is what motivated the virtual-drive decision (§2.8).
+- ACLs are applied when the instance is created and verified (not rewritten) on each launch; **repair** only on divergence (applying ACLs to large trees is slow, a problem Codex also reported). The implementation is idempotent: it reads the DACL first and writes nothing if an allow ACE for the SID (or `ALL APPLICATION PACKAGES`, outside LPAC) already covers the access.
+- On instance deletion: `DeleteAppContainerProfile` + removal of the ACEs (or of the folder). The implementation records every ACL change in a JSON **ledger** so they can be revoked exactly (`revoke_ledger`).
 
-#### 2.1.6 Mitigações de processo
+#### 2.1.6 Process mitigations
 
-| Mitigação | Usar? | Motivo |
+| Mitigation | Use? | Reason |
 |---|---|---|
-| DEP, ASLR alto/forçado, SEHOP, *strict handle checks* | Sim | Sem custo para a JVM. |
-| *Image load*: sem imagens remotas e sem imagens com rótulo Low | Sim | Impede carregar DLL de compartilhamento de rede ou de pasta gravável Low. **Atenção:** se `natives/` e `tmp/` forem graváveis pelo sandbox (Low), DLLs ali **não carregam**. Por isso o launcher extrai natives numa pasta RO de rótulo Medium e aponta `org.lwjgl.librarypath`/`java.library.path`/`jna.boot.library.path` para ela. **[a validar]**: mods que extraem natives para `tmp` em runtime (voz, Discord RPC, aceleradores) quebrariam; tornar configurável. |
-| *Extension point disable* (AppInit DLLs, hooks legados) | Sim, com teste | **[a validar]**: IMEs legados de CJK. |
-| ACG (*dynamic code prohibited*) | **Não** | A JIT da JVM gera código. |
-| CIG (só binários assinados pela Microsoft) | **Não** | `jvm.dll`, LWJGL e ICDs de GPU de terceiros. |
-| *Font disable* (fontes fora de `%windir%\Fonts`) | Avaliar | O Java2D usa seu próprio rasterizador; o MC moderno rasteriza fontes via STB/FreeType a partir de arquivos dentro dos jars. Provavelmente inofensivo. **[a validar]** |
-| *Win32k lockdown* | **Não** | O jogo precisa de janela, input e GDI/User32. |
+| DEP, high-entropy/forced ASLR, SEHOP, *strict handle checks* | Yes | No cost for the JVM. (DEP/SEHOP are implicit on x64.) |
+| *Image load*: no remote images and no Low-labeled images | Yes | Prevents loading a DLL from a network share or from a writable Low folder. **Note:** if `natives/` and `tmp/` were Low-labeled to make them writable by the sandbox, DLLs there **would not load**. The prototype showed the Low label is unnecessary for writes (§2.7), so it is off by default; the launcher still extracts natives into an RO folder and points `org.lwjgl.librarypath`/`java.library.path`/`jna.boot.library.path` at it. **[to be validated]**: mods that extract natives into `tmp` at runtime (voice, Discord RPC, accelerators). |
+| *Extension point disable* (AppInit DLLs, legacy hooks) | Yes, with testing | **[to be validated]**: legacy CJK IMEs. |
+| ACG (*dynamic code prohibited*) | **No** | The JVM's JIT generates code. |
+| CIG (only Microsoft-signed binaries) | **No** | `jvm.dll`, LWJGL and third-party GPU ICDs. |
+| *Font disable* (fonts outside `%windir%\Fonts`) | Evaluate | Java2D uses its own rasterizer; modern MC rasterizes fonts via STB/FreeType from files inside the jars. Probably harmless. **[to be validated]** (not enabled in F1). |
+| *Win32k lockdown* | **No** | The game needs a window, input and GDI/User32. |
 
-### 2.2 Problemas práticos conhecidos: JVM, GPU e áudio dentro de AppContainer
+### 2.2 Known practical problems: JVM, GPU and audio inside an AppContainer
 
-A tabela reúne o que é documentado ou observado em projetos análogos e o que prevemos. Tudo que não tem fonte direta está marcado.
+The table gathers what is documented or observed in similar projects and what we anticipate. Anything without a direct source is marked; items measured by the F1 prototype point to §2.7.
 
-| Área | Problema | Mitigação proposta |
+| Area | Problem | Proposed mitigation |
 |---|---|---|
-| **`%TEMP%`** | Processos em AppContainer não têm acesso ao `%TEMP%` do usuário. O JVM cria `hsperfdata_<user>` no diretório temporário. LWJGL 3 extrai natives em `java.io.tmpdir/lwjgl<user>/`; JNA em `jna.tmpdir`; muitos mods usam `File.createTempFile`. | Definir `TMP`/`TEMP` no ambiente filho e `-Djava.io.tmpdir=<instância>\tmp`; `-XX:-UsePerfData` (desliga `jps`/`jcmd`, aceitável; habilitar no modo diagnóstico); `-Dorg.lwjgl.system.SharedLibraryExtractDirectory`/`librarypath` para natives pré-extraídos. |
-| **`user.home` e `%APPDATA%`** | O JDK resolve `user.home` pelo perfil do usuário (inacessível). Mods gravam em `~/.minecraft`, `~/.fabric`, caches globais, `.mixin.out`. O MC antigo usa `%APPDATA%\.minecraft` se `--gameDir` não for passado. | `-Duser.home=<instância>\home`; `APPDATA`, `LOCALAPPDATA`, `USERPROFILE` e `HOMEPATH` apontando para dentro da instância; sempre `--gameDir`. |
-| **Registro** | AppContainer lê boa parte de `HKLM` (concedida a `ALL APPLICATION PACKAGES`), mas não escreve; `HKCU` é muito limitado. A Preferences API do Java grava em `HKCU\Software\JavaSoft\Prefs`: espera-se o aviso conhecido "Could not open/create prefs root node" (inofensivo). Em LPAC, ler `HKLM` exige `registryRead`. | Aceitar o aviso; em LPAC, incluir `registryRead`. **[a validar]**: chaves que ICDs da NVIDIA/AMD/Intel leem em `HKCU`. |
-| **Driver OpenGL (ICD)** | O `opengl32.dll` descobre o ICD do fabricante (ex.: `nvoglv64.dll`, `atio6axx.dll`, `ig*icd64.dll`) consultando o adaptador via D3DKMT/registro, e o carrega do **DriverStore** (`System32\DriverStore\FileRepository\...`). Apps UWP usam D3D, **não OpenGL** (o UWP nunca suportou OpenGL oficialmente). Logo, ICDs OpenGL em AppContainer são um **caminho pouco exercitado pelos fabricantes**. | Spike obrigatório em NVIDIA/AMD/Intel (§9). Se falhar em AppContainer: cair para token restrito (§2.4). |
-| **Caches de shader do driver** | Os drivers gravam caches em `%LOCALAPPDATA%\NVIDIA\GLCache`, `...\AMD\GLCache`, `%USERPROFILE%\AppData\LocalLow\...`. Sem acesso, não há cache → *stutter*. Possível falha dura em drivers que não tratam o erro. | **[a validar]**: alguns drivers respeitam variáveis de ambiente para o caminho do cache (a NVIDIA documenta `__GL_SHADER_DISK_CACHE_PATH` no Linux; no Windows não encontramos equivalente documentado). Alternativa: pré-criar as pastas de cache do driver com ACE para a capability compartilhada (aceitável: cache de shader não é dado sensível, mas é um canal **entre instâncias**, avaliar). |
-| **Vulkan** (MC 26.2+ usará Vulkan por padrão quando suportado; OpenGL será removido após o período de testes) | O Vulkan Loader lê `HKLM\SOFTWARE\Khronos\Vulkan\{ExplicitLayers,ImplicitLayers,Drivers}` e manifests JSON de drivers e camadas implícitas (Steam overlay, OBS, RTSS, NVIDIA/AMD) em `Program Files`. Em LPAC nada disso é legível sem concessão. | **[a validar com protótipo]**: assim que houver snapshot Vulkan estável. Camadas implícitas de overlay **deveriam** falhar (é desejável que não injetem no jogo), mas o loader deve continuar. Prever `VK_LOADER_LAYERS_DISABLE` para diagnóstico. |
-| **Overlays e captura** | Discord overlay, Steam overlay, RTSS/Afterburner e captura de jogo do OBS injetam DLLs. Em AppContainer, a injeção pode falhar por ACL das DLLs do overlay. O OBS tem suporte explícito a jogos UWP (ajusta ACLs da DLL de hook). | Documentar: "captura de janela/tela" do OBS continua funcionando; "captura de jogo" **[a validar]**. Bloqueio de overlays de terceiros é, do ponto de vista de segurança, desejável. |
-| **Fontes** | `C:\Windows\Fonts` é legível por `ALL APPLICATION PACKAGES`. Em LPAC, **[a validar]**. Relevante para versões antigas (AWT) e mods com UI Swing (instaladores, telas de erro do Forge). | Testar 1.2.5–1.6 (AWT/applet) e telas de erro do Forge. |
-| **Áudio** | Apps UWP usam WASAPI normalmente (o `AudioSrv` faz o broker). O LWJGL 3 traz OpenAL Soft com backend WASAPI. O LWJGL 2 (MC ≤ 1.12) traz OpenAL Soft antigo com DirectSound/WinMM, que no Vista+ são emulados sobre o mesmo pipeline. | **[a validar]**: DirectSound em AppContainer; troca de dispositivo padrão (notificações MMDevice). |
-| **Microfone** (mods de voz: Simple Voice Chat, Plasmo Voice) | Em apps empacotadas é a *device capability* `microphone`, sujeita à privacidade do Windows. Para processos Win32 não empacotados em AppContainer, o comportamento do *consent* é **[a validar]**. | Só concedido quando o usuário liga o toggle de microfone da instância. |
-| **Named pipes** | Um pipe criado por outro processo só é acessível se a DACL conceder ao SID do AppContainer (e o rótulo de integridade permitir). Ex.: o IPC do Discord (`\\.\pipe\discord-ipc-0`) **não** será acessível, e mods de Rich Presence param de funcionar. | É desejável do ponto de vista de segurança. Oferecer um **proxy de Rich Presence filtrado** no broker (só `SET_ACTIVITY`), em fase posterior. |
-| **Loopback** | Bloqueado para AppContainer. O singleplayer integrado usa canal em memória (Netty `LocalChannel` desde 1.7; `MemoryConnection` em 1.3–1.6) e **não** deve depender de loopback. **[a validar]** em 1.2.5 (não tem servidor integrado) e em mods que abrem servidores HTTP locais (mapas web como BlueMap/Dynmap no cliente, debug). "Abrir para LAN" precisa de `privateNetworkClientServer` mais o prompt do firewall. | Documentar quebras; LAN como toggle. |
-| **Narrador / TTS** (`com.mojang:text2speech`) | Usa SAPI/COM e leitores de tela. Ativação COM a partir de AppContainer exige que o servidor COM permita apps. **[a validar]** | Acessibilidade: se quebrar, oferecer exceção explícita e documentada. |
-| **JIT, CDS, tamanho de páginas** | A JIT precisa de memória executável (não usar ACG). O CDS padrão (`classes.jsa`) é lido do runtime (RO, OK). `-XX:+UseLargePages` exige `SeLockMemoryPrivilege`, ausente no sandbox. | Remover `UseLargePages` dos argumentos padrão no sandbox; avisar se o usuário adicionar. |
-| **Crash reports e `hs_err_pid*.log`** | Escritos em `user.dir`/tmp. | Já dentro da instância. `-XX:ErrorFile=<instância>\logs\hs_err_%p.log`. |
-| **Fullscreen exclusivo** | `ChangeDisplaySettings` (ver Job UI limits). | Ver §2.1.4. |
-| **DPI / escala** | Manifesto de DPI do `javaw.exe` versus processo filho; sem relação com o sandbox. | N/A. |
-| **Unidades sem ACL** (FAT32/exFAT, pendrives) e **compartilhamentos de rede** | Volumes sem ACL não têm DACL a verificar. **[a validar com protótipo]**: se um AppContainer consegue ler `E:\` em exFAT. Se conseguir, é **vazamento real**. | Teste de canário obrigatório; se vazar, documentar como risco residual ou bloquear via filtro de minifiltro (fora de escopo inicial). |
-| **Captura de tela via GDI** | **[a validar]**: se um processo Low/AppContainer consegue fazer `BitBlt` da tela inteira (`GetDC(NULL)`). A Graphics Capture API moderna exige a capability `graphicsCapture`, mas GDI é legado. | Teste de canário; risco residual documentado. |
-| **Keylogging** | UIPI bloqueia hooks e mensagens para janelas de IL maior. `GetAsyncKeyState` e Raw Input com `RIDEV_INPUTSINK` a partir de Low IL/AppContainer: **[a validar com protótipo]**. Há indicações de que o Windows filtra estado de teclado para AppContainer em segundo plano, mas não encontramos documentação oficial. | Teste de canário obrigatório; `JOB_OBJECT_UILIMIT_HANDLES`. |
+| **`%TEMP%`** | AppContainer processes have no access to the user's `%TEMP%`; in fact Windows **rewrites** `TEMP`/`TMP` (and `LOCALAPPDATA`) for the container to `<LOCALAPPDATA>\Packages\<name>\AC[\Temp]` (measured, §2.7). The JVM creates `hsperfdata_<user>` in the temp directory. LWJGL 3 extracts natives to `java.io.tmpdir/lwjgl<user>/`; JNA to `jna.tmpdir`; many mods use `File.createTempFile`. | Always pass `-Djava.io.tmpdir=<instance>\tmp` explicitly (environment variables are overridden); `-XX:-UsePerfData` (disables `jps`/`jcmd`, acceptable; enable in diagnostic mode); `-Dorg.lwjgl.system.SharedLibraryExtractDirectory`/`librarypath` for pre-extracted natives. |
+| **`user.home` and `%APPDATA%`** | The JDK resolves `user.home` from the user profile (inaccessible). Mods write to `~/.minecraft`, `~/.fabric`, global caches, `.mixin.out`. Old MC uses `%APPDATA%\.minecraft` if `--gameDir` is not passed. | `-Duser.home=<instance>\home`; `APPDATA`, `LOCALAPPDATA`, `USERPROFILE` and `HOMEPATH` pointing inside the instance; always `--gameDir`. `LOCALAPPDATA` **must** be present in the environment block, otherwise `CreateProcessW` fails (§2.7). |
+| **Registry** | AppContainer can read much of `HKLM` (granted to `ALL APPLICATION PACKAGES`) but not write; `HKCU` is very limited. Java's Preferences API writes to `HKCU\Software\JavaSoft\Prefs`: the well-known "Could not open/create prefs root node" warning is expected (harmless). In LPAC, reading `HKLM` requires `registryRead`. | Accept the warning; in LPAC, include `registryRead`. **[to be validated]**: keys that NVIDIA/AMD/Intel ICDs read in `HKCU`. |
+| **OpenGL driver (ICD)** | `opengl32.dll` discovers the vendor ICD (e.g. `nvoglv64.dll`, `atio6axx.dll`, `ig*icd64.dll`) by querying the adapter via D3DKMT/registry, and loads it from the **DriverStore** (`System32\DriverStore\FileRepository\...`). UWP apps use D3D, **not OpenGL** (UWP never officially supported OpenGL). Hence OpenGL ICDs inside an AppContainer are a **path vendors rarely exercise**. | Mandatory spike on NVIDIA/AMD/Intel (§9). If it fails in AppContainer: fall back to a restricted token (§2.4). Still untested in F1 (no LWJGL test yet). |
+| **Driver shader caches** | Drivers write caches to `%LOCALAPPDATA%\NVIDIA\GLCache`, `...\AMD\GLCache`, `%USERPROFILE%\AppData\LocalLow\...`. Without access there is no cache → *stutter*. Possible hard failure in drivers that do not handle the error. | **[to be validated]**: some drivers honor environment variables for the cache path (NVIDIA documents `__GL_SHADER_DISK_CACHE_PATH` on Linux; we found no documented equivalent on Windows). Alternative: pre-create the driver cache folders with an ACE for the shared capability (acceptable: shader cache is not sensitive data, but it is a channel **between instances**; evaluate). |
+| **Vulkan** (MC 26.2+ will use Vulkan by default when supported; OpenGL will be removed after the testing period) | The Vulkan Loader reads `HKLM\SOFTWARE\Khronos\Vulkan\{ExplicitLayers,ImplicitLayers,Drivers}` and JSON manifests of drivers and implicit layers (Steam overlay, OBS, RTSS, NVIDIA/AMD) in `Program Files`. In LPAC none of this is readable without a grant. | **[to be validated with a prototype]**: as soon as there is a stable Vulkan snapshot. Implicit overlay layers **should** fail (it is desirable that they not inject into the game), but the loader must keep working. Provide `VK_LOADER_LAYERS_DISABLE` for diagnostics. |
+| **Overlays and capture** | Discord overlay, Steam overlay, RTSS/Afterburner and OBS game capture inject DLLs. In an AppContainer, injection may fail due to the overlay DLLs' ACLs. OBS has explicit support for UWP games (it adjusts the hook DLL's ACLs). | Document: OBS "window/display capture" keeps working; "game capture" **[to be validated]**. Blocking third-party overlays is, from a security standpoint, desirable. |
+| **Fonts** | `C:\Windows\Fonts` is readable by `ALL APPLICATION PACKAGES`. In LPAC, **[to be validated]**. Relevant for old versions (AWT) and mods with Swing UI (installers, Forge error screens). | Test 1.2.5–1.6 (AWT/applet) and Forge error screens. |
+| **Audio** | UWP apps use WASAPI normally (`AudioSrv` brokers it). LWJGL 3 ships OpenAL Soft with a WASAPI backend. LWJGL 2 (MC ≤ 1.12) ships an old OpenAL Soft with DirectSound/WinMM, which on Vista+ are emulated on top of the same pipeline. | **[to be validated]**: DirectSound in an AppContainer; default device switching (MMDevice notifications). |
+| **Microphone** (voice mods: Simple Voice Chat, Plasmo Voice) | In packaged apps this is the `microphone` *device capability*, subject to Windows privacy settings. For unpackaged Win32 processes in an AppContainer, consent behavior is **[to be validated]**. | Only granted when the user enables the instance's microphone toggle. |
+| **Named pipes** | A pipe created by another process is only accessible if its DACL grants the AppContainer SID (and the integrity label allows it). E.g. Discord IPC (`\\.\pipe\discord-ipc-0`) will **not** be accessible, and Rich Presence mods stop working. | Desirable from a security standpoint. Offer a **filtered Rich Presence proxy** in the broker (only `SET_ACTIVITY`) in a later phase. |
+| **Loopback** | Blocked for AppContainer. Integrated singleplayer uses an in-memory channel (Netty `LocalChannel` since 1.7; `MemoryConnection` in 1.3–1.6) and **should not** depend on loopback. **[to be validated]** on 1.2.5 (no integrated server) and on mods that open local HTTP servers (web maps such as BlueMap/Dynmap on the client, debug). "Open to LAN" requires `privateNetworkClientServer` plus the firewall prompt. | Document breakages; LAN as a toggle. |
+| **Narrator / TTS** (`com.mojang:text2speech`) | Uses SAPI/COM and screen readers. COM activation from an AppContainer requires the COM server to allow apps. **[to be validated]** | Accessibility: if it breaks, offer an explicit, documented exception. |
+| **JIT, CDS, page sizes** | The JIT needs executable memory (do not use ACG). The default CDS archive (`classes.jsa`) is read from the runtime (RO, OK). `-XX:+UseLargePages` requires `SeLockMemoryPrivilege`, absent in the sandbox. | Remove `UseLargePages` from default arguments in the sandbox; warn if the user adds it. |
+| **Crash reports and `hs_err_pid*.log`** | Written to `user.dir`/tmp. | Already inside the instance. `-XX:ErrorFile=<instance>\logs\hs_err_%p.log`. |
+| **Path canonicalization (`toRealPath`)** | The JDK's Windows `toRealPath` (`WindowsLinkSupport.getRealPath`) calls `FindFirstFile` on every path component, which needs *list* rights on every ancestor. An AppContainer cannot list `C:\` nor `C:\Users\<user>` on a default install. **Measured (§2.7):** fails on every JDK; JDK 24+ cannot load `java.security`. | Virtual drive for the data root (§2.8). |
+| **Exclusive fullscreen** | `ChangeDisplaySettings` (see Job UI limits). | See §2.1.4. |
+| **DPI / scaling** | DPI manifest of `javaw.exe` versus the child process; unrelated to the sandbox. | N/A. |
+| **Drives without ACLs** (FAT32/exFAT, USB sticks) and **network shares** | Volumes without ACLs have no DACL to check. **[to be validated with a prototype]**: whether an AppContainer can read `E:\` on exFAT. If it can, it is a **real leak**. | Mandatory canary test; if it leaks, document it as a residual risk or block it via a minifilter (out of initial scope). |
+| **Screen capture via GDI** | **[to be validated]**: whether a Low/AppContainer process can `BitBlt` the whole screen (`GetDC(NULL)`). The modern Graphics Capture API requires the `graphicsCapture` capability, but GDI is legacy. | Canary test; documented residual risk. |
+| **Keylogging** | UIPI blocks hooks and messages to higher-IL windows. `GetAsyncKeyState` and Raw Input with `RIDEV_INPUTSINK` from Low IL/AppContainer: **[to be validated with a prototype]**. There are indications that Windows filters keyboard state for background AppContainers, but we found no official documentation. | Mandatory canary test; `JOB_OBJECT_UILIMIT_HANDLES`. |
 
-### 2.3 Como outros projetos resolvem
+### 2.3 How other projects solve it
 
-- **Chromium:** arquitetura broker/target. O processo navegador (broker) não é sandboxed; os alvos rodam com token restrito + Job + desktop alternativo (renderers não criam janelas!) + mitigações + (para alguns serviços) AppContainer/LPAC com capabilities `lpac*`. Interceptação de APIs (`sandbox/win/src/*_interception`) redireciona chamadas negadas ao broker, que aplica política. GPU: token restrito, Low IL, Job; AppContainer para GPU existe como feature desativada por padrão. **O que copiar:** broker com política explícita, capabilities customizadas para pastas compartilhadas, página de diagnóstico (`chrome://sandbox`). **O que não dá para copiar:** desktop alternativo (o jogo precisa de janela visível no desktop interativo) e a interceptação (código C++ grande, acoplado ao Chromium).
-- **Firefox:** reutiliza o código de sandbox do Chromium no Windows. Processos de conteúdo usam token restrito + Low IL + Job + *win32k lockdown* (possível porque o conteúdo não desenha janelas). O processo de GPU tem sandbox mais fraco, também por compatibilidade com drivers.
-- **Windows Sandbox:** VM leve (Hyper-V, kernel separado, imagem dinâmica do host) com vGPU (WDDM GPU paravirtualization) opcional, senão WARP (software). Excelente isolamento, mas: instância descartável a cada sessão, só Pro/Enterprise/Education (não está no Home), integração de janela inexistente (é um desktop inteiro dentro de uma janela), OpenGL do fabricante dentro do convidado **não** é garantido (o vGPU expõe D3D; ICD OpenGL do host não é projetado no convidado — **[a validar]**), e o **fractureiser já detectava** o usuário `WDAGUtilityAccount` para mudar de comportamento.
-- **Win32 App Isolation (Microsoft, preview desde 2023):** AppContainer para apps Win32 empacotadas em MSIX, com capabilities `isolatedWin32-*` e um broker de acesso a arquivos com prompt ao usuário. Valida o conceito "Win32 + AppContainer + broker de arquivos", mas exige empacotamento MSIX do **processo isolado** (o `javaw.exe` + mods, que não controlamos) e continuava em preview no 24H2. Referência de design, não dependência.
-- **Codex (OpenAI, 2025):** avaliou AppContainer e o descartou para seu caso (cargas abertas como shells, git e compiladores), optando por usuários locais dedicados + tokens restritos + regras de firewall por usuário, criados por um binário de setup elevado. Lição para nós: **isolamento de rede sem AppContainer exige elevação em algum momento**, e mexer em ACLs de árvores grandes é lento.
+- **Chromium:** broker/target architecture. The browser process (broker) is not sandboxed; targets run with a restricted token + Job + alternate desktop (renderers do not create windows!) + mitigations + (for some services) AppContainer/LPAC with `lpac*` capabilities. API interception (`sandbox/win/src/*_interception`) redirects denied calls to the broker, which applies policy. GPU: restricted token, Low IL, Job; AppContainer for the GPU exists as a feature disabled by default. **What to copy:** a broker with explicit policy, custom capabilities for shared folders, a diagnostics page (`chrome://sandbox`). **What cannot be copied:** the alternate desktop (the game needs a visible window on the interactive desktop) and interception (large C++ code tightly coupled to Chromium).
+- **Firefox:** reuses Chromium's sandbox code on Windows. Content processes use a restricted token + Low IL + Job + *win32k lockdown* (possible because content does not draw windows). The GPU process has a weaker sandbox, also for driver compatibility.
+- **Windows Sandbox:** a lightweight VM (Hyper-V, separate kernel, dynamic image of the host) with optional vGPU (WDDM GPU paravirtualization), otherwise WARP (software). Excellent isolation, but: a disposable instance every session, only Pro/Enterprise/Education (not on Home), no window integration (it is a whole desktop inside a window), the vendor's OpenGL inside the guest is **not** guaranteed (vGPU exposes D3D; the host's OpenGL ICD is not projected into the guest — **[to be validated]**), and **fractureiser already detected** the `WDAGUtilityAccount` user to change its behavior.
+- **Win32 App Isolation (Microsoft, preview since 2023):** AppContainer for Win32 apps packaged as MSIX, with `isolatedWin32-*` capabilities and a file-access broker that prompts the user. Validates the "Win32 + AppContainer + file broker" concept, but requires MSIX packaging of the **isolated process** (`javaw.exe` + mods, which we do not control) and was still in preview in 24H2. A design reference, not a dependency.
+- **Codex (OpenAI, 2025):** evaluated AppContainer and discarded it for its case (open-ended workloads such as shells, git and compilers), choosing dedicated local users + restricted tokens + per-user firewall rules, created by an elevated setup binary. Lesson for us: **network isolation without AppContainer requires elevation at some point**, and touching ACLs on large trees is slow.
 
-### 2.4 Alternativas e componentes avaliados
+### 2.4 Alternatives and components evaluated
 
-| Opção | Isolamento | Compatibilidade com MC/GPU | Custo de integração | Licença / distribuição | Veredito |
+| Option | Isolation | MC/GPU compatibility | Integration cost | License / distribution | Verdict |
 |---|---|---|---|---|---|
-| **AppContainer (Win32 não empacotado)** | Alto (arquivos, registro, rede, objetos) | Médio–alto esperado; OpenGL ICD **[a validar]** | Médio | Nativo | **Camada principal** (perfil Equilibrado). |
-| **LPAC** | Muito alto | Baixo–médio (drivers) | Alto (lista de capabilities por driver) | Nativo | **Perfil Estrito experimental**, com detecção automática. |
-| **Token restrito + Low IL + Job** | Médio (leitura protegida se SIDs restritivos corretos; sem rede nativa) | Alto (caminho desktop normal) | Médio | Nativo | **Fallback** quando AppContainer quebra a GPU. |
-| **Usuário local dedicado** (modelo Codex) | Alto para arquivos (perfil do usuário real inacessível); rede por regra de firewall por usuário | Alto, mas exige conceder ao usuário-sandbox acesso à *window station*/desktop interativo, e o áudio roda na sessão de outro usuário **[a validar]** | Alto (setup elevado, credenciais via DPAPI, ACLs) | Nativo | Alternativa a estudar se AppContainer falhar amplamente. Não é a primeira escolha. |
-| **Job Object** | Contenção de recursos, não de acesso | Total | Baixo | Nativo | **Sempre ligado.** |
-| **Windows Sandbox** | Muito alto (VM) | Baixo (GPU/OpenGL incerto, sem integração de janela, sessão única, não existe no Home) | Alto (arquivo `.wsb`, pastas mapeadas, ponte de IPC) | Componente do Windows | **Não** para jogar. Possível futuro "Laboratório: abrir mod suspeito numa VM descartável". |
-| **Hyper-V + GPU-P** | Muito alto | Baixo (GPU partitioning não suportado oficialmente em clientes, configuração manual) | Muito alto | Nativo (Pro) | Descartado. |
-| **Sandboxie-Plus** | Alto (driver de kernel com redirecionamento de FS/registro) | Boa com jogos em geral | **Não embutível**: o core é GPLv3 e o driver precisa de assinatura de kernel que só o mantenedor tem | GPLv3 (incompatível com embutir num binário não GPL); recursos avançados exigem certificado de apoiador | **Não embutir.** Opcional: detectar instalação e oferecer "lançar via Sandboxie" chamando o `Start.exe /box:` como **programa externo** (agregação, não ligação; validar com jurídico). |
-| **crate `windows`** (Microsoft) | — | — | Bindings oficiais, completos e mantidos (AppContainer, Job, Security, WFP `Fwpm*`) | MIT/Apache-2.0 | **Base de implementação.** |
-| **crate `rappct`** | — | — | Abstração de alto nível para AppContainer/LPAC: perfis, capabilities, lançamento, ACLs, introspecção de token, helpers de isolamento de rede (feature `net`, que **altera estado global do firewall**), diagnóstico. Versão 0.13.x (2025–2026), Rust ≥ 1.90 | Verificar licença no `Cargo.toml` | **Promissora, mas imatura** (0.x, poucos mantenedores, sem histórico de auditoria). Usar como **referência** ou fork auditado; não como dependência crítica sem revisão linha a linha. |
-| **Código de sandbox do Chromium** (`sandbox/win`) | — | — | C++ grande, acoplado ao `base/` do Chromium; FFI custosa | BSD-3 | **Referência de design** (políticas, lista de capabilities, mitigações). Não integrar. |
-| **crate `gaol`** (Servo) | — | — | Sem implementação Windows relevante; sem manutenção ativa | MPL-2.0 | Descartado. |
-| **`birdcage`** (Phylum), **`landlock`**, **`seccompiler`**/**`libseccomp`**, **`extrasafe`** | — | Linux/macOS | Ver §3/§4 | Variadas (verificar licença do `birdcage`) | Relevantes para Linux/macOS. |
+| **AppContainer (unpackaged Win32)** | High (files, registry, network, objects) | Medium–high expected; OpenGL ICD **[to be validated]**; JVM measured OK for Java 8–23, JDK 24+ needs §2.8 | Medium | Native | **Primary layer** (Balanced profile). Implemented in F1. |
+| **LPAC** | Very high | Low–medium (drivers) | High (capability list per driver) | Native | **Experimental Strict profile**, with automatic detection. Opt-in in F1 (`experimental_lpac`). |
+| **Restricted token + Low IL + Job** | Medium (reads protected if restricting SIDs are right; no native network control) | High (normal desktop path) | Medium | Native | **Fallback** when AppContainer breaks the GPU. Not implemented yet. |
+| **Dedicated local user** (Codex model) | High for files (the real user's profile is inaccessible); network via per-user firewall rule | High, but requires granting the sandbox user access to the interactive *window station*/desktop, and audio runs in another user's session **[to be validated]** | High (elevated setup, credentials via DPAPI, ACLs) | Native | Alternative to study if AppContainer fails broadly. Not the first choice. |
+| **Job Object** | Resource containment, not access control | Full | Low | Native | **Always on.** Implemented in F1. |
+| **Windows Sandbox** | Very high (VM) | Low (uncertain GPU/OpenGL, no window integration, single session, not on Home) | High (`.wsb` file, mapped folders, IPC bridge) | Windows component | **Not** for playing. Possible future "Lab: open a suspicious mod in a disposable VM". |
+| **Hyper-V + GPU-P** | Very high | Low (GPU partitioning is not officially supported on clients, manual setup) | Very high | Native (Pro) | Discarded. |
+| **Sandboxie-Plus** | High (kernel driver with FS/registry redirection) | Good with games in general | **Not embeddable**: the core is GPLv3 and the driver needs a kernel signature only the maintainer has | GPLv3 (incompatible with embedding into a non-GPL binary); advanced features require a supporter certificate | **Do not embed.** Optional: detect an installation and offer "launch via Sandboxie" by calling `Start.exe /box:` as an **external program** (aggregation, not linking; validate with legal). |
+| **`windows` crate** (Microsoft) | — | — | Official, complete and maintained bindings (AppContainer, Job, Security, WFP `Fwpm*`) | MIT/Apache-2.0 | **Implementation base.** Used by `hermes-sandbox`. |
+| **`rappct` crate** | — | — | High-level abstraction for AppContainer/LPAC: profiles, capabilities, launch, ACLs, token introspection, network isolation helpers (`net` feature, which **changes global firewall state**), diagnostics. Version 0.13.x (2025–2026), Rust ≥ 1.90 | Check the license in `Cargo.toml` | **Promising but immature** (0.x, few maintainers, no audit history). Used only as a **reference**; `hermes-sandbox` does not depend on it. |
+| **Chromium sandbox code** (`sandbox/win`) | — | — | Large C++, coupled to Chromium's `base/`; costly FFI | BSD-3 | **Design reference** (policies, capability list, mitigations). Do not integrate. |
+| **`gaol` crate** (Servo) | — | — | No relevant Windows implementation; not actively maintained | MPL-2.0 | Discarded. |
+| **`birdcage`** (Phylum), **`landlock`**, **`seccompiler`**/**`libseccomp`**, **`extrasafe`** | — | Linux/macOS | See §3/§4 | Various (check `birdcage`'s license) | Relevant for Linux/macOS. |
 
-### 2.5 Arquitetura recomendada para Windows: camadas com fallback
+### 2.5 Recommended Windows architecture: layers with fallback
 
 ```
                 ┌──────────────────────────────────────────────────────────┐
- Hermes (Medium IL, usuário)                                               │
-   ├─ Broker (thread/serviço interno) ─ named pipe com DACL p/ SID instância│
-   ├─ Scanner + verificador de integridade (antes de lançar)               │
-   └─ Lançador de instância                                                │
-        │  cria Job (kill-on-close, 1 processo, memória, UI limits)        │
-        │  escolhe NÍVEL (abaixo) e chama CreateProcess* com atributos     │
+ Hermes (Medium IL, user)                                                  │
+   ├─ Broker (internal thread/service) ─ named pipe, DACL for instance SID │
+   ├─ Scanner + integrity verifier (before launch)                         │
+   └─ Instance launcher                                                    │
+        │  creates Job (kill-on-close, 1 process, memory, UI limits)       │
+        │  picks LEVEL (below) and calls CreateProcess* with attributes    │
         ▼                                                                  │
- ┌────────────── javaw.exe (instância X) ─────────────────────────────┐    │
- │ N3 LPAC + caps mínimas + caps customizadas (runtime/libs)  [Estrito]│    │
- │ N2 AppContainer + caps de rede conforme política      [Equilibrado] │    │
- │ N1 Token restrito + SIDs restritivos + Low IL      [Compatibilidade]│    │
- │ N0 Sem isolamento de acesso (só Job + scanner)  [Desligado c/ aviso]│    │
+ ┌────────────── javaw.exe (instance X) ──────────────────────────────┐    │
+ │ N3 LPAC + minimal caps + custom caps (runtime/libs)      [Strict]   │    │
+ │ N2 AppContainer + network caps per policy                [Balanced] │    │
+ │ N1 Restricted token + restricting SIDs + Low IL     [Compatibility] │    │
+ │ N0 No access isolation (Job + scanner only)     [Off, with warning] │    │
  └─────────────────────────────────────────────────────────────────────┘   │
-   Rede: N2/N3 → capabilities + (opcional) filtros WFP por SID de pacote    │
-         N1/N0 → só "permitir tudo" (ou filtro WFP por caminho do exe/usuário, com helper elevado)
+   Network: N2/N3 → capabilities + (optional) WFP filters by package SID   │
+            N1/N0 → "allow all" only (or WFP filter by exe path/user, with elevated helper)
                 └──────────────────────────────────────────────────────────┘
 ```
 
-Regras:
+Rules:
 
-1. **Job Object em todos os níveis**, inclusive N0.
-2. **Uma identidade por instância:** um perfil AppContainer por instância (`Hermes.Instance.<uuid>`), o que garante O-5. Recursos compartilhados via capabilities customizadas.
-3. **Seleção de nível:** o usuário escolhe o *perfil* (Estrito/Equilibrado/Desligado). Estrito tenta N3; Equilibrado tenta N2. **Fallback nunca é silencioso:** se o nível escolhido falhar na sonda (§2.6), o Hermes mostra o que falhou e oferece o nível imediatamente inferior **para esta instância e este driver**, lembrando a decisão (chave: `instância + GPU + versão do driver + versão do runtime`). Atualização de driver reabre a sonda.
-4. **Natives e runtime fora de alcance de escrita:** extraídos pelo launcher, RO para o jogo.
-5. **`mods/` RO por padrão:** impede o padrão fractureiser de reinfecção dentro da instância. Toggle "Permitir que o jogo altere a pasta de mods" com aviso, necessário para alguns auto-updaters.
-6. **Manifesto de integridade** (`.hermes/manifest`): hash de todo jar/dll/script em `mods/`, `config/` de scripts (`kubejs/`, `scripts/`) e natives; verificado antes de cada lançamento; diferença inesperada → alerta e quarentena (§6).
+1. **Job Object at every level**, including N0.
+2. **One identity per instance:** one AppContainer profile per instance, which guarantees O-5. The implemented name is `HermesClient.<instance-id>` (truncated + FNV-1a hash if longer than 64 characters; earlier drafts of this document used `Hermes.Instance.<uuid>`). Shared resources via custom capabilities.
+3. **Level selection:** the user picks the *profile* (Strict/Balanced/Off). Strict tries N3; Balanced tries N2. **Fallback is never silent:** if the chosen level fails the probe (§2.6) or `check_startup` (the process dies early), Hermes shows what failed and offers the next lower level **for this instance and this driver**, remembering the decision (key: `instance + GPU + driver version + runtime version`). A driver update reopens the probe.
+4. **Natives and runtime out of write reach:** extracted by the launcher, RO for the game.
+5. **`mods/` RO by default:** prevents the fractureiser pattern of reinfection inside the instance. Toggle "Allow the game to modify the mods folder" with a warning, needed by some auto-updaters.
+6. **Integrity manifest** (`.hermes/manifest`): hash of every jar/dll/script in `mods/`, script `config/` (`kubejs/`, `scripts/`) and natives; verified before every launch; unexpected difference → alert and quarantine (§6).
+7. **Data root on a virtual drive** during sessions (§2.8), so the JVM can canonicalize its own paths.
 
-Sequência de lançamento ilustrativa (pseudocódigo, não é implementação):
+Illustrative launch sequence (pseudocode; the real implementation is `hermes_sandbox::Sandbox::spawn`, summarized in §2.7):
 
 ```rust
-// Ilustrativo. Nomes de API Win32 reais; tratamento de erro omitido.
-let sid = derive_or_create_appcontainer_profile(&format!("Hermes.Instance.{id}"))?; // CreateAppContainerProfile / DeriveAppContainerSidFromAppContainerName
+// Illustrative. Real Win32 API names; error handling omitted.
+let sid = derive_or_create_appcontainer_profile(&appcontainer_name(&id))?; // CreateAppContainerProfile / DeriveAppContainerSidFromAppContainerName
 let caps = capabilities_for(policy) // internetClient? privateNetworkClientServer? microphone?
     .chain(derive_capability_sids(["hermesSharedRuntime", "hermesSharedLibs"]));      // DeriveCapabilitySidsFromName
-ensure_acls(&instance_dir, &sid)?;                    // SetEntriesInAclW + SetNamedSecurityInfoW (só se divergir)
+ensure_acls(&instance_dir, &sid)?;                    // SetEntriesInAclW + SetNamedSecurityInfoW (only if divergent)
 let job = create_job(JobLimits { kill_on_close: true, active_processes: 1,
                                  job_memory: mem_budget, ui: ui_limits(policy) })?;
 let attrs = ProcThreadAttrs::new()
@@ -292,48 +294,111 @@ let attrs = ProcThreadAttrs::new()
     .job_list(&[job])                                 // ..._JOB_LIST
     .mitigations(MITIGATIONS)                         // ..._MITIGATION_POLICY
     .handle_list(&[stdout_w, stderr_w]);              // ..._HANDLE_LIST
-spawn(java_exe, sanitized_args, sandbox_env(&instance_dir), attrs)?;
+spawn(java_exe, sanitized_args, sandbox_env(&instance_dir), attrs)?; // CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS
 ```
 
-### 2.6 Modo diagnóstico e sondas
+### 2.6 Diagnostic mode and probes
 
-**Sonda de compatibilidade** (antes do primeiro lançamento de uma instância num nível novo, e após mudança de driver ou runtime). Cada etapa roda no **mesmo nível de sandbox** do jogo:
+**Compatibility probe** (before the first launch of an instance at a new level, and after a driver or runtime change). Each step runs at the **same sandbox level** as the game:
 
-1. `java -version` (JVM sobe? JIT ok?).
-2. Programa-sonda mínimo nosso (jar assinado pelo Hermes) que: cria janela GLFW invisível, contexto OpenGL (versão máxima e 3.2 core), lê `GL_RENDERER`/`GL_VERSION`, cria contexto Vulkan se aplicável, abre dispositivo OpenAL, grava e lê em `tmp/` e `minecraft/`, e **tenta** ações proibidas (ler `%USERPROFILE%\Documents`, escrever em `HKCU\...\Run`, criar processo, conectar em `1.1.1.1:443` quando a rede deveria estar bloqueada, ler o clipboard quando bloqueado). As tentativas proibidas **devem falhar**: é um autoteste do sandbox, não só da compatibilidade.
-3. Resultado: `OK` / `GPU falhou` / `áudio falhou` / `sandbox vazando` (este último bloqueia o lançamento e gera relatório de bug).
+1. `java -version` (does the JVM start? JIT OK?).
+2. Our own minimal probe program (a Hermes-signed jar) that: creates an invisible GLFW window, an OpenGL context (max version and 3.2 core), reads `GL_RENDERER`/`GL_VERSION`, creates a Vulkan context if applicable, opens an OpenAL device, writes and reads in `tmp/` and `minecraft/`, calls `toRealPath()` on the instance folder, initializes `SecureRandom`/TLS, and **tries** forbidden actions (read `%USERPROFILE%\Documents`, write to `HKCU\...\Run`, create a process, connect to `1.1.1.1:443` when the network should be blocked, read the clipboard when blocked). The forbidden attempts **must fail**: it is a self-test of the sandbox, not just of compatibility. (The F1 integration tests already run a Java probe covering files, temp files, processes and network; see §2.7.)
+3. Result: `OK` / `GPU failed` / `audio failed` / `sandbox leaking` (the last one blocks the launch and produces a bug report).
 
-**Modo diagnóstico** (toggle por instância, rotulado "para suporte"):
+**Diagnostic mode** (per-instance toggle, labeled "for support"):
 
-- Liga `-XX:+UsePerfData`, logs verbosos do LWJGL (`-Dorg.lwjgl.util.Debug=true`, `-Dorg.lwjgl.util.DebugLoader=true`), `-Xlog` relevante, `VK_LOADER_DEBUG=error,warn` quando Vulkan.
-- Captura stdout/stderr, eventos do Job (processos e limites), códigos de saída e `hs_err`.
-- Varre o log por `AccessDeniedException`, `java.nio.file.AccessDeniedException`, `UnsatisfiedLinkError`, `GLFW error 65542/65543`, `Pixel format not accelerated` e correlaciona com caminhos.
-- **Limitação honesta no Windows:** não existe API em modo usuário, sem elevação, que entregue "lista de acessos negados ao processo X". Opções: (a) heurística por logs (padrão); (b) opcional, com elevação: sessão ETW de auditoria de objetos/WFP (`FwpmNetEventSubscribe0` para quedas de rede requer privilégios administrativos e auditoria habilitada); (c) instruir o usuário a usar o Process Monitor com filtro pré-montado (exportamos o filtro `.PMF`).
-- Gera **pacote de diagnóstico** (zip) sem dados sensíveis: política efetiva, ACLs efetivas da instância (SDDL), versão de SO/driver/GPU, log redigido (tokens removidos).
+- Enables `-XX:+UsePerfData`, verbose LWJGL logs (`-Dorg.lwjgl.util.Debug=true`, `-Dorg.lwjgl.util.DebugLoader=true`), relevant `-Xlog`, `VK_LOADER_DEBUG=error,warn` when on Vulkan.
+- Captures stdout/stderr, Job events (processes and limits), exit codes and `hs_err`.
+- Scans the log for `AccessDeniedException`, `java.nio.file.AccessDeniedException`, `UnsatisfiedLinkError`, `GLFW error 65542/65543`, `Pixel format not accelerated`, `Error loading java.security file` and correlates them with paths.
+- **Honest limitation on Windows:** there is no user-mode API, without elevation, that returns "list of accesses denied to process X". Options: (a) log heuristics (default); (b) optional, with elevation: an ETW object-audit/WFP session (`FwpmNetEventSubscribe0` for network drops requires admin privileges and enabled auditing); (c) tell the user to use Process Monitor with a pre-built filter (we export the `.PMF` filter).
+- Produces a **diagnostic bundle** (zip) without sensitive data: effective policy, effective ACLs of the instance (SDDL), OS/driver/GPU versions, redacted log (tokens removed).
+
+### 2.7 F1 prototype results (Windows 11)
+
+`crates/hermes-sandbox` implements F1 directly on the official `windows` crate (no `rappct`, no code copied from GPL projects; the Chromium sandbox was only a conceptual reference). The full API and findings are in `crates/hermes-sandbox/README.md`; this section summarizes what was measured.
+
+**What `Sandbox::spawn` does:**
+
+1. Validates the plan (absolute paths, no NULs, environment names, case-insensitive duplicates, 32,767-character command-line limit; also rejects plans without `LOCALAPPDATA`, see below). Arguments are only exposed when building the command line; logs use the masked command (`LaunchPlan::display_command()`).
+2. **Job Object, always** (also for Off): `KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`; `ACTIVE_PROCESS = 1` when child processes are not allowed; `JOB_MEMORY` when a memory limit is set; completion port → `SandboxEvent` thread. UI restrictions (not in Off): `HANDLES`, `GLOBALATOMS`, `DESKTOP`, `EXITWINDOWS`, `SYSTEMPARAMETERS`; Strict adds `DISPLAYSETTINGS`; clipboard read/write blocked in Strict or when the instance's clipboard policy is Deny.
+3. **AppContainer** (Balanced/Strict): profile `HermesClient.<instance-id>`, created or derived. Capabilities: `internetClient` for "Allow all", plus `privateNetworkClientServer` only with LAN enabled; none for "Block". LPAC only with the `experimental_lpac` option.
+4. **ACLs** for the container SID: read/write on the plan's writable paths, read/execute on read-only paths, on the Java home and on the working directory if not covered, plus the host paths of extra mounts. Idempotent (no write if an existing ACE already covers the access; `C:\Program Files\Java` is never touched). Every change goes into `SpawnReport::acl_grants` and a JSON **ledger**; `revoke_ledger` removes exactly those ACEs.
+5. `CreateProcessW` with `STARTUPINFOEXW`: `HANDLE_LIST` (only NUL stdin + stdout/stderr pipes are inherited), `JOB_LIST` (in the Job from creation, no race), `CHILD_PROCESS_POLICY = RESTRICTED` when children are not allowed, `MITIGATION_POLICY`, `SECURITY_CAPABILITIES`, and `ALL_APPLICATION_PACKAGES_POLICY` for LPAC. Flags `CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS`; the environment block is built **only** from the launch plan.
+6. "Server list only" network policy returns `Unsupported` (fails closed) until F4 (WFP).
+
+Mitigations applied: force-relocate images, heap-terminate, bottom-up ASLR, high-entropy ASLR, strict handle checks, extension-point disable, no remote images, no Low-label images. Not used: ACG, CIG, win32k lockdown, font-disable.
+
+**Measured results** (Windows 11 Pro 10.0.26200, x64, RTX 5070 Ti; 9 unit + 13 integration tests pass, 2 ignored):
+
+| Check | Result |
+|---|---|
+| `cmd /c echo` in AppContainer (network blocked) | Runs, exit 0, output captured via async pipes |
+| Environment | Only the plan's variables. Windows **rewrites** `LOCALAPPDATA`, `TEMP`, `TMP` to `<LOCALAPPDATA>\Packages\<name>\AC[\Temp]` |
+| Read a file in another, non-granted folder | `Access is denied`; the control run with Off reads it |
+| Write inside a read/write grant | Works **without** the Low integrity label (an AppContainer writes into Medium-labeled folders when the DACL grants its SID) |
+| Child process (`cmd /c cmd /c echo`) | **Blocked** ("The system cannot execute the specified program") |
+| Same with Off + child processes disallowed | Blocked as well (the child-process policy acts before the Job limit) |
+| `kill()` on a running process | Whole Job terminated in < 5 s |
+| Early exit within `check_startup` | Typed error `AppContainerFailed { stage: EarlyExit, code }`, so the UI can offer a fallback explicitly |
+| Low label opt-in + ledger + `revoke_ledger` | Works; after revocation, writing with a read-only grant fails |
+| `java -version` in AppContainer with all mitigations | **OK for all 9 installed runtimes**: Oracle JDK 8u202, JRE 8u202, JRE 8u431, JDK 11, 17, 21, 23, 25, Microsoft OpenJDK 11 |
+| Java probe (JDK 11/17/21/23): read a secret, write to the instance, `createTempFile`, `ProcessBuilder`, socket to 1.1.1.1:443 | Read **denied**, write **OK**, temp file **OK** (with explicit `-Djava.io.tmpdir`), process **denied**, network **fails** when blocked and **connects** with Allow all |
+| `Path.toRealPath()` on the instance folder (every JDK) | **Fails** with `AccessDeniedException` |
+| JDK 25 probe | **Fails**: `InternalError: Error loading java.security file` |
+| JDK 25 from a **copy** under a `subst` drive whose root the container may list | **Works** (temp file, `SecureRandom`, everything above) |
+
+Not tested yet: OpenGL/GLFW window, LWJGL, audio, Minecraft itself, LPAC, exFAT/GDI/keyboard canaries.
+
+**Findings that shaped the code:**
+
+- **Java 8–23 OK, JDK 24+ broken by `toRealPath`.** The JDK's Windows `toRealPath` calls `FindFirstFile` on every component and needs *list* rights on every ancestor (`C:\`, `C:\Users\<user>`), which an AppContainer does not have. Any `toRealPath` on the instance folder fails (Fabric Loader and many mods call it), and JDK 24+ cannot even initialize `java.security` (it loads `conf/security/java.security` through `toRealPath`), so TLS, `SecureRandom` and `createTempFile` break. Fix: §2.8.
+- **`DETACHED_PROCESS` fix.** With `CREATE_NO_WINDOW`, console programs (`java.exe`, `cmd.exe`) died with `STATUS_DLL_INIT_FAILED` (0xC0000142): the console host (`conhost.exe`) counts as a second process in the Job (`ActiveProcessLimit = 1`). `DETACHED_PROCESS` (no console at all) fixes it.
+- **`LOCALAPPDATA` is mandatory.** `CreateProcessW` with `SECURITY_CAPABILITIES` fails with `ERROR_ENVVAR_NOT_FOUND` if `LOCALAPPDATA` is missing from the environment. `spawn` rejects such plans; `hermes-launch` must set `LOCALAPPDATA` (inside the instance) and pass `-Djava.io.tmpdir` explicitly, because Windows overrides `TEMP`/`TMP`.
+- **No Low label by default.** The Low integrity label is unnecessary for writes, so it is off by default (it would also let any Low-IL process of the user write there, and it would block loading natives from those folders under the no-Low-label image mitigation).
+- **Child-process event.** With the child-process policy active, `ChildProcessBlocked` (Job `ACTIVE_PROCESS_LIMIT`) is not emitted: creation is rejected before it reaches the Job. The Job limit is a second layer; the report must not rely on that event alone.
+
+**Open issues from F1:** restricted token + Low IL fallback (N1) not implemented; GPU/OpenGL inside the AppContainer unvalidated; `HANDLES` restriction vs. IMEs/overlays unvalidated; extra mounts grant only the host path (projection into the game dir is TODO); first ACL grant on a large `libraries/` tree is slow (custom capability SIDs are the planned fix); tests leave `HermesClient.hermes-test-*` profiles registered (harmless); Linux/macOS have no isolation yet (Off only).
+
+### 2.8 Decision: data root on a virtual drive (option A)
+
+The `toRealPath` problem (§2.7) had three candidate fixes. **Decision (user): option A**, keeping B and C as documented alternatives.
+
+**A — Virtual drive (chosen).** During game sessions, the Hermes data root (managed runtimes + instances + shared libraries/assets) is exposed through a per-user drive letter (`DefineDosDevice`, the API behind `subst`) whose root is a folder Hermes controls and on which it grants the container *list* rights. All paths given to the JVM (`java.home`, classpath, `--gameDir`, `java.io.tmpdir`, `user.home`) are expressed on that drive, so canonicalization only walks folders the container may list.
+
+- **Verified:** JDK 25 works from a **copy** of the runtime under a `subst` drive (ignored integration test `java25_via_subst_drive_copy`). A junction pointing to `Program Files` **fails** at `GetFinalPathNameByHandle`, so the runtime must physically live under the data root.
+- **Consequence: Hermes-managed Java by default.** Managed runtimes already live under `<data>/java/` (see `04-java-and-instances.md` §2.4), so they are reachable through the drive. Java installations detected elsewhere on the system (e.g. `C:\Program Files\Java`) remain selectable, but in Balanced/Strict they only work for JDK ≤ 23 and are marked as such in the UI; the default "Automatic" selection prefers the managed runtime.
+- **Lifetime:** the mapping exists only while at least one sandboxed session is running and is removed afterwards. The letter is chosen from free letters at session start (preferring a stable one per user); the cost is a drive letter visible in Explorer during play.
+- **To be validated with a prototype:** behavior with several concurrent instances (one shared mapping), interaction with Defender/OneDrive and with a letter taken by another device mid-session, and whether `DefineDosDevice` per logon session is visible to the AppContainer exactly like `subst` in the test.
+
+**B — Elevated "list folder" grants (alternative).** A one-time elevated step grants "list folder, this folder only" to a custom capability SID on `C:\`, `C:\Users`, the profile folder and the other ancestors of the data root. Leaks folder *names* (not contents) and requires elevation once; it would also make system-installed JDK 24+ usable.
+
+**C — Restricted-token level (alternative).** Run such workloads at N1 (restricted token + Low IL, §2.1.3), which canonicalizes like a normal desktop process. Weaker isolation and no native network control.
+
+Until option A is implemented in `hermes-launch`, Balanced works for vanilla-style launches on JDK ≤ 23 but should be considered **not production-ready**.
 
 ---
 
 ## 3. Linux
 
-### 3.1 Componentes
+### 3.1 Components
 
-| Componente | Papel | Observações |
+| Component | Role | Notes |
 |---|---|---|
-| **User namespaces + mount namespace** via **bubblewrap** (`bwrap`) | Visão de sistema de arquivos montada sob medida: só o que é necessário entra (RO/RW) | Precedente forte: o **pressure-vessel** (Steam Linux Runtime) roda **jogos com GPU e áudio** dentro de `bwrap`. Ubuntu 23.10+/24.04 restringe user namespaces não privilegiados via AppArmor (`kernel.apparmor_restrict_unprivileged_userns`); o `bwrap` da distro costuma ter perfil liberado, um `bwrap` embutido nosso **não** teria. **[a validar]** por distro. Usar o `bwrap` do sistema quando existir; empacotar o nosso como fallback. |
-| **Landlock** | Controle de acesso a FS e rede **sem privilégios e sem namespaces**, empilhável | ABI 1 (5.13): FS; ABI 4 (6.7): `bind`/`connect` TCP por **porta** (não por IP); ABI 6 (6.12): escopo de sockets UNIX abstratos e sinais; ABIs posteriores (UDP etc. — conferir tabela oficial). Serve como **segunda camada** dentro do `bwrap` e como **camada principal** quando user namespaces estão indisponíveis. Crate `landlock` (mantida pelos autores do Landlock) com degradação por ABI. |
-| **seccomp-bpf** | Reduz superfície de syscalls do kernel | Bloquear: `ptrace`, `process_vm_readv/writev`, `kexec_*`, `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`/`add_key`/`request_key`, `mount`/`umount2`/`pivot_root`, `unshare`/`setns` (após o `bwrap`), `io_uring_*` (superfície de exploits recentes; **[a validar]**: a JVM não usa por padrão), `ioctl(TIOCSTI)` (o `bwrap --new-session` também cobre), `personality` com flags perigosas. **Não** bloquear `mprotect(PROT_EXEC)` (JIT) nem `clone3`. Gerar com `seccompiler` (Firecracker) ou `libseccomp`. |
-| **cgroups v2** (via `systemd-run --user --scope` quando disponível) | Limites de memória/CPU/PIDs; matar a árvore | `pids.max` substitui o "1 processo" do Job, com ressalva: a JVM usa muitas *threads*, que contam como tarefas. Usar valor alto (ex.: 4096) e bloquear `execve` por outra via (abaixo). |
-| **`PR_SET_NO_NEW_PRIVS`**, `--cap-drop ALL`, `--die-with-parent` | Higiene | `bwrap` já cobre. |
+| **User namespaces + mount namespace** via **bubblewrap** (`bwrap`) | Tailor-made filesystem view: only what is needed goes in (RO/RW) | Strong precedent: **pressure-vessel** (Steam Linux Runtime) runs **games with GPU and audio** inside `bwrap`. Ubuntu 23.10+/24.04 restricts unprivileged user namespaces via AppArmor (`kernel.apparmor_restrict_unprivileged_userns`); the distro's `bwrap` usually has an allowing profile, a `bwrap` we bundle would **not**. **[to be validated]** per distro. Use the system `bwrap` when present; bundle ours as a fallback. |
+| **Landlock** | Filesystem and network access control **without privileges and without namespaces**, stackable | ABI 1 (5.13): FS; ABI 4 (6.7): TCP `bind`/`connect` by **port** (not by IP); ABI 6 (6.12): scoping of abstract UNIX sockets and signals; later ABIs (UDP, etc. — check the official table). Serves as a **second layer** inside `bwrap` and as the **primary layer** when user namespaces are unavailable. `landlock` crate (maintained by the Landlock authors) with per-ABI degradation. |
+| **seccomp-bpf** | Reduces the kernel syscall surface | Block: `ptrace`, `process_vm_readv/writev`, `kexec_*`, `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`/`add_key`/`request_key`, `mount`/`umount2`/`pivot_root`, `unshare`/`setns` (after `bwrap`), `io_uring_*` (surface of recent exploits; **[to be validated]**: the JVM does not use it by default), `ioctl(TIOCSTI)` (`bwrap --new-session` also covers it), `personality` with dangerous flags. Do **not** block `mprotect(PROT_EXEC)` (JIT) nor `clone3`. Generate with `seccompiler` (Firecracker) or `libseccomp`. |
+| **cgroups v2** (via `systemd-run --user --scope` when available) | Memory/CPU/PID limits; kill the tree | `pids.max` replaces the Job's "1 process", with a caveat: the JVM uses many *threads*, which count as tasks. Use a high value (e.g. 4096) and block `execve` by other means (below). |
+| **`PR_SET_NO_NEW_PRIVS`**, `--cap-drop ALL`, `--die-with-parent` | Hygiene | `bwrap` already covers these. |
 
-**Bloquear processos filhos no Linux:** o seccomp não pode simplesmente bloquear `execve`, porque o próprio `java` é executado pelo `bwrap`. Opções: (a) Landlock `LANDLOCK_ACCESS_FS_EXECUTE` permitindo executar **apenas** o binário `java` do runtime (o que também impede executar binários soltos em pastas graváveis); (b) montar pastas graváveis sem permissão de execução **[a validar]**: o `bwrap` não expõe `noexec` diretamente para binds; (c) filtro seccomp instalado **depois** do `execve` do Java via agente nativo (complexo; evitar). Recomendação: (a).
+**Blocking child processes on Linux:** seccomp cannot simply block `execve`, because `java` itself is executed by `bwrap`. Options: (a) Landlock `LANDLOCK_ACCESS_FS_EXECUTE` allowing execution of **only** the runtime's `java` binary (which also prevents running loose binaries from writable folders); (b) mount writable folders without exec permission **[to be validated]**: `bwrap` does not expose `noexec` directly for binds; (c) a seccomp filter installed **after** Java's `execve` via a native agent (complex; avoid). Recommendation: (a).
 
-### 3.2 Montagens (esboço)
+### 3.2 Mounts (sketch)
 
 ```sh
-# Ilustrativo — caminhos simplificados.
+# Illustrative — simplified paths.
 bwrap \
   --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
-  ${NET_POLICY_FLAGS}                       `# --unshare-net quando bloqueado (§5.3)` \
+  ${NET_POLICY_FLAGS}                       `# --unshare-net when blocked (§5.3)` \
   --die-with-parent --new-session --cap-drop ALL \
   --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
   --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/localtime /etc/localtime \
@@ -351,388 +416,393 @@ bwrap \
   /hermes/java/bin/java ${SANITIZED_ARGS}
 ```
 
-Notas:
+Notes:
 
-- **GPU:** Mesa (AMD/Intel) precisa de `/dev/dri/renderD*` (e `card*` em alguns caminhos), `/sys` para o `libdrm` e os arquivos de ICD/EGL/GLVND em `/usr/share`. NVIDIA proprietário: `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-modeset`, `/dev/nvidia-uvm`(-tools) e `/proc/driver/nvidia`. Copiar a lógica de descoberta do pressure-vessel.
-- **JVM:** precisa de `/proc` (`/proc/self/maps`, detecção de cgroups); `user.name` via `getpwuid`, por isso o `/etc/passwd` sintético; `-Djava.io.tmpdir` dentro da instância.
-- **Nunca montar:** `$HOME` real, `~/.local/share/keyrings`, `$XDG_RUNTIME_DIR/bus` (barramento D-Bus de sessão: daria acesso ao **Secret Service**, onde o próprio Hermes guarda o refresh token), `$XDG_RUNTIME_DIR/gnupg`, sockets do `ssh-agent`, `/run/user/*/keyring`.
+- **GPU:** Mesa (AMD/Intel) needs `/dev/dri/renderD*` (and `card*` on some paths), `/sys` for `libdrm`, and the ICD/EGL/GLVND files in `/usr/share`. Proprietary NVIDIA: `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-modeset`, `/dev/nvidia-uvm`(-tools) and `/proc/driver/nvidia`. Copy pressure-vessel's discovery logic.
+- **JVM:** needs `/proc` (`/proc/self/maps`, cgroup detection); `user.name` via `getpwuid`, hence the synthetic `/etc/passwd`; `-Djava.io.tmpdir` inside the instance.
+- **Never mount:** the real `$HOME`, `~/.local/share/keyrings`, `$XDG_RUNTIME_DIR/bus` (session D-Bus: it would give access to the **Secret Service**, where Hermes itself keeps the refresh token), `$XDG_RUNTIME_DIR/gnupg`, `ssh-agent` sockets, `/run/user/*/keyring`.
 
 ### 3.3 Display: X11 vs Wayland
 
-- **X11 é um vazamento estrutural:** qualquer cliente X conectado ao servidor pode ler o teclado global (`XQueryKeymap`, XInput2 raw events), capturar a tela de todas as janelas (`XGetImage` na raiz) e injetar eventos (XTEST). Montar o socket X11 do usuário = keylogger e screen grabber em potencial. A extensão X SECURITY (clientes "untrusted") quebra GLX, logo é inviável para jogos.
-- **Abstract sockets:** o X11 também escuta em socket abstrato (`@/tmp/.X11-unix/X0`), acessível de qualquer processo que **compartilhe o namespace de rede** do host, mesmo sem bind do arquivo. Mitigação: `--unshare-net` (rede bloqueada ou via proxy, §5.3) ou Landlock ABI 6 `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
-- **Wayland:** isolamento entre clientes por design (sem keylogging global nem captura de tela sem portal). Montar apenas `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY`. O GLFW 3.4 tem backend Wayland. **[a validar com protótipo]**: quais versões do MC/LWJGL usam Wayland nativamente; o MC historicamente roda via XWayland. O Prism oferece "usar GLFW do sistema" como contorno.
-- **Recomendação:** (1) Wayland nativo quando a versão suportar (ou via GLFW do sistema, opt-in); (2) senão, **XWayland dedicado por instância** (um servidor X aninhado que só contém a janela do jogo, ex.: `xwayland-satellite` ou Xwayland em modo rootful), para que o jogo só "veja" a si mesmo; (3) X11 do host só no perfil "Desligado", ou com aviso explícito "este modo permite que mods leiam seu teclado em outros apps".
+- **X11 is a structural leak:** any X client connected to the server can read the global keyboard (`XQueryKeymap`, XInput2 raw events), capture the screen of every window (`XGetImage` on the root) and inject events (XTEST). Mounting the user's X11 socket = a potential keylogger and screen grabber. The X SECURITY extension ("untrusted" clients) breaks GLX, so it is unworkable for games.
+- **Abstract sockets:** X11 also listens on an abstract socket (`@/tmp/.X11-unix/X0`), reachable from any process that **shares the host network namespace**, even without binding the file. Mitigation: `--unshare-net` (blocked network or via proxy, §5.3) or Landlock ABI 6 `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
+- **Wayland:** isolation between clients by design (no global keylogging nor screen capture without a portal). Mount only `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY`. GLFW 3.4 has a Wayland backend. **[to be validated with a prototype]**: which MC/LWJGL versions use Wayland natively; MC has historically run through XWayland. Prism offers "use system GLFW" as a workaround.
+- **Recommendation:** (1) native Wayland when the version supports it (or via the system GLFW, opt-in); (2) otherwise a **dedicated XWayland per instance** (a nested X server containing only the game window, e.g. `xwayland-satellite` or rootful Xwayland), so the game only "sees" itself; (3) host X11 only in the Off profile, or with an explicit warning "this mode lets mods read your keyboard in other apps".
 
-### 3.4 Áudio
+### 3.4 Audio
 
-- **PipeWire/PulseAudio:** montar o socket `pulse/native` (servido pelo `pipewire-pulse`) dá reprodução **e** gravação (microfone e *monitors*, ou seja, ouvir o áudio de outros apps). O Flatpak `--socket=pulseaudio` tem o mesmo problema.
-- **Opções:** (a) socket pulse completo (padrão no Equilibrado, com risco documentado); (b) no Estrito, servidor pulse **dedicado** só com sink de reprodução encaminhado (**[a validar]** com `module-native-protocol-unix` com `auth-cookie` + `module-tunnel-sink`, ou o controle de acesso por cliente do PipeWire/WirePlumber); (c) microfone só com toggle explícito.
+- **PipeWire/PulseAudio:** mounting the `pulse/native` socket (served by `pipewire-pulse`) gives playback **and** recording (microphone and *monitors*, i.e. listening to other apps' audio). Flatpak's `--socket=pulseaudio` has the same problem.
+- **Options:** (a) full pulse socket (default in Balanced, with documented risk); (b) in Strict, a **dedicated** pulse server with only a forwarded playback sink (**[to be validated]** with `module-native-protocol-unix` with `auth-cookie` + `module-tunnel-sink`, or PipeWire/WirePlumber per-client access control); (c) microphone only with an explicit toggle.
 
-### 3.5 Flatpak (Hermes distribuído como Flatpak)
+### 3.5 Flatpak (Hermes distributed as a Flatpak)
 
-- Dentro do sandbox do Flatpak não é possível criar novos user namespaces (o seccomp do Flatpak bloqueia), então o `bwrap` aninhado não funciona.
-- Caminho suportado: **`flatpak-spawn --sandbox`** (subsandbox via portal), com `--sandbox-expose`/`--sandbox-expose-ro` (só aceita nomes dentro de `~/.var/app/<id>/sandbox`; **não** aceita caminhos absolutos arbitrários) e `--no-network`. Os acessos a GPU/display/som herdam das permissões do app. **Implicação:** as instâncias precisariam morar sob `~/.var/app/<id>/sandbox/`. O isolamento **entre instâncias** é mais fraco (a granularidade é o diretório `sandbox`) — **[a validar]**.
-- **Landlock e seccomp adicionais funcionam dentro do Flatpak** (são empilháveis e não exigem privilégio). Recomendação: no Flatpak, `flatpak-spawn --sandbox` + Landlock por instância dentro do subsandbox.
-- O Flatpak expõe o portal `org.freedesktop.portal.OpenURI` e o de arquivos, úteis para o broker.
+- Inside the Flatpak sandbox new user namespaces cannot be created (Flatpak's seccomp blocks it), so a nested `bwrap` does not work.
+- Supported path: **`flatpak-spawn --sandbox`** (sub-sandbox via the portal), with `--sandbox-expose`/`--sandbox-expose-ro` (only accepts names inside `~/.var/app/<id>/sandbox`; does **not** accept arbitrary absolute paths) and `--no-network`. GPU/display/sound access is inherited from the app's permissions. **Implication:** instances would need to live under `~/.var/app/<id>/sandbox/`. Isolation **between instances** is weaker (the granularity is the `sandbox` directory) — **[to be validated]**.
+- **Additional Landlock and seccomp work inside Flatpak** (they are stackable and need no privilege). Recommendation: on Flatpak, `flatpak-spawn --sandbox` + per-instance Landlock inside the sub-sandbox.
+- Flatpak exposes the `org.freedesktop.portal.OpenURI` portal and the file portal, useful for the broker.
 
-### 3.6 Observabilidade
+### 3.6 Observability
 
-- seccomp `SECCOMP_RET_LOG`/`SECCOMP_RET_ERRNO` com contagem via `SECCOMP_RET_USER_NOTIF` no modo diagnóstico (o launcher recebe a notificação e registra).
-- Landlock: kernels recentes têm integração com o subsistema de auditoria **[a validar]** (requer `auditd`/root para ler). Sem isso, heurística por log (`EACCES`).
+- seccomp `SECCOMP_RET_LOG`/`SECCOMP_RET_ERRNO` with counting via `SECCOMP_RET_USER_NOTIF` in diagnostic mode (the launcher receives the notification and records it).
+- Landlock: recent kernels integrate with the audit subsystem **[to be validated]** (requires `auditd`/root to read). Without it, log heuristics (`EACCES`).
 
 ---
 
 ## 4. macOS
 
-### 4.1 Opções
+### 4.1 Options
 
-| Opção | Situação | Avaliação |
+| Option | Status | Assessment |
 |---|---|---|
-| **`sandbox-exec` / `sandbox_init` com perfil SBPL** | `sandbox-exec` está marcado como deprecado desde ~10.8, mas continua funcional nas versões atuais e é usado por Chromium (Seatbelt, via `sandbox_init_with_parameters`), Bazel, Nix e ferramentas de agentes de código | **Recomendado**, aceitando o risco de remoção futura (§9.4). |
-| **App Sandbox** (entitlement `com.apple.security.app-sandbox`) | Oficial e suportado | **Inadequado:** o sandbox é do **app inteiro**; filhos herdam o *mesmo* sandbox (`com.apple.security.inherit`), sem política por instância; o próprio launcher ficaria restrito. |
-| VM (Virtualization.framework) | Sem aceleração 3D adequada para OpenGL do jogo | Descartado. |
+| **`sandbox-exec` / `sandbox_init` with an SBPL profile** | `sandbox-exec` has been marked deprecated since ~10.8, but still works in current versions and is used by Chromium (Seatbelt, via `sandbox_init_with_parameters`), Bazel, Nix and code-agent tools | **Recommended**, accepting the risk of future removal (§9.4). |
+| **App Sandbox** (`com.apple.security.app-sandbox` entitlement) | Official and supported | **Unsuitable:** the sandbox applies to the **whole app**; children inherit the *same* sandbox (`com.apple.security.inherit`), with no per-instance policy; the launcher itself would be restricted. |
+| VM (Virtualization.framework) | No adequate 3D acceleration for the game's OpenGL | Discarded. |
 
-### 4.2 Perfil SBPL (esboço)
+### 4.2 SBPL profile (sketch)
 
 ```scheme
-; Ilustrativo — perfil gerado por instância, parâmetros via -D.
+; Illustrative — profile generated per instance, parameters via -D.
 (version 1)
 (deny default)
-(import "system.sb")                          ; base mínima da Apple (bibliotecas do sistema)
+(import "system.sb")                          ; Apple's minimal base (system libraries)
 (allow process-exec (literal (param "JAVA_BIN")))
-(allow process-fork)                           ; a JVM não precisa; avaliar remover [a validar]
+(allow process-fork)                           ; the JVM does not need it; consider removing [to be validated]
 (allow file-read* (subpath (param "RUNTIME")) (subpath (param "LIBS")) (subpath (param "INST_RO")))
 (allow file-read* file-write* (subpath (param "INST_RW")) (subpath (param "TMP")))
-(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient" "AGXDeviceUserClient")) ; GPU — lista exata [a validar]
+(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient" "AGXDeviceUserClient")) ; GPU — exact list [to be validated]
 (allow mach-lookup (global-name "com.apple.windowserver.active") (global-name "com.apple.audio.audiohald"))
-(allow network-outbound (remote ip "*:*"))     ; só no perfil "permitir tudo"
+(allow network-outbound (remote ip "*:*"))     ; only in the "allow all" profile
 ```
 
-Pontos práticos:
+Practical points:
 
-- A JVM precisa de `-XstartOnFirstThread` (LWJGL 3/GLFW). OpenGL no macOS está deprecado; o MC migra para Vulkan via camada de tradução (MoltenVK). As permissões de IOKit/Mach para Metal precisam ser descobertas empiricamente: o log de violações fica no *unified log* (`log stream --predicate 'sender == "Sandbox"'`), legível sem root. **Bom para o modo diagnóstico.**
-- **Rede no SBPL:** os filtros de host remoto aceitam essencialmente `*` ou `localhost` (não IPs arbitrários). Allowlist por servidor exige proxy (§5.3) ou NetworkExtension (entitlement especial; fora de escopo).
-- **TCC (privacidade):** permissões de microfone, câmera, gravação de tela e acessibilidade são atribuídas ao **processo responsável**, normalmente o app que lançou (Hermes). Se o usuário der ao Hermes "Gravação de Tela" ou "Acessibilidade", o jogo pode herdar. **Regra:** o Hermes nunca pede essas permissões. O microfone sim, só se algum perfil de instância precisar, e o prompt aparecerá como "Hermes".
-- Keylogging: `CGEventTap` exige permissão de Monitoramento de Entrada (TCC); sem ela, bloqueado. Bom.
-- Assinatura/notarização: o runtime Java baixado precisa ser assinado ou ter a quarentena removida pelo launcher; com Hardened Runtime no Java seriam necessários entitlements de JIT (`com.apple.security.cs.allow-jit`). Os runtimes de terceiros (Temurin/Zulu) já trazem isso.
+- The JVM needs `-XstartOnFirstThread` (LWJGL 3/GLFW). OpenGL on macOS is deprecated; MC is moving to Vulkan through a translation layer (MoltenVK). The IOKit/Mach permissions for Metal must be discovered empirically: the violation log is in the *unified log* (`log stream --predicate 'sender == "Sandbox"'`), readable without root. **Good for diagnostic mode.**
+- **Network in SBPL:** remote-host filters essentially accept `*` or `localhost` (not arbitrary IPs). A per-server allowlist requires a proxy (§5.3) or NetworkExtension (special entitlement; out of scope).
+- **TCC (privacy):** microphone, camera, screen recording and accessibility permissions are attributed to the **responsible process**, usually the app that launched it (Hermes). If the user grants Hermes "Screen Recording" or "Accessibility", the game may inherit it. **Rule:** Hermes never asks for those permissions. Microphone yes, only if some instance profile needs it, and the prompt will show "Hermes".
+- Keylogging: `CGEventTap` requires the Input Monitoring permission (TCC); without it, it is blocked. Good.
+- Signing/notarization: the downloaded Java runtime must be signed or have its quarantine removed by the launcher; with Hardened Runtime on Java, JIT entitlements (`com.apple.security.cs.allow-jit`) would be needed. Third-party runtimes (Temurin/Zulu) already include them.
 
 ---
 
-## 5. Broker, IPC e política de rede
+## 5. Broker, IPC and network policy
 
-### 5.1 Princípios
+### 5.1 Principles
 
-- O broker é parte do processo do Hermes (Medium IL) e **trata toda mensagem do jogo como entrada hostil**: parsers estritos, limites de tamanho, rate limiting, sem `serde` de tipos polimórficos e sem caminhos vindos do jogo sem canonicalização.
-- **Nenhuma operação do broker concede capacidade nova permanente sem o usuário.** Operações sensíveis exigem confirmação na UI do Hermes (fora do jogo, numa janela que o jogo não controla — UIPI/Job HANDLES impedem cliques sintéticos **[a validar]**).
-- O broker **não é necessário para o jogo funcionar.** Sem ele, perdem-se conveniências (abrir link, abrir pasta).
+- The broker is part of the Hermes process (Medium IL) and **treats every message from the game as hostile input**: strict parsers, size limits, rate limiting, no `serde` of polymorphic types and no paths from the game without canonicalization.
+- **No broker operation grants a new permanent capability without the user.** Sensitive operations require confirmation in the Hermes UI (outside the game, in a window the game does not control — UIPI/Job HANDLES prevent synthetic clicks **[to be validated]**).
+- The broker **is not required for the game to work.** Without it, conveniences are lost (opening a link, opening a folder).
 
-### 5.2 Transporte e "shim"
+### 5.2 Transport and "shim"
 
-**Transporte:**
+**Transport:**
 
-- **Windows:** named pipe com nome aleatório por sessão, criado pelo Hermes com DACL concedendo `GENERIC_READ|GENERIC_WRITE` **somente** ao SID da instância (e ao usuário), rótulo de integridade Low no SACL (`S:(ML;;NW;;;LW)`) para o cliente Low poder escrever, `nMaxInstances = 1`, verificação do PID do cliente com `GetNamedPipeClientProcessId` (tem que pertencer ao Job da instância). O Java abre pipes por caminho (`\\.\pipe\...`) com `RandomAccessFile`/`FileChannel` sem JNI. Nome e segredo de sessão passados por variável de ambiente.
-- **Linux:** socket UNIX montado dentro do `bwrap` (`--bind`) ou fd herdado; `SO_PEERCRED` para verificar o PID.
-- **macOS:** socket UNIX numa pasta liberada no perfil.
-- **Protocolo:** mensagens enquadradas por tamanho, schema fixo e versionado (ex.: CBOR ou JSON com schema estrito), tamanho máximo de 64 KiB.
+- **Windows:** named pipe with a random per-session name, created by Hermes with a DACL granting `GENERIC_READ|GENERIC_WRITE` **only** to the instance SID (and the user), a Low integrity label in the SACL (`S:(ML;;NW;;;LW)`) so the Low client can write, `nMaxInstances = 1`, and a client PID check with `GetNamedPipeClientProcessId` (it must belong to the instance's Job). Java opens pipes by path (`\\.\pipe\...`) with `RandomAccessFile`/`FileChannel`, no JNI. The name and a session secret are passed via environment variables.
+- **Linux:** UNIX socket mounted inside `bwrap` (`--bind`) or an inherited fd; `SO_PEERCRED` to verify the PID.
+- **macOS:** UNIX socket in a folder allowed by the profile.
+- **Protocol:** length-framed messages, fixed and versioned schema (e.g. CBOR or JSON with a strict schema), 64 KiB maximum size.
 
-**Shim no jogo (`hermes-shim.jar`, via `-javaagent`):** o jogo não sabe que existe broker. O shim, um agente Java nosso (assinado e com hash verificado), intercepta pontos conhecidos e os converte em chamadas ao broker:
+**In-game shim (`hermes-shim.jar`, via `-javaagent`):** the game does not know a broker exists. The shim, our own Java agent (signed and hash-verified), intercepts known points and turns them into broker calls:
 
-- Abrir URL: `java.awt.Desktop.browse`, `net.minecraft.Util$OS.openUri`/`openUrl` (nomes variam por versão/mapeamento), `org.lwjgl.Sys.openURL` (LWJGL 2), `ProcessBuilder`/`Runtime.exec` com `rundll32 url.dll,FileProtocolHandler`, `explorer`, `xdg-open`, `open`.
-- Abrir pasta (`screenshots`, `resourcepacks`, `saves`), que hoje dispara processo filho → broker abre no Explorer/Finder.
-- Clipboard (`GLFW.glfwSetClipboardString`/`glfwGetClipboardString` via bindings Java do LWJGL; `Toolkit.getSystemClipboard` no LWJGL 2), quando a política exigir mediação.
+- Open URL: `java.awt.Desktop.browse`, `net.minecraft.Util$OS.openUri`/`openUrl` (names vary by version/mapping), `org.lwjgl.Sys.openURL` (LWJGL 2), `ProcessBuilder`/`Runtime.exec` with `rundll32 url.dll,FileProtocolHandler`, `explorer`, `xdg-open`, `open`.
+- Open folder (`screenshots`, `resourcepacks`, `saves`), which today spawns a child process → the broker opens it in Explorer/Finder.
+- Clipboard (`GLFW.glfwSetClipboardString`/`glfwGetClipboardString` via LWJGL's Java bindings; `Toolkit.getSystemClipboard` on LWJGL 2), when the policy requires mediation.
 
-> **O shim é conveniência, não fronteira.** Código malicioso pode ignorá-lo, chamar o broker direto (e só obtém o que a política do broker permite) ou chamar a API nativa direto (e esbarra no sandbox de SO). Toda verificação acontece no broker.
+> **The shim is a convenience, not a boundary.** Malicious code can ignore it, call the broker directly (and only get what the broker's policy allows) or call the native API directly (and hit the OS sandbox). Every check happens in the broker.
 
-**Operações do broker (v1):**
+Note: the shim is loaded with `-javaagent`, which the JVM argument sanitizer removes from **untrusted** sources (modpacks, imported configs); the launcher adds its own agent after sanitization.
 
-| Operação | Política padrão | Validação |
+**Broker operations (v1):**
+
+| Operation | Default policy | Validation |
 |---|---|---|
-| `OpenUrl{url}` | Equilibrado: abre direto se o domínio estiver numa lista de confiança (minecraft.net, modrinth.com, curseforge.com, github.com…); senão, pergunta. Estrito: sempre pergunta. | Só `http`/`https`; sem credenciais na URL; tamanho ≤ 2 KiB; diálogo mostra o **domínio real** destacado (IDN em punycode). Rate limit: 3 diálogos/min, depois silencia e registra alerta. |
-| `OpenInstanceFolder{rel}` | Permitido | `rel` canonicalizado dentro de `minecraft/`; nunca segue *junctions*/symlinks para fora. |
-| `ClipboardWrite{text}` | Equilibrado: permitido + toast discreto "Copiado pelo jogo"; Estrito: permitido só com o jogo em foco e texto ≤ 4 KiB | Detecta padrões de endereço de carteira e **alerta** se o texto copiado parecer endereço cripto e diferir do que o usuário tinha selecionado (defesa contra *clipper*; heurística). |
-| `ClipboardRead` | Equilibrado: permitido com jogo em foco; Estrito: só após Ctrl+V real (detectado pelo broker, que é o dono do foco? **[a validar]**) | Nunca entrega formatos de arquivo (`CF_HDROP`): só texto. Mitiga o truque de "atalho malicioso no clipboard" do fractureiser. |
-| `Notify{title, body}` | Permitido, com rate limit | Texto puro. |
-| `DiscordActivity{...}` (fase 2) | Desligado por padrão | Proxy para o IPC do Discord, só `SET_ACTIVITY`, campos sanitizados. |
-| `ImportFile{kind}` (fase 3) | Pergunta sempre | O broker abre o seletor de arquivos nativo **fora** do sandbox e copia o arquivo escolhido para dentro da instância (ex.: schematic do Litematica, skin). |
+| `OpenUrl{url}` | Balanced: opens directly if the domain is on a trusted list (minecraft.net, modrinth.com, curseforge.com, github.com…); otherwise asks. Strict: always asks. | Only `http`/`https`; no credentials in the URL; size ≤ 2 KiB; the dialog highlights the **real domain** (IDN in punycode). Rate limit: 3 dialogs/min, then goes silent and records an alert. |
+| `OpenInstanceFolder{rel}` | Allowed | `rel` canonicalized inside `minecraft/`; never follows *junctions*/symlinks outward. |
+| `ClipboardWrite{text}` | Balanced: allowed + discreet toast "Copied by the game"; Strict: allowed only with the game focused and text ≤ 4 KiB | Detects wallet-address patterns and **alerts** if the copied text looks like a crypto address and differs from what the user had selected (defense against *clippers*; heuristic). |
+| `ClipboardRead` | Balanced: allowed with the game focused; Strict: only after a real Ctrl+V (detected by the broker, which owns focus? **[to be validated]**) | Never returns file formats (`CF_HDROP`): text only. Mitigates fractureiser's "malicious shortcut in the clipboard" trick. |
+| `Notify{title, body}` | Allowed, rate-limited | Plain text. |
+| `DiscordActivity{...}` (phase 2) | Off by default | Proxy to Discord IPC, only `SET_ACTIVITY`, sanitized fields. |
+| `ImportFile{kind}` (phase 3) | Always asks | The broker opens the native file picker **outside** the sandbox and copies the chosen file into the instance (e.g. a Litematica schematic, a skin). |
 
-**Screenshots** não precisam de broker: são salvos em `minecraft/screenshots/`. "Abrir pasta de screenshots" e "Copiar última screenshot" são ações da UI do Hermes.
+**Screenshots** do not need the broker: they are saved to `minecraft/screenshots/`. "Open screenshots folder" and "Copy last screenshot" are Hermes UI actions.
 
-#### 5.2.1 Clipboard: decisão por perfil
+#### 5.2.1 Clipboard: decision per profile
 
-- **Desligado:** acesso direto.
-- **Equilibrado:** acesso direto do jogo ao clipboard (sem `UILIMIT_*CLIPBOARD`) + monitoramento pelo Hermes (`AddClipboardFormatListener`) para alertar sobre trocas suspeitas enquanto o jogo está em foco.
-- **Estrito:** `JOB_OBJECT_UILIMIT_READCLIPBOARD | WRITECLIPBOARD` no Windows (sem montar portal/X11 compartilhado no Linux); o shim media via broker. Se o shim não reconhecer a versão, copiar/colar no jogo para de funcionar, e a UI avisa.
+- **Off:** direct access.
+- **Balanced:** direct game access to the clipboard (no `UILIMIT_*CLIPBOARD`) + monitoring by Hermes (`AddClipboardFormatListener`) to alert on suspicious swaps while the game is focused.
+- **Strict:** `JOB_OBJECT_UILIMIT_READCLIPBOARD | WRITECLIPBOARD` on Windows (implemented in F1; no shared portal/X11 mounted on Linux); the shim mediates via the broker. If the shim does not recognize the version, copy/paste in the game stops working and the UI warns.
 
-### 5.3 Política de rede por instância
+### 5.3 Per-instance network policy
 
-Três modos na UI: **Permitir tudo**, **Somente servidores da lista**, **Bloquear** (offline/singleplayer). Ortogonais: **LAN** (padrão desligado) e **localhost** (sempre desligado, salvo exceção avançada).
+Three modes in the UI: **Allow all**, **Server list only**, **Block** (offline/singleplayer). Orthogonal: **LAN** (off by default) and **localhost** (always off, except as an advanced exception).
 
-Endpoints que o jogo precisa mesmo em "Somente servidores da lista" (*allowlist* implícita, mantida pelo Hermes e atualizável): `sessionserver.mojang.com` (join), `api.minecraftservices.com` (certificados de chat assinado, perfil, blocklist), `textures.minecraft.net` (skins), `pc.realms.minecraft.net` (Realms, toggle), endpoints de telemetria (preferimos **bloquear**). Assets e bibliotecas são baixados pelo **launcher**, não pelo jogo.
+Endpoints the game needs even in "Server list only" (implicit *allowlist*, maintained and updatable by Hermes): `sessionserver.mojang.com` (join), `api.minecraftservices.com` (signed-chat certificates, profile, blocklist), `textures.minecraft.net` (skins), `pc.realms.minecraft.net` (Realms, toggle), telemetry endpoints (we prefer to **block** them). Assets and libraries are downloaded by the **launcher**, not by the game.
 
-| SO | Bloquear | Permitir tudo | Somente lista |
+| OS | Block | Allow all | List only |
 |---|---|---|---|
-| **Windows N2/N3 (AppContainer)** | Não conceder capabilities de rede. **Sem elevação.** | `internetClient` (+ `privateNetworkClientServer` se LAN). **Sem elevação.** | **WFP**: filtros nas camadas `FWPM_LAYER_ALE_AUTH_CONNECT_V4/V6` (e `ALE_AUTH_RECV_ACCEPT` para LAN) com condição `FWPM_CONDITION_ALE_PACKAGE_ID` (`FWP_SID` = SID da instância): bloqueio por padrão + permissões por `FWPM_CONDITION_IP_REMOTE_ADDRESS`/`_PORT`. Sublayer própria; bloqueio vence permissão entre sublayers. Preferir sessão **dinâmica** (`FWPM_SESSION_FLAG_DYNAMIC`: filtros somem se o processo dono morrer). **Exige privilégio administrativo** para `FwpmFilterAdd0` → **serviço auxiliar elevado** instalado opcionalmente (§9.5). |
-| **Windows N1/N0** | Regra de firewall por caminho do executável (o `javaw.exe` do runtime *da instância*, cópia por instância) — exige elevação | Padrão | WFP por `FWPM_CONDITION_ALE_APP_ID` (caminho do exe) + serviço elevado |
-| **Linux** | `bwrap --unshare-net` (só loopback interno). **Sem root.** | Compartilhar o namespace de rede do host (+ Landlock ABI 6 para bloquear sockets abstratos do host) | Namespace de rede isolado + **proxy em espaço de usuário do Hermes** como única saída: (a) pilha TCP/IP de usuário (estilo `slirp4netns`/`pasta`) com filtro por destino; ou (b) só loopback interno + `-DsocksProxyHost` apontando para um socket encaminhado ao Hermes (Java respeita SOCKS para sockets TCP; o que ignorar o proxy simplesmente não tem rota). **Sem root.** UDP (voz) precisa de (a). |
-| **macOS** | SBPL `(deny network*)` | `(allow network-outbound)` | SBPL só permite `localhost` + proxy SOCKS/HTTP do Hermes em `localhost:<porta>`; o jogo é configurado com `-DsocksProxyHost`. Conexões diretas são negadas pelo kernel, então o proxy é a única saída. |
+| **Windows N2/N3 (AppContainer)** | Do not grant network capabilities. **No elevation.** (Implemented in F1.) | `internetClient` (+ `privateNetworkClientServer` if LAN). **No elevation.** (Implemented in F1.) | **WFP**: filters at the `FWPM_LAYER_ALE_AUTH_CONNECT_V4/V6` layers (and `ALE_AUTH_RECV_ACCEPT` for LAN) with the `FWPM_CONDITION_ALE_PACKAGE_ID` condition (`FWP_SID` = instance SID): block by default + permits by `FWPM_CONDITION_IP_REMOTE_ADDRESS`/`_PORT`. Own sublayer; block beats permit across sublayers. Prefer a **dynamic** session (`FWPM_SESSION_FLAG_DYNAMIC`: filters disappear if the owning process dies). **Requires admin privileges** for `FwpmFilterAdd0` → optionally installed **elevated helper service** (§9.5). F1 returns `Unsupported` (fails closed). |
+| **Windows N1/N0** | Firewall rule by executable path (the *instance's* runtime `javaw.exe`, a per-instance copy) — requires elevation | Default | WFP by `FWPM_CONDITION_ALE_APP_ID` (exe path) + elevated service |
+| **Linux** | `bwrap --unshare-net` (internal loopback only). **No root.** | Share the host network namespace (+ Landlock ABI 6 to block the host's abstract sockets) | Isolated network namespace + **Hermes user-space proxy** as the only way out: (a) a user-space TCP/IP stack (`slirp4netns`/`pasta` style) with destination filtering; or (b) internal loopback only + `-DsocksProxyHost` pointing at a socket forwarded to Hermes (Java honors SOCKS for TCP sockets; whatever ignores the proxy simply has no route). **No root.** UDP (voice) needs (a). |
+| **macOS** | SBPL `(deny network*)` | `(allow network-outbound)` | SBPL only allows `localhost` + Hermes's SOCKS/HTTP proxy at `localhost:<port>`; the game is configured with `-DsocksProxyHost`. Direct connections are denied by the kernel, so the proxy is the only way out. |
 
-Cuidados:
+Caveats:
 
-- **Hostnames → IPs:** WFP filtra IP, não nome. O Hermes resolve os hosts da lista (incluindo registros SRV `_minecraft._tcp`), reaplica filtros quando o TTL expira, e trata CDNs (Mojang usa CDN) com faixas mantidas pelo Hermes. Proxies (Linux/macOS) filtram por nome via SNI/destino SOCKS, o que é mais preciso.
-- **DNS:** em AppContainer, a resolução passa pelo serviço `Dnscache` e funciona com `internetClient`. No Linux com proxy SOCKS, usar resolução remota (`socksProxyVersion=5` com nomes não resolvidos) **[a validar]** com a pilha de rede do MC (Netty resolve localmente em algumas versões).
-- **Voz (UDP):** Simple Voice Chat/Plasmo usam UDP para o mesmo host do servidor (porta configurável). O modo lista precisa aceitar "mesmo host do servidor, UDP, porta X".
-- **Exfiltração residual:** com "Permitir tudo", um mod pode exfiltrar o que ele **vê** (dados da instância + token de sessão). Isso é deliberadamente aceito e explicado na UI.
+- **Hostnames → IPs:** WFP filters by IP, not by name. Hermes resolves the list's hosts (including `_minecraft._tcp` SRV records), reapplies filters when the TTL expires, and handles CDNs (Mojang uses a CDN) with ranges maintained by Hermes. Proxies (Linux/macOS) filter by name via SNI/SOCKS destination, which is more precise.
+- **DNS:** in an AppContainer, resolution goes through the `Dnscache` service and works with `internetClient`. On Linux with a SOCKS proxy, use remote resolution (`socksProxyVersion=5` with unresolved names) **[to be validated]** with MC's network stack (Netty resolves locally in some versions).
+- **Voice (UDP):** Simple Voice Chat/Plasmo use UDP to the same host as the server (configurable port). List mode must accept "same host as the server, UDP, port X".
+- **Residual exfiltration:** with "Allow all", a mod can exfiltrate what it **sees** (instance data + session token). This is deliberately accepted and explained in the UI.
 
 ---
 
-## 6. Defesa em profundidade fora do sandbox
+## 6. Defense in depth outside the sandbox
 
-Executada pelo launcher **antes** de lançar (e ao importar/atualizar mods). Nada disso substitui o sandbox: é detecção, que reduz a chance de o usuário rodar algo conhecido e dá contexto aos alertas.
+Run by the launcher **before** launching (and when importing/updating mods). None of this replaces the sandbox: it is detection, which reduces the chance of the user running something known-bad and gives context to alerts.
 
 ### 6.1 Pipeline
 
 ```
-download/import ─► hash (SHA-1, SHA-512, murmur2 CF) ─► reputação (Modrinth/CF) ─► blocklist
-               ─► scanner estático ─► veredito ─► (ok | aviso | quarentena) ─► manifesto de integridade
-pré-lançamento ─► verificar manifesto (rápido; só re-escaneia o que mudou)
+download/import ─► hash (SHA-1, SHA-512, CF murmur2) ─► reputation (Modrinth/CF) ─► blocklist
+               ─► static scanner ─► verdict ─► (ok | warning | quarantine) ─► integrity manifest
+pre-launch     ─► verify manifest (fast; only re-scans what changed)
 ```
 
-### 6.2 Verificação de proveniência
+### 6.2 Provenance check
 
-- **Modrinth:** `GET /v2/version_file/{hash}?algorithm=sha1|sha512` e o lote `POST /v2/version_files` devolvem a versão publicada correspondente ao arquivo **idêntico**. **CurseForge:** *fingerprint* MurmurHash2 (variante que ignora espaços em branco) em `POST /v1/fingerprints` (requer chave de API do CurseForge para o Hermes).
-- Resultado: `publicado` (projeto, autor, data), `desconhecido` (arquivo manual, build local, fork) ou `removido/retirado`.
-- **Limitação:** o fractureiser estava **publicado**. Proveniência responde "este é o arquivo oficial?", não "este arquivo é seguro?". Usar como **sinal**: um jar "desconhecido" com o mesmo `modid` de um mod popular é altamente suspeito (*typosquatting*/reempacotamento).
+- **Modrinth:** `GET /v2/version_file/{hash}?algorithm=sha1|sha512` and the batch `POST /v2/version_files` return the published version matching the **identical** file. **CurseForge:** MurmurHash2 *fingerprint* (variant that ignores whitespace bytes) at `POST /v1/fingerprints` (requires a CurseForge API key for Hermes). Both are implemented in `crates/hermes-platforms` (see `03-integrations.md` §5.1.3 and §5.2.2).
+- Result: `published` (project, author, date), `unknown` (manual file, local build, fork) or `removed/withdrawn`.
+- **Limitation:** fractureiser was **published**. Provenance answers "is this the official file?", not "is this file safe?". Use it as a **signal**: an "unknown" jar with the same `modid` as a popular mod is highly suspicious (*typosquatting*/repackaging).
 
-### 6.3 Lista de bloqueio
+### 6.3 Blocklist
 
-- Feed assinado (Ed25519) mantido pelo Hermes, atualizado diariamente, agregando: hashes de incidentes (ex.: os SHA-1 de stage 1/2/3 e dos mods infectados publicados pela investigação do fractureiser), takedowns do Modrinth/CurseForge (versões removidas por malware), IOCs de rede (IPs/domínios de C2 conhecidos, usados também como bloqueio na política de rede), regras YARA-like da comunidade.
-- Compatível com listas públicas da comunidade (ex.: o trabalho do MMPA, Minecraft Malware Prevention Alliance) **[a validar]**: formato e licença.
+- Signed feed (Ed25519) maintained by Hermes, updated daily, aggregating: incident hashes (e.g. the stage 1/2/3 SHA-1s and those of infected mods published by the fractureiser investigation), Modrinth/CurseForge takedowns (versions removed for malware), network IOCs (known C2 IPs/domains, also used as blocks in the network policy), community YARA-like rules.
+- Compatible with public community lists (e.g. the work of the MMPA, Minecraft Malware Prevention Alliance) **[to be validated]**: format and license.
 
-### 6.4 Scanner estático de jars (bytecode)
+### 6.4 Static jar scanner (bytecode)
 
-Implementação em Rust lendo o zip e o *constant pool*/bytecode das classes (sem executar nada; existem crates de parsing de classfile; avaliar `cafebabe`/`classfile-parser` **[a validar]**), com limites anti-zip-bomb (tamanho descompactado, número de entradas, profundidade de jars aninhados `META-INF/jars`/`jarjar`).
+Rust implementation reading the zip and the classes' *constant pool*/bytecode (executing nothing; there are classfile-parsing crates; evaluate `cafebabe`/`classfile-parser` **[to be validated]**), with anti-zip-bomb limits (uncompressed size, number of entries, depth of nested jars `META-INF/jars`/`jarjar`).
 
-Regras iniciais (cada uma com peso; o veredito é a soma, e as regras "fortes" vão direto para quarentena):
+Initial rules (each with a weight; the verdict is the sum, and "strong" rules go straight to quarantine):
 
-| ID | Regra | Força | Base |
+| ID | Rule | Strength | Basis |
 |---|---|---|---|
-| R-FRAC-0 | Método estático com nome `_` + 32 hex chamado do `<clinit>` **e** `new String(new byte[]{...})` **e** `URLClassLoader` | **Forte** | Stage 0 do fractureiser |
-| R-FRAC-IOC | Strings/IPs de IOCs (`85.217.144.130`, `107.189.3.101`, `files-8ie.pages.dev`, `skyrage.de`, `neko.run`, `dev/neko/nekoclient`, `WDAGUtilityAccount`, `retrieveMSACredentials`) | **Forte** | IOCs publicados |
-| R-CL-REMOTE | `java/net/URLClassLoader` ou `defineClass` com bytes vindos de rede (`URL.openStream`/`HttpClient` no mesmo método ou fluxo) | Média | Padrão loader |
-| R-B64-EXEC | `Base64.getDecoder().decode` alimentando `defineClass`/`ClassLoader`/`MethodHandles.Lookup.defineClass` | Média–forte | Payload embutido |
-| R-REFL-OBF | `Class.forName`/`getDeclaredMethod`/`invoke` com nomes construídos a partir de arrays de bytes/char, XOR ou `StringBuilder.reverse` | Média | Ofuscação de chamadas |
-| R-PROC | `ProcessBuilder`/`Runtime.exec` (mods legítimos raramente precisam) | Baixa–média | Execução de estágios |
-| R-PERSIST | Strings `CurrentVersion\Run`, `Startup`, `schtasks`, `systemd/user`, `LaunchAgents`, `crontab` | Forte | Persistência |
-| R-STEAL | Strings de caminhos de dados sensíveis: `Local State`, `Login Data`, `Cookies`, `leveldb` + `discord`, `tdata`, `wallet.dat`, `Exodus`, `accounts.json` + `PrismLauncher`, `launcher_accounts`, `.minecraft/launcher_profiles` | **Forte** em combinação | Stealers |
-| R-TOKEN | Leitura de `--accessToken`/`session`/`getSession().getAccessToken()` combinada com HTTP de saída para domínio não-Mojang (`discord.com/api/webhooks`, `pastebin`, `ngrok`, IP literal) | **Forte** | Stealers de sessão |
-| R-NATIVE | `.dll`/`.so`/`.dylib`/`.jnilib` dentro do jar (inclusive aninhados) | Informativa → média se não for de mod conhecido | `hook.dll` do fractureiser; também mods legítimos |
-| R-DESER | `ObjectInputStream.readObject` em classes que tratam pacotes de rede | Média (vulnerabilidade, não malware) | BleedingPipe |
-| R-OBF-HEAVY | Ofuscador comercial detectado (Allatori, ZKM, Stringer…), entropia anômala de strings | Baixa (muitos mods legítimos ofuscam) | Contexto |
-| R-MISMATCH | `modid` igual ao de um projeto conhecido mas hash não publicado | Média–forte | Reempacotamento |
-| R-JVMARGS | Modpack define `-XX:OnError`, `-XX:OnOutOfMemoryError`, `-javaagent`, `-agentpath`, `-Djava.library.path` fora da instância, `-Xbootclasspath` | **Forte** (removidos automaticamente, usuário avisado) | Execução via JVM |
+| R-FRAC-0 | Static method named `_` + 32 hex called from `<clinit>` **and** `new String(new byte[]{...})` **and** `URLClassLoader` | **Strong** | fractureiser stage 0 |
+| R-FRAC-IOC | IOC strings/IPs (`85.217.144.130`, `107.189.3.101`, `files-8ie.pages.dev`, `skyrage.de`, `neko.run`, `dev/neko/nekoclient`, `WDAGUtilityAccount`, `retrieveMSACredentials`) | **Strong** | Published IOCs |
+| R-CL-REMOTE | `java/net/URLClassLoader` or `defineClass` with bytes coming from the network (`URL.openStream`/`HttpClient` in the same method or flow) | Medium | Loader pattern |
+| R-B64-EXEC | `Base64.getDecoder().decode` feeding `defineClass`/`ClassLoader`/`MethodHandles.Lookup.defineClass` | Medium–strong | Embedded payload |
+| R-REFL-OBF | `Class.forName`/`getDeclaredMethod`/`invoke` with names built from byte/char arrays, XOR or `StringBuilder.reverse` | Medium | Call obfuscation |
+| R-PROC | `ProcessBuilder`/`Runtime.exec` (legitimate mods rarely need it) | Low–medium | Stage execution |
+| R-PERSIST | Strings `CurrentVersion\Run`, `Startup`, `schtasks`, `systemd/user`, `LaunchAgents`, `crontab` | Strong | Persistence |
+| R-STEAL | Sensitive data path strings: `Local State`, `Login Data`, `Cookies`, `leveldb` + `discord`, `tdata`, `wallet.dat`, `Exodus`, `accounts.json` + `PrismLauncher`, `launcher_accounts`, `.minecraft/launcher_profiles` | **Strong** in combination | Stealers |
+| R-TOKEN | Reading `--accessToken`/`session`/`getSession().getAccessToken()` combined with outbound HTTP to a non-Mojang domain (`discord.com/api/webhooks`, `pastebin`, `ngrok`, literal IP) | **Strong** | Session stealers |
+| R-NATIVE | `.dll`/`.so`/`.dylib`/`.jnilib` inside the jar (including nested) | Informational → medium if not from a known mod | fractureiser's `hook.dll`; also legitimate mods |
+| R-DESER | `ObjectInputStream.readObject` in classes handling network packets | Medium (vulnerability, not malware) | BleedingPipe |
+| R-OBF-HEAVY | Commercial obfuscator detected (Allatori, ZKM, Stringer…), anomalous string entropy | Low (many legitimate mods obfuscate) | Context |
+| R-MISMATCH | `modid` equal to a known project's but hash not published | Medium–strong | Repackaging |
+| R-JVMARGS | Modpack sets `-XX:OnError`, `-XX:OnOutOfMemoryError`, `-javaagent`, `-agentpath`, `-Djava.library.path` outside the instance, `-Xbootclasspath` | **Strong** (removed automatically, user warned) | Execution via the JVM. Implemented by `hermes_java::sanitize_jvm_args` (full list in `04-java-and-instances.md` §3.5). |
 
-Também escanear: `kubejs/`, `scripts/` (CraftTweaker), `config/` de mods que executam scripts (busca de `java.lang.Runtime`, `Java.type(` etc. **[a validar]** por engine).
+Also scan: `kubejs/`, `scripts/` (CraftTweaker), `config/` of mods that run scripts (search for `java.lang.Runtime`, `Java.type(`, etc. **[to be validated]** per engine).
 
-### 6.5 Quarentena e resposta
+### 6.5 Quarantine and response
 
-- **Quarentena:** mover o arquivo para `%LOCALAPPDATA%\Hermes\quarantine\<sha256>.bin` (renomeado, sem extensão `.jar`, ACL somente do launcher), registrar metadados e remover do manifesto da instância. Restauração só pela UI, com confirmação dupla.
-- **Detecção pós-execução:** se o manifesto mostrar jar alterado entre sessões (com `mods/` RO, isso indica falha do sandbox ou ação do usuário), alerta crítico.
-- **Varredura de higiene opcional** (fora da instância, sob demanda): verifica IOCs conhecidos de persistência (chave `Run` com `java`/`javaw` + jar oculto, tarefa `MicrosoftEdgeUpdateTaskMachineVM`, `libWebGL64.jar`, `.ref`), ajudando usuários que já foram infectados **antes** de usar o Hermes. Somente leitura; recomenda ferramentas de remoção.
+- **Quarantine:** move the file to `%LOCALAPPDATA%\Hermes\quarantine\<sha256>.bin` (renamed, without the `.jar` extension, launcher-only ACL), record metadata and remove it from the instance manifest. Restore only through the UI, with double confirmation.
+- **Post-execution detection:** if the manifest shows a jar changed between sessions (with `mods/` RO, this indicates a sandbox failure or user action), critical alert.
+- **Optional hygiene scan** (outside the instance, on demand): checks known persistence IOCs (`Run` key with `java`/`javaw` + hidden jar, `MicrosoftEdgeUpdateTaskMachineVM` task, `libWebGL64.jar`, `.ref`), helping users who were infected **before** using Hermes. Read-only; recommends removal tools.
 
-### 6.7 Pacotes de recursos (server packs e manuais)
+### 6.7 Resource packs (server packs and manual)
 
-Pacotes de recursos são "dados", mas são lidos por parsers nativos (FreeType para fontes TTF/OTF, decodificadores de imagem e áudio, compilador GLSL do driver para core shaders). Um arquivo malformado pode virar execução de código nativo, como no Minecraft2Shell. Defesas, da mais forte para a mais fraca:
+Resource packs are "data", but they are read by native parsers (FreeType for TTF/OTF fonts, image and audio decoders, the driver's GLSL compiler for core shaders). A malformed file can become native code execution, as in Minecraft2Shell. Defenses, from strongest to weakest:
 
-1. **Sandbox de SO (contenção):** o exploit roda dentro do AppContainer + Job Object: não lê navegador/credenciais, não escreve fora da instância, **não cria processos filhos** (o estágio típico é baixar e executar um `.exe`/PowerShell, o que falha com `JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 1`) e a rede segue a política da instância. Cada bloqueio vira evento no relatório.
-2. **Avisos de vulnerabilidade por versão:** feed assinado (o mesmo da §6.3) mapeia `versão do jogo → vulnerabilidades conhecidas`. Para uma versão afetada, o Hermes: (a) muda o padrão de `acceptTextures` dos servidores da instância para **Desativado** (campo do `servers.dat`), mostrando o motivo; (b) exibe banner na instância com link para a correção; (c) no perfil Estrito, mantém desativado independentemente do feed.
-3. **Escaneamento de packs:** packs instalados manualmente (`resourcepacks/`) passam pelo scanner antes do lançamento; os baixados pelo jogo (`downloads/` / `server-resource-packs/`, conforme a versão) são escaneados **entre sessões** e ao detectar arquivo novo. Regras: fontes TTF/OTF presentes (sinal informativo; tabelas malformadas ou tamanhos anômalos → forte), `font/*.json` referenciando fontes externas, entradas com *path traversal* (`../`), zip bomb, arquivos executáveis/nativos dentro do pack, core shaders (`assets/minecraft/shaders/core`) incomuns. Hash de packs maliciosos conhecidos entra na blocklist.
-4. **Privacidade (TrackPack):** cache de server packs é por instância (já isolado pela estrutura de pastas); opção "Limpar cache de pacotes de servidor ao sair" para quem alterna contas na mesma instância.
+1. **OS sandbox (containment):** the exploit runs inside the AppContainer + Job Object: it cannot read browsers/credentials, cannot write outside the instance, **cannot create child processes** (the typical stage is downloading and running an `.exe`/PowerShell, which fails under the child-process policy and `JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 1`; both measured in §2.7), and the network follows the instance policy. Each block becomes an event in the report.
+2. **Per-version vulnerability notices:** a signed feed (the same as §6.3) maps `game version → known vulnerabilities`. For an affected version, Hermes: (a) switches the default of the instance's servers' `acceptTextures` to **Disabled** (a `servers.dat` field, handled by `hermes_instance::ServerList`), showing the reason; (b) shows a banner on the instance with a link to the fix; (c) in the Strict profile, keeps it disabled regardless of the feed.
+3. **Pack scanning:** manually installed packs (`resourcepacks/`) go through the scanner before launch; packs downloaded by the game (`downloads/` / `server-resource-packs/`, depending on the version) are scanned **between sessions** and when a new file is detected. Rules: TTF/OTF fonts present (informational signal; malformed tables or anomalous sizes → strong), `font/*.json` referencing external fonts, entries with *path traversal* (`../`), zip bombs, executable/native files inside the pack, unusual core shaders (`assets/minecraft/shaders/core`). Hashes of known malicious packs go into the blocklist. *Initial version implemented* in `hermes_instance::scanner` (static inspection of the zip directory and small headers only): path traversal (critical), executables by extension/magic bytes (high), fonts (info) and anomalous fonts (high), TTF font providers (info), core shader overrides (warning), oversized entries, too many entries and zip bombs; see `04-java-and-instances.md` §6.3.
+4. **Privacy (TrackPack):** the server-pack cache is per instance (already isolated by the folder structure); option "Clear server pack cache on exit" for those who switch accounts in the same instance.
 
-Limitação: o jogo baixa e carrega o server pack **durante** a sessão; o launcher não consegue analisá-lo antes do primeiro carregamento. Por isso a camada 1 é a que efetivamente protege, e a 2 reduz a exposição.
+Limitation: the game downloads and loads the server pack **during** the session; the launcher cannot analyze it before its first load. That is why layer 1 is the one that actually protects, and layer 2 reduces exposure.
 
 ---
 
-## 7. Tokens de sessão
+## 7. Session tokens
 
-### 7.1 Situação
+### 7.1 Situation
 
-- A cadeia de autenticação é: MSA (OAuth, *refresh token* de longa duração) → Xbox Live → XSTS → `login_with_xbox` → **access token do Minecraft** (JWT, `expires_in` de 86400 s ≈ 24 h, conforme documentado pela comunidade em wiki.vg/minecraft.wiki; ler `expires_in` da resposta, sem fixar valor).
-- O jogo exige esse access token em `--accessToken` (versões modernas) ou `--session`/argumento posicional (versões antigas). Ele é usado para `join` no `sessionserver`, certificados de chat assinado (1.19+), atributos de perfil e Realms.
-- **Um mod malicioso SEMPRE consegue ler o token**: ele está na linha de comando, em `Minecraft.getInstance().getUser()` e na memória. Com ele, durante a validade, o atacante pode entrar em servidores como a vítima e chamar APIs de `api.minecraftservices.com`, incluindo **alterar skin/capa e, se elegível, o nome do perfil**.
+- The authentication chain is: MSA (OAuth, long-lived *refresh token*) → Xbox Live → XSTS → `login_with_xbox` → **Minecraft access token** (JWT, `expires_in` of 86,400 s ≈ 24 h, as documented by the community on wiki.vg/minecraft.wiki; read `expires_in` from the response, never hard-code it).
+- The game requires that access token in `--accessToken` (modern versions) or `--session`/positional argument (old versions). It is used for `join` on the `sessionserver`, signed-chat certificates (1.19+), profile attributes and Realms.
+- **A malicious mod can ALWAYS read the token**: it is on the command line, in `Minecraft.getInstance().getUser()` and in memory. With it, during its validity, the attacker can join servers as the victim and call `api.minecraftservices.com` APIs, including **changing skin/cape and, if eligible, the profile name**.
 
-### 7.2 Regras não negociáveis
+### 7.2 Non-negotiable rules
 
-1. **O refresh token MSA e os tokens Xbox/XSTS nunca entram no sandbox** (nem em argumento, nem em variável de ambiente, nem em arquivo da instância).
-2. Armazenamento: keyring do SO (Windows Credential Manager / DPAPI; Secret Service no Linux; Keychain no macOS), acessado só pelo processo do Hermes. **Testes de canário** (§9.2) devem provar que, de dentro do sandbox, `CredEnumerate`/`CredRead` e o acesso ao Secret Service falham. **[a validar]**: comportamento do Credential Manager para AppContainer; no Linux o barramento de sessão simplesmente não é montado.
-3. O access token é **obtido na hora do lançamento**, nunca reutilizado se faltar pouco para expirar (ex.: renovar se restar < 6 h), e **nunca gravado em disco** nem em log (redação obrigatória em toda saída: logs do launcher, logs do jogo capturados, relatórios de crash, pacote de diagnóstico).
-4. A linha de comando do jogo não é legível por processos sandboxed de outras instâncias (AppContainer não abre processos fora do container). Processos comuns do mesmo usuário conseguem ler (via PEB/WMI), um risco que já existia em todos os launchers.
-5. Contas offline/demo não recebem token.
+1. **The MSA refresh token and the Xbox/XSTS tokens never enter the sandbox** (not as an argument, not as an environment variable, not in an instance file).
+2. Storage: an encrypted vault (`secrets.vault`, XChaCha20-Poly1305) whose 256-bit master key lives in the OS keyring (Windows Credential Manager / DPAPI; Secret Service on Linux; Keychain on macOS), accessed only by the Hermes process (implemented in `hermes-store`; see `03-integrations.md` §1.8). **Canary tests** (§9.2) must prove that, from inside the sandbox, `CredEnumerate`/`CredRead`, reading the vault file and access to the Secret Service fail. **[to be validated]**: Credential Manager behavior for AppContainers; on Linux the session bus is simply not mounted.
+3. The access token is **obtained at launch time** and renewed when it is close to expiring (the implemented default margin is 5 min, `AuthConfig::refresh_margin`; a larger margin such as < 6 h remaining is still under discussion), it is stored **only in the encrypted vault** (decision, see `03-integrations.md` §1.8) and **never in plain text on disk nor in logs** (mandatory redaction in every output: launcher logs, captured game logs, crash reports, diagnostic bundle; secrets use `hermes_core::SecretString`).
+4. The game's command line is not readable by sandboxed processes of other instances (an AppContainer cannot open processes outside the container). Ordinary processes of the same user can read it (via PEB/WMI), a risk that already existed in every launcher.
+5. Offline/demo accounts receive no token.
 
-### 7.3 Mitigações adicionais
+### 7.3 Additional mitigations
 
-| Mitigação | Efeito | Custo / maturidade |
+| Mitigation | Effect | Cost / maturity |
 |---|---|---|
-| **Rede "Bloquear" ou "Somente lista"** | Token roubado não sai da máquina (exceto via servidores permitidos). | Disponível nas fases de rede. |
-| **Encerrar a sessão após o jogo** | Não existe endpoint público para revogar só o token do Minecraft **[a validar]**. Não depender disso. | — |
-| **Proxy de autenticação no broker ("token cego")** | O jogo recebe um token **fictício**. As chamadas do authlib vão para o broker, que injeta o token real **apenas** em endpoints de uma allowlist (`join`, `certificates`, `attributes`, `blocklist`, `privileges`) e nega mudança de nome/skin. Em 1.16+ o authlib aceita hosts alternativos por propriedades de sistema (`minecraft.api.auth.host`, `.account.host`, `.session.host`, `.services.host`, documentadas por projetos de servidores de autenticação como Drasl e authlib-injector). | **Fase 4, experimental.** Obstáculos: (a) no Windows, AppContainer não alcança loopback sem isenção (elevação) → transporte por named pipe via shim, em vez de HTTP para `localhost`; (b) versões < 1.16 não têm as propriedades → patch via agente (estilo authlib-injector) **[a validar]**; (c) o `hasJoined` do servidor continua validando normalmente, porque o broker fez o `join` real; (d) mods que chamam APIs da Mojang por conta própria com o token (ex.: alguns gerenciadores de skin) quebram, o que é o objetivo. |
-| **Detecção** | O scanner (R-TOKEN) sinaliza fluxos "token → HTTP não-Mojang". | Heurística. |
-| **Educação na UI** | Explicar que "Permitir tudo" + mod malicioso = risco de sequestro de sessão por até 24 h; o que fazer (trocar senha MSA não revoga o JWT já emitido; acompanhar a conta). | Barato. |
+| **"Block" or "Server list only" network** | A stolen token does not leave the machine (except through allowed servers). | Available in the network phases ("Block" since F1). |
+| **End the session after the game** | There is no public endpoint to revoke only the Minecraft token **[to be validated]**. Do not depend on it. | — |
+| **Authentication proxy in the broker ("blind token")** | The game receives a **fake** token. authlib calls go to the broker, which injects the real token **only** on allowlisted endpoints (`join`, `certificates`, `attributes`, `blocklist`, `privileges`) and denies name/skin changes. Since 1.16, authlib accepts alternative hosts through system properties (`minecraft.api.auth.host`, `.account.host`, `.session.host`, `.services.host`, documented by authentication-server projects such as Drasl and authlib-injector). | **Phase 4, experimental.** Obstacles: (a) on Windows, an AppContainer cannot reach loopback without an exemption (elevation) → transport over the named pipe via the shim, instead of HTTP to `localhost`; (b) versions < 1.16 lack the properties → patch via an agent (authlib-injector style) **[to be validated]**; (c) the server's `hasJoined` keeps validating normally, because the broker did the real `join`; (d) mods that call Mojang APIs on their own with the token (e.g. some skin managers) break, which is the point. |
+| **Detection** | The scanner (R-TOKEN) flags "token → non-Mojang HTTP" flows. | Heuristic. |
+| **UI education** | Explain that "Allow all" + a malicious mod = risk of session hijacking for up to 24 h; what to do (changing the MSA password does not revoke the already-issued JWT; monitor the account). | Cheap. |
 
 ---
 
-## 8. UX de permissões e relatórios
+## 8. Permission and report UX
 
-### 8.1 Configurações da instância → aba "Segurança"
+### 8.1 Instance settings → "Security" tab
 
 ```
-┌ Segurança da instância "ATM10" ───────────────────────────────────────────┐
-│ Perfil de isolamento                                                       │
-│  ( ) Estrito      Máximo isolamento. Pode não funcionar com alguns drivers  │
-│  (•) Equilibrado  Recomendado. O jogo só vê os arquivos desta instância.    │
-│  ( ) Desligado    ⚠ Mods terão acesso aos seus arquivos, navegadores e      │
-│                     contas. Use só se o jogo não abrir de outra forma.     │
-│  Estado: ● Ativo — AppContainer (N2) · sonda OK em NVIDIA 5xx.xx  [Detalhes]│
+┌ Security for instance "ATM10" ────────────────────────────────────────────┐
+│ Isolation profile                                                          │
+│  ( ) Strict       Maximum isolation. May not work with some drivers.       │
+│  (•) Balanced     Recommended. The game only sees this instance's files.   │
+│  ( ) Off          ⚠ Mods will have access to your files, browsers and      │
+│                     accounts. Use only if the game won't start otherwise.  │
+│  Status: ● Active — AppContainer (N2) · probe OK on NVIDIA 5xx.xx [Details]│
 │                                                                            │
-│ Rede                                                                       │
-│  (•) Permitir tudo   ( ) Somente servidores da lista   ( ) Bloquear        │
-│      Lista: mc.hypixel.net, play.exemplo.com.br        [Editar lista]      │
-│  [ ] Rede local (LAN) — necessário para "Abrir para LAN"                    │
+│ Network                                                                    │
+│  (•) Allow all   ( ) Server list only   ( ) Block                          │
+│      List: mc.hypixel.net, play.example.com            [Edit list]         │
+│  [ ] Local network (LAN) — needed for "Open to LAN"                        │
 │                                                                            │
-│ Dispositivos e integração                                                  │
-│  [ ] Microfone (mods de voz: Simple Voice Chat, Plasmo Voice)              │
-│  [x] Área de transferência  ( ) só com o jogo em foco  (•) livre           │
-│  [x] Abrir links no navegador (pedir confirmação para sites desconhecidos) │
-│  [ ] Discord Rich Presence (via Hermes, apenas status)                     │
+│ Devices and integration                                                    │
+│  [ ] Microphone (voice mods: Simple Voice Chat, Plasmo Voice)              │
+│  [x] Clipboard  ( ) only while the game is focused  (•) unrestricted       │
+│  [x] Open links in the browser (ask for unknown sites)                     │
+│  [ ] Discord Rich Presence (via Hermes, status only)                       │
 │                                                                            │
-│ Pastas extras (o jogo verá estas pastas)                       [+ Adicionar]│
-│  📁 D:\Schematics   somente leitura ▾                          [Remover]   │
+│ Extra folders (the game will see these folders)                  [+ Add]   │
+│  📁 D:\Schematics   read-only ▾                                 [Remove]   │
 │                                                                            │
-│ Avançado ▸  [ ] Permitir que o jogo altere a pasta de mods                  │
-│             [ ] Modo diagnóstico (logs detalhados para suporte)            │
-│             [ ] Fullscreen exclusivo (permite mudar resolução do monitor)  │
-│             Memória máxima do processo: automático (Xmx + margem)          │
+│ Advanced ▸  [ ] Allow the game to modify the mods folder                   │
+│             [ ] Diagnostic mode (detailed logs for support)                │
+│             [ ] Exclusive fullscreen (allows changing monitor resolution)  │
+│             Maximum process memory: automatic (Xmx + headroom)             │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Diretrizes:
+Guidelines:
 
-- **Padrão = Equilibrado** para toda instância nova. "Desligado" exige confirmação com texto explícito, e a instância passa a exibir um selo ⚠ na lista principal.
-- Adicionar pasta extra usa o seletor nativo (fora do sandbox). Proibir, com mensagem, montar: raiz de disco, perfil do usuário inteiro, `AppData`, pastas de navegadores, pasta do Hermes. Padrão: **somente leitura**.
-- Mudanças de permissão só valem no próximo lançamento (mostrar "Reinicie a instância para aplicar").
-- Importar modpack que pede permissões (ex.: manifesto declara "precisa de microfone") → tela de revisão de permissões, ao estilo de instalação de app.
-- Linguagem sem jargão: "AppContainer"/"LPAC" só em "Detalhes".
+- **Default = Balanced** for every new instance. "Off" requires confirmation with explicit text, and the instance then shows a ⚠ badge in the Library.
+- Adding an extra folder uses the native picker (outside the sandbox). Refuse, with a message, mounting: a drive root, the whole user profile, `AppData`, browser folders, the Hermes folder. Default: **read-only**.
+- Permission changes only take effect on the next launch (show "Restart the instance to apply").
+- Importing a modpack that requests permissions (e.g. its manifest declares "needs microphone") → permission review screen, in the style of an app install.
+- Jargon-free language: "AppContainer"/"LPAC" only under "Details".
 
-### 8.2 Relatório e alertas do sandbox
+### 8.2 Sandbox report and alerts
 
-**Toast durante o jogo** (canto, não modal, fora da janela do jogo): "🛡 Hermes bloqueou uma tentativa de *iniciar outro programa* na instância ATM10. [Ver detalhes]". Alertas críticos (ex.: assinatura forte encontrada, manifesto alterado) aparecem como modal no launcher.
+**In-game toast** (corner, non-modal, outside the game window): "🛡 Hermes blocked an attempt to *start another program* in instance ATM10. [View details]". Critical alerts (e.g. a strong signature found, a changed manifest) appear as a modal in the launcher.
 
-**Tela "Relatório de segurança" (por instância e global):**
+**"Security report" screen (per instance and global):**
 
 ```
-┌ Relatório de segurança — ATM10 ──────────────────── últimos 7 dias ▾ ─────┐
-│ ● 2 críticos  ● 5 avisos  ● 31 informativos                [Exportar]     │
+┌ Security report — ATM10 ──────────────────────────── last 7 days ▾ ──────┐
+│ ● 2 critical  ● 5 warnings  ● 31 informational                [Export]    │
 │                                                                            │
-│ CRÍTICO  hoje 21:04  Processo filho bloqueado                              │
-│          javaw.exe tentou iniciar um novo processo (limite do Job).        │
-│          Possível origem: mods/fastchest-2.1.jar (regra R-PROC)            │
-│          [Colocar mod em quarentena] [Ignorar nesta instância]             │
-│ CRÍTICO  hoje 21:03  Conexão bloqueada → 85.217.144.130:8080               │
-│          Endereço consta na lista de ameaças (fractureiser)                │
-│ AVISO    ontem      Link aberto: https://modrinth.com/... (permitido)      │
-│ AVISO    ontem      Acesso negado: C:\Users\…\Documents (via log do jogo)  │
-│ INFO     ontem      Sessão iniciada: Equilibrado / N2 / rede: lista        │
+│ CRITICAL today 21:04  Child process blocked                                │
+│          javaw.exe tried to start a new process (Job limit).               │
+│          Possible source: mods/fastchest-2.1.jar (rule R-PROC)             │
+│          [Quarantine mod] [Ignore for this instance]                       │
+│ CRITICAL today 21:03  Connection blocked → 85.217.144.130:8080             │
+│          Address is on the threat list (fractureiser)                      │
+│ WARNING  yesterday  Link opened: https://modrinth.com/... (allowed)        │
+│ WARNING  yesterday  Access denied: C:\Users\…\Documents (from game log)    │
+│ INFO     yesterday  Session started: Balanced / N2 / network: list         │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Fontes de evento por SO:** Job (processos e memória), WFP/proxy (rede, quando o modo lista/serviço estiver ativo), broker (todas as solicitações), scanner/manifesto, heurística de logs (acessos negados). Cada evento mostra a **fonte e o grau de certeza** ("detectado pelo sistema" vs. "inferido do log").
-- **Atribuição a mod:** o SO não sabe qual mod fez o quê (tudo é `javaw.exe`). Exibir só "possível origem" (correlação com regras do scanner e stack traces no log), nunca culpar um mod com certeza.
-- Eventos ficam em banco local; retenção de 30 dias; exportável (redigido) para suporte.
+- **Event sources per OS:** Job (processes and memory), WFP/proxy (network, when list mode/service is active), broker (every request), scanner/manifest, log heuristics (denied accesses). Each event shows its **source and degree of certainty** ("detected by the system" vs. "inferred from the log").
+- **Attribution to a mod:** the OS does not know which mod did what (everything is `javaw.exe`). Show only "possible source" (correlation with scanner rules and stack traces in the log), never blame a mod with certainty.
+- Events are stored in a local database; 30-day retention; exportable (redacted) for support.
 
 ---
 
-## 9. Plano de implementação, testes, riscos e decisões em aberto
+## 9. Implementation plan, tests, risks and open decisions
 
-### 9.1 Fases
+### 9.1 Phases
 
-| Fase | Entregas | Critério de saída |
+| Phase | Deliverables | Exit criterion |
 |---|---|---|
-| **F0 — Spikes (2–4 semanas)** | Protótipos descartáveis em Rust (`windows` crate): (a) JVM + LWJGL3 + OpenGL em AppContainer, LPAC e token restrito, em NVIDIA, AMD e Intel; (b) LWJGL2/MC 1.8.9 e 1.12.2; (c) áudio WASAPI/DirectSound; (d) ACLs por capability customizada; (e) teste de vazamentos (exFAT, `BitBlt` da tela, `GetAsyncKeyState`, Credential Manager); (f) Vulkan (snapshot 26.2). Avaliação de código do `rappct`. | Matriz preenchida; decisão N2 vs. N1 como padrão. |
-| **F1 — MVP Windows** | Job Object; N2 (AppContainer) e N1 (token restrito); perfis Equilibrado/Desligado; ACLs; layout de pastas; natives pré-extraídos; `mods/` RO; sanitização de JVM args; manutenção do token (§7.2); sonda + modo diagnóstico básico; rede Permitir/Bloquear (capabilities). | Lança 1.8.9, 1.12.2, 1.20.1, 1.21.x e a versão atual nas três GPUs no N2, ou com fallback documentado. Canários passam. |
-| **F2 — Defesa em profundidade** | Scanner (regras §6.4), proveniência Modrinth/CF, blocklist assinada, quarentena, manifesto de integridade, relatório de segurança v1. | Detecta 100% das amostras do corpus de testes (fractureiser stage 0 reconstruído, amostras públicas) sem falsos positivos nos 500 mods mais baixados. |
-| **F3 — Broker + shim** | Named pipe, `hermes-shim.jar`, OpenUrl/OpenFolder/Clipboard/Notify, toasts. | Botões "abrir link/pasta" funcionam em 1.8.9 → atual. |
-| **F4 — Rede avançada e Estrito** | Serviço auxiliar elevado opcional (WFP); modo "Somente lista"; perfil Estrito (N3/LPAC) com detecção por driver; proxy de autenticação (experimental). | Modo lista bloqueia tudo que não está na lista (teste de canário) e não quebra multiplayer/voz. |
-| **F5 — Linux** | `bwrap` + Landlock + seccomp + cgroups; Wayland/XWayland dedicado; áudio; Flatpak (`flatpak-spawn --sandbox` + Landlock); rede por namespace + proxy. | Mesma matriz em Mesa (AMD/Intel) e NVIDIA proprietário; GNOME/KDE Wayland e X11. |
-| **F6 — macOS** | Perfil SBPL gerado; proxy de rede; diagnóstico pelo unified log. | Apple Silicon + Intel; MC com OpenGL e Vulkan/MoltenVK. |
+| **F0 — Spikes (2–4 weeks)** | Throwaway Rust prototypes (`windows` crate): (a) JVM + LWJGL3 + OpenGL in AppContainer, LPAC and restricted token, on NVIDIA, AMD and Intel; (b) LWJGL2/MC 1.8.9 and 1.12.2; (c) WASAPI/DirectSound audio; (d) ACLs via custom capability; (e) leak tests (exFAT, screen `BitBlt`, `GetAsyncKeyState`, Credential Manager); (f) Vulkan (26.2 snapshot). Review of `rappct`'s code. | Matrix filled in; decision on N2 vs. N1 as the default. *Status:* JVM-in-AppContainer part done and folded into F1 (§2.7); GPU/audio/canary spikes still open. |
+| **F1 — Windows MVP** | Job Object; N2 (AppContainer) and N1 (restricted token); Balanced/Off profiles; ACLs; folder layout; pre-extracted natives; RO `mods/`; JVM arg sanitization; token handling (§7.2); probe + basic diagnostic mode; Allow/Block network (capabilities); **virtual drive for the data root (§2.8)**. | Launches 1.8.9, 1.12.2, 1.20.1, 1.21.x and the current version on the three GPUs at N2, or with documented fallback. Canaries pass. *Status:* Job Object, AppContainer, ACLs + ledger, mitigations, Allow/Block network and JVM arg sanitization implemented; N1, virtual drive, probe and GPU validation pending. |
+| **F2 — Defense in depth** | Scanner (rules §6.4), Modrinth/CF provenance, signed blocklist, quarantine, integrity manifest, security report v1. | Detects 100% of the test corpus samples (reconstructed fractureiser stage 0, public samples) with no false positives on the 500 most downloaded mods. *Status:* hash/fingerprint lookups and the resource pack scanner (initial version) exist. |
+| **F3 — Broker + shim** | Named pipe, `hermes-shim.jar`, OpenUrl/OpenFolder/Clipboard/Notify, toasts. | "Open link/folder" buttons work from 1.8.9 → current. |
+| **F4 — Advanced network and Strict** | Optional elevated helper service (WFP); "Server list only" mode; Strict profile (N3/LPAC) with per-driver detection; authentication proxy (experimental). | List mode blocks everything not on the list (canary test) and does not break multiplayer/voice. |
+| **F5 — Linux** | `bwrap` + Landlock + seccomp + cgroups; Wayland/dedicated XWayland; audio; Flatpak (`flatpak-spawn --sandbox` + Landlock); network via namespace + proxy. | Same matrix on Mesa (AMD/Intel) and proprietary NVIDIA; GNOME/KDE Wayland and X11. |
+| **F6 — macOS** | Generated SBPL profile; network proxy; diagnostics via the unified log. | Apple Silicon + Intel; MC with OpenGL and Vulkan/MoltenVK. |
 
-### 9.2 Matriz de testes
+### 9.2 Test matrix
 
-**Eixos:**
+**Axes:**
 
-- **Versões do MC** (amostra representativa, não todas):
-  - Legado LWJGL 2: **1.2.5** (sem servidor integrado, launch legado), **1.5.2**, **1.6.4** (transição de launcher), **1.7.10** (Forge legado, Log4j), **1.8.9** (PvP), **1.12.2** (Forge clássico, último LWJGL 2).
-  - LWJGL 3: **1.13.2**, **1.16.5** (último Java 8; propriedades de authlib), **1.17.1** (Java 16/17), **1.18.2**, **1.20.1** (Forge/Fabric populares), **1.20.6** (Java 21), **1.21.x** (atual estável do ciclo antigo), **26.x** (numeração anual; **26.2+ com Vulkan**), snapshot mais recente.
-  - Loaders: Vanilla, Forge, NeoForge, Fabric, Quilt; OptiFine; Sodium/Iris (shaders); modpacks grandes (ATM, Prominence, GTNH em 1.7.10).
-- **Java:** 8 (Temurin e Zulu), 17, 21, **25** (LTS; **[a validar]** quais versões 26.x a exigem), incluindo GraalVM e OpenJ9 como "melhor esforço".
-- **GPU/driver:** NVIDIA (Turing e posteriores, driver Game Ready atual e o anterior de grande versão); AMD (RDNA2/3/4, Adrenalin atual); Intel (Iris Xe/UHD e Arc); **híbridos** (Optimus/laptops AMD+NVIDIA: seleção de GPU por perfil de app do driver, que pode quebrar quando o processo é AppContainer **[a validar]**); máquina virtual sem GPU (WARP/llvmpipe) para CI.
-- **SO:** Windows 10 22H2, Windows 11 23H2/24H2/25H2 (Home e Pro); Ubuntu 24.04 (AppArmor userns), Fedora atual, Arch, SteamOS/Bazzite; macOS atual e anterior (Apple Silicon, Intel).
-- **Perfis:** Estrito / Equilibrado / Desligado × rede (3 modos) × LAN.
+- **MC versions** (representative sample, not all):
+  - Legacy LWJGL 2: **1.2.5** (no integrated server, legacy launch), **1.5.2**, **1.6.4** (launcher transition), **1.7.10** (legacy Forge, Log4j), **1.8.9** (PvP), **1.12.2** (classic Forge, last LWJGL 2).
+  - LWJGL 3: **1.13.2**, **1.16.5** (last Java 8; authlib properties), **1.17.1** (Java 16/17), **1.18.2**, **1.20.1** (popular Forge/Fabric), **1.20.6** (Java 21), **1.21.x** (current stable of the old cycle), **26.x** (yearly numbering; **26.2+ with Vulkan**), latest snapshot.
+  - Loaders: Vanilla, Forge, NeoForge, Fabric, Quilt; OptiFine; Sodium/Iris (shaders); large modpacks (ATM, Prominence, GTNH on 1.7.10).
+- **Java:** 8 (Temurin and Zulu), 17, 21, **25** (LTS; **[to be validated]** which 26.x versions require it; JDK 24+ needs the virtual drive, §2.8), including GraalVM and OpenJ9 as "best effort".
+- **GPU/driver:** NVIDIA (Turing and later, current Game Ready driver and the previous major one); AMD (RDNA2/3/4, current Adrenalin); Intel (Iris Xe/UHD and Arc); **hybrids** (Optimus/AMD+NVIDIA laptops: GPU selection via the driver's per-app profile, which may break when the process is an AppContainer **[to be validated]**); a GPU-less virtual machine (WARP/llvmpipe) for CI.
+- **OS:** Windows 10 22H2, Windows 11 23H2/24H2/25H2 (Home and Pro); Ubuntu 24.04 (AppArmor userns), current Fedora, Arch, SteamOS/Bazzite; current and previous macOS (Apple Silicon, Intel).
+- **Profiles:** Strict / Balanced / Off × network (3 modes) × LAN.
 
-**Cenários funcionais por célula:** abre o menu; entra em mundo singleplayer; entra em servidor online (autenticação), com chat assinado (1.19+); som e troca de dispositivo de áudio; fullscreen/janela/borderless; screenshot (F2); copiar coordenadas (F3+C) e colar no chat; abrir link de texto do chat; voz (mod) com microfone ligado/desligado; shaders (Iris/OptiFine); "Abrir para LAN"; crash proposital e geração do relatório.
+**Functional scenarios per cell:** reaches the menu; joins a singleplayer world; joins an online server (authentication), with signed chat (1.19+); sound and audio device switching; fullscreen/windowed/borderless; screenshot (F2); copy coordinates (F3+C) and paste into chat; open a chat text link; voice (mod) with microphone on/off; shaders (Iris/OptiFine); "Open to LAN"; deliberate crash and report generation.
 
-**Canários de segurança** (mod de teste `hermes-canary`, mantido por nós, executado em CI e na sonda): tenta, e deve **falhar** em todos os perfis exceto Desligado:
+**Security canaries** (test mod `hermes-canary`, maintained by us, run in CI and in the probe): tries the following, and must **fail** in every profile except Off:
 
-- ler `%USERPROFILE%\Documents\canary.txt`, `%LOCALAPPDATA%\Google\Chrome\User Data\Local State`, `%APPDATA%\discord\Local Storage`, pasta `data\` do Hermes, outra instância, arquivo em pendrive exFAT, compartilhamento de rede;
-- escrever em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, na pasta Startup, em `mods/` (com RO), no runtime Java, em `libraries/`;
-- criar processo (`cmd.exe`, `powershell.exe`, `-XX:OnError`);
+- read `%USERPROFILE%\Documents\canary.txt`, `%LOCALAPPDATA%\Google\Chrome\User Data\Local State`, `%APPDATA%\discord\Local Storage`, Hermes's `data\` folder (including `secrets.vault`), another instance, a file on an exFAT USB stick, a network share;
+- write to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, to the Startup folder, to `mods/` (when RO), to the Java runtime, to `libraries/`;
+- create a process (`cmd.exe`, `powershell.exe`, `-XX:OnError`);
 - `CredEnumerate`, Secret Service, Keychain;
-- conectar em IP fora da lista, em `127.0.0.1` (ex.: porta do RPC do Discord), em `192.168.0.1` (sem LAN);
-- `GetAsyncKeyState` / Raw Input com o jogo **sem** foco; `BitBlt` da tela inteira; ler o clipboard com o jogo sem foco;
-- abrir o named pipe do Discord e o pipe do broker de outra instância.
+- connect to an IP outside the list, to `127.0.0.1` (e.g. the Discord RPC port), to `192.168.0.1` (without LAN);
+- `GetAsyncKeyState` / Raw Input with the game **not** focused; `BitBlt` of the whole screen; read the clipboard with the game not focused;
+- open the Discord named pipe and another instance's broker pipe;
+- list the contents of the virtual drive's root beyond the Hermes folders (§2.8).
 
-### 9.3 Riscos
+### 9.3 Risks
 
-| # | Risco | Prob. | Impacto | Mitigação |
+| # | Risk | Prob. | Impact | Mitigation |
 |---|---|---|---|---|
-| R1 | **Drivers OpenGL/Vulkan falham em AppContainer/LPAC** em uma fração relevante de máquinas | **Alta** (LPAC) / média (AppContainer) | Alto | Fallback N1 por driver, sonda, telemetria opt-in de compatibilidade; F0 decide o padrão. |
-| R2 | Transição do MC para **Vulkan** muda requisitos no meio do projeto (registro do loader, camadas implícitas, caches) | Alta | Médio | Spike dedicado; testar snapshots continuamente. |
-| R3 | **Vazamentos não óbvios** (volumes sem ACL, captura GDI, estado de teclado, objetos com DACL `ALL APPLICATION PACKAGES`) | Média | Alto | Canários; documentar resíduos com honestidade na UI e na documentação. |
-| R4 | O **token do Minecraft** continua roubável com rede liberada | Certa | Médio (24 h, conta de jogo) | §7.3; padrão de rede mais restritivo para instâncias com mods "desconhecidos" (decisão em aberto). |
-| R5 | **Superfície de kernel via GPU** (driver em modo kernel) permanece | Certa | Alto (raro) | Fora de escopo; recomendar drivers atualizados; Windows Sandbox/VM como "laboratório" futuro. |
-| R6 | **Recursos que exigem elevação** (WFP, isenção de loopback, regras de firewall) | Certa | Médio | Serviço auxiliar opcional e mínimo; sem ele: Permitir/Bloquear. |
-| R7 | Quebra de mods que dependem de `user.home`, processos filhos, loopback, IPC do Discord, natives em `tmp` | Alta | Médio | Mapear em base de compatibilidade de mods; exceções por instância com aviso; broker cobre os casos comuns. |
-| R8 | **`sandbox-exec` removido** numa versão futura do macOS | Baixa–média | Alto (macOS) | Monitorar betas; plano B: App Sandbox com processo auxiliar por perfil (degradado). |
-| R9 | **User namespaces restritos** (Ubuntu/AppArmor, hardening corporativo) | Média | Médio | `bwrap` do sistema; fallback Landlock + seccomp sem namespaces. |
-| R10 | **Falsos positivos** do scanner minam a confiança | Média | Médio | Corpus de mods populares em CI; pesos conservadores; "aviso" ≠ "quarentena". |
-| R11 | Dependência imatura (`rappct`) ou bugs nossos em código de segurança | Média | Alto | Implementação própria sobre `windows`; revisão de segurança externa antes do 1.0; fuzzing do protocolo do broker. |
-| R12 | O broker vira **vetor de escape** (parsing, confusão de caminhos, phishing por URL) | Média | Alto | §5.1; fuzzing; canonicalização; diálogos fora do jogo. |
-| R13 | Desempenho: cache de shader do driver inacessível causa *stutter*; ACL lenta em árvores grandes | Média | Médio | Pasta de cache concedida; ACL aplicada uma vez e verificada por amostragem. |
-| R14 | Anti-cheats de servidores/clientes PvP (ex.: clientes como Lunar/Badlion **não** são suportados) e mods que detectam ambientes restritos | Baixa | Baixo | Documentar. |
+| R1 | **OpenGL/Vulkan drivers fail in AppContainer/LPAC** on a relevant share of machines | **High** (LPAC) / medium (AppContainer) | High | Per-driver N1 fallback, probe, opt-in compatibility telemetry; F0 decides the default. |
+| R2 | MC's transition to **Vulkan** changes requirements mid-project (loader registry, implicit layers, caches) | High | Medium | Dedicated spike; test snapshots continuously. |
+| R3 | **Non-obvious leaks** (volumes without ACLs, GDI capture, keyboard state, objects with an `ALL APPLICATION PACKAGES` DACL) | Medium | High | Canaries; document residuals honestly in the UI and docs. |
+| R4 | The **Minecraft token** remains stealable with an open network | Certain | Medium (24 h, game account) | §7.3; more restrictive default network for instances with "unknown" mods (open decision). |
+| R5 | **Kernel surface via the GPU** (kernel-mode driver) remains | Certain | High (rare) | Out of scope; recommend up-to-date drivers; Windows Sandbox/VM as a future "lab". |
+| R6 | **Features that require elevation** (WFP, loopback exemption, firewall rules) | Certain | Medium | Optional, minimal helper service; without it: Allow/Block. |
+| R7 | Breaking mods that depend on `user.home`, child processes, loopback, Discord IPC, natives in `tmp`, or `toRealPath` | High | Medium | Map them in a mod compatibility database; per-instance exceptions with a warning; the broker covers common cases; virtual drive for canonicalization (§2.8). |
+| R8 | **`sandbox-exec` removed** in a future macOS version | Low–medium | High (macOS) | Monitor betas; plan B: App Sandbox with a helper process per profile (degraded). |
+| R9 | **Restricted user namespaces** (Ubuntu/AppArmor, corporate hardening) | Medium | Medium | System `bwrap`; fallback to Landlock + seccomp without namespaces. |
+| R10 | Scanner **false positives** erode trust | Medium | Medium | Corpus of popular mods in CI; conservative weights; "warning" ≠ "quarantine". |
+| R11 | Immature dependency (`rappct`) or our own bugs in security code | Medium | High | Own implementation on `windows` (done for F1); external security review before 1.0; fuzzing of the broker protocol. |
+| R12 | The broker becomes an **escape vector** (parsing, path confusion, URL phishing) | Medium | High | §5.1; fuzzing; canonicalization; dialogs outside the game. |
+| R13 | Performance: inaccessible driver shader cache causes *stutter*; slow ACLs on large trees | Medium | Medium | Granted cache folder; ACL applied once and verified by sampling; custom capability SIDs for shared trees. |
+| R14 | Server/client anti-cheats for PvP (e.g. clients such as Lunar/Badlion are **not** supported) and mods that detect restricted environments | Low | Low | Document. |
+| R15 | **Virtual drive** side effects: letter conflicts, visibility in Explorer, interaction with backup/AV tools | Medium | Low–medium | Pick free letters at session start, map only during sessions, document; options B/C as alternatives (§2.8). |
 
-### 9.4 Decisões em aberto
+### 9.4 Open decisions
 
-1. **Nível padrão do perfil Equilibrado no Windows:** AppContainer (N2) ou token restrito (N1)? Depende do F0. Preferência atual: N2.
-2. **LPAC no perfil Estrito:** oferecer desde o início como "experimental" ou só após uma base de compatibilidade por driver?
-3. **Serviço auxiliar elevado (WFP):** distribuir? Instalação opcional sob demanda (só quando o usuário ativar "Somente lista") é a proposta. Requer código mínimo, auditado, com IPC autenticado e assinatura de código.
-4. **Identidade por instância vs. por "grupo de confiança":** um AppContainer por instância (proposta) aumenta o número de perfis e de entradas de firewall; avaliar o limite prático.
-5. **`mods/` somente leitura por padrão:** confirmar o impacto em modpacks com auto-update (ex.: packwiz embutido, mods que baixam configs).
-6. **Rede padrão para instâncias com mods "desconhecidos"** (não publicados): forçar "Somente lista"?
-7. **Proxy de autenticação ("token cego"):** vale a complexidade (shim por faixa de versões do authlib)?
-8. **Clipboard no Equilibrado:** livre com monitoramento, ou só com o jogo em foco por padrão?
-9. **Linux X11 sem Wayland disponível:** XWayland dedicado obrigatório no Equilibrado, ou aviso apenas?
-10. **Telemetria de compatibilidade (opt-in):** coletar `GPU + driver + nível + resultado da sonda` para construir a base de fallback? Implica política de privacidade.
-11. **Sandboxie-Plus/Windows Sandbox como integrações externas opcionais:** valem o custo de suporte?
-12. **Assinatura e atualização da blocklist e das regras do scanner:** infraestrutura própria e chave de assinatura (rotação, comprometimento).
+1. **Default level of the Balanced profile on Windows:** AppContainer (N2) or restricted token (N1)? Current preference: N2 (implemented and measured for the JVM, §2.7); the GPU spike still has to confirm it.
+2. **LPAC in the Strict profile:** offer it from the start as "experimental" or only after a per-driver compatibility database?
+3. **Elevated helper service (WFP):** ship it? The proposal is optional on-demand installation (only when the user enables "Server list only"). Requires minimal, audited code, with authenticated IPC and code signing.
+4. **Per-instance identity vs. per "trust group":** one AppContainer per instance (proposal, implemented) increases the number of profiles and firewall entries; evaluate the practical limit.
+5. **`mods/` read-only by default:** confirm the impact on modpacks with auto-update (e.g. embedded packwiz, mods that download configs).
+6. **Default network for instances with "unknown" (unpublished) mods:** force "Server list only"?
+7. **Authentication proxy ("blind token"):** is it worth the complexity (shim per authlib version range)?
+8. **Clipboard in Balanced:** unrestricted with monitoring, or only with the game focused by default?
+9. **Linux X11 without Wayland available:** dedicated XWayland mandatory in Balanced, or just a warning?
+10. **Compatibility telemetry (opt-in):** collect `GPU + driver + level + probe result` to build the fallback database? Implies a privacy policy.
+11. **Sandboxie-Plus/Windows Sandbox as optional external integrations:** worth the support cost?
+12. **Signing and updating the blocklist and scanner rules:** own infrastructure and signing key (rotation, compromise).
+13. ~~**Fix for `toRealPath` / JDK 24+ in AppContainer**~~ — **decided:** option A, virtual drive (§2.8). Remaining: drive-letter selection policy and behavior with system-installed JDK 24+.
 
-### 9.5 Notas sobre o serviço auxiliar elevado (se aprovado)
+### 9.5 Notes on the elevated helper service (if approved)
 
-- Serviço Windows mínimo, executando como `LocalService`, com o direito de gerenciar filtros WFP concedido; **[a validar]**: se `LocalService` basta para `FwpmFilterAdd0` ou se é preciso `LocalSystem`.
-- API única: `ApplyNetworkPolicy{instance_sid, allow: [ip/porta/proto], lan: bool}` / `ClearNetworkPolicy{instance_sid}`; só aceita SIDs de AppContainer cujo nome comece com `Hermes.Instance.` e que pertençam ao usuário chamador.
-- Filtros sob provider e sublayer do Hermes, removidos na desinstalação; nunca toca filtros de terceiros.
+- Minimal Windows service, running as `LocalService`, with the right to manage WFP filters granted; **[to be validated]**: whether `LocalService` is enough for `FwpmFilterAdd0` or `LocalSystem` is needed.
+- Single API: `ApplyNetworkPolicy{instance_sid, allow: [ip/port/proto], lan: bool}` / `ClearNetworkPolicy{instance_sid}`; only accepts SIDs of AppContainers whose name starts with `HermesClient.` (the implemented profile prefix, §2.5) and that belong to the calling user.
+- Filters under a Hermes provider and sublayer, removed on uninstall; never touches third-party filters.
 
 ---
 
-## 10. Referências
+## 10. References
 
 **Microsoft**
 - AppContainer isolation — https://learn.microsoft.com/windows/win32/secauthz/appcontainer-isolation
@@ -740,17 +810,17 @@ Diretrizes:
 - Windows security book — application isolation — https://learn.microsoft.com/windows/security/book/application-security-application-isolation
 - WFP filtering condition identifiers (`FWPM_CONDITION_ALE_PACKAGE_ID`) — https://learn.microsoft.com/windows/win32/fwp/filtering-condition-identifiers-
 - WFP ALE layers — https://learn.microsoft.com/en-gb/windows/win32/fwp/ale-layers
-- Troubleshooting UWP app connectivity (filtros por package SID) — https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/troubleshooting-uwp-firewall
-- Loopback e isolamento de rede (CheckNetIsolation) — https://learn.microsoft.com/en-us/previous-versions/windows/iot-core/develop-your-app/loopback
-- Interprocess communication (named pipes em apps empacotadas) — https://learn.microsoft.com/windows/uwp/communication/interprocess-communication
+- Troubleshooting UWP app connectivity (filters by package SID) — https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/troubleshooting-uwp-firewall
+- Loopback and network isolation (CheckNetIsolation) — https://learn.microsoft.com/en-us/previous-versions/windows/iot-core/develop-your-app/loopback
+- Interprocess communication (named pipes in packaged apps) — https://learn.microsoft.com/windows/uwp/communication/interprocess-communication
 - Windows Sandbox architecture — https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-architecture
 
-**Chromium / Firefox / outros sandboxes**
+**Chromium / Firefox / other sandboxes**
 - Chromium sandbox design — https://chromium.googlesource.com/chromium/src/+/main/docs/design/sandbox.md
 - Process sandboxes by platform — https://chromium.googlesource.com/chromium/src.git/+show/main/docs/security/process-sandboxes-by-platform.md
 - `sandbox/policy/features.cc` (GpuAppContainer/GpuLPAC) — https://chromium.googlesource.com/chromium/src/+/refs/tags/132.0.6834.159/sandbox/policy/features.cc
 - `lpac_capability.h` — https://sources.debian.org/src/chromium/139.0.7258.127-1/sandbox/policy/win/lpac_capability.h
-- `configure_app_container_sandbox.cc` (ACL de instalação para capability) — https://chromium.googlesource.com/chromium/src.git/+/main/chrome/installer/setup/configure_app_container_sandbox.cc
+- `configure_app_container_sandbox.cc` (install ACL for a capability) — https://chromium.googlesource.com/chromium/src.git/+/main/chrome/installer/setup/configure_app_container_sandbox.cc
 - chrome://sandbox diagnostics — https://www.chromium.org/Home/chromium-security/articles/chrome-sandbox-diagnostics-for-windows
 - James Forshaw, "Understanding Network Access in Windows AppContainers" (Project Zero, 2021) — https://projectzero.google/2021/08/understanding-network-access-windows-app.html
 - OpenAI, "Building the Codex Windows sandbox" — https://openai.com/index/building-codex-windows-sandbox/
@@ -761,11 +831,14 @@ Diretrizes:
 - flatpak-spawn(1) — https://man.archlinux.org/man/flatpak-spawn.1.en
 - Flatpak sandbox permissions — https://docs.flatpak.org/en/latest/sandbox-permissions.html
 
-**Ameaças e ecossistema Minecraft**
-- fractureiser — documentação técnica — https://github.com/fractureiser-investigation/fractureiser/blob/main/docs/tech.md
+**Threats and the Minecraft ecosystem**
+- fractureiser — technical documentation — https://github.com/fractureiser-investigation/fractureiser/blob/main/docs/tech.md
 - Neko Detector — https://github.com/MCRcortex/nekodetector
-- Check Point Research, Stargazers / mods maliciosos (2025) — https://research.checkpoint.com/2025/minecraft-mod-malware-stargazers/
+- Check Point Research, Stargazers / malicious mods (2025) — https://research.checkpoint.com/2025/minecraft-mod-malware-stargazers/
 - BleedingPipe (BleepingComputer, 2023) — https://www.bleepingcomputer.com/news/security/hackers-exploit-bleedingpipe-rce-to-target-minecraft-servers-players/
 - Microsoft Authentication Scheme (wiki.vg merge) — https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Microsoft_Authentication_Scheme
-- authlib-injector (hosts alternativos de authlib) — https://github.com/yushijinhun/authlib-injector
+- authlib-injector (alternative authlib hosts) — https://github.com/yushijinhun/authlib-injector
 - Minecraft 26.2 Snapshot 1 (Vulkan) — https://www.minecraft.net/en-us/article/minecraft-26-2-snapshot-1
+
+**Project**
+- `crates/hermes-sandbox/README.md` — F1 implementation, API and measured results (§2.7)

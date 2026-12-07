@@ -1,6 +1,6 @@
 //! Feed The Beast (FTB) — **experimental, read-only** client.
 //!
-//! Policy (decision D11, `docs/03-integracoes.md` §5.4): until FTB grants written authorization,
+//! Policy (decision D11, `docs/03-integrations.md` §5.4): until FTB grants written authorization,
 //! Hermes only lists/shows FTB packs and imports instances created by the FTB App. This module
 //! deliberately exposes no version manifest or download API.
 //!

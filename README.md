@@ -104,13 +104,13 @@ A Cargo workspace with small crates and strict dependency boundaries. Only `herm
 | [`hermes-theme`](crates/hermes-theme) | Theme model, built-in themes, user themes and WCAG contrast checks |
 | [`hermes-app`](crates/hermes-app) | The GPUI desktop app (gpui-component), Fluent i18n, custom title bar |
 
-Design documents (currently in Portuguese, English translation in progress):
+Design documents:
 
-- [`docs/00-visao-geral.md`](docs/00-visao-geral.md): product overview and screen map
-- [`docs/01-arquitetura.md`](docs/01-arquitetura.md): architecture and launch pipeline
+- [`docs/00-overview.md`](docs/00-overview.md): product overview and screen map
+- [`docs/01-architecture.md`](docs/01-architecture.md): architecture and launch pipeline
 - [`docs/02-sandbox.md`](docs/02-sandbox.md): threat model and sandbox design
-- [`docs/03-integracoes.md`](docs/03-integracoes.md): Microsoft auth, Mojang metadata, loaders and content platforms
-- [`docs/04-java-e-instancias.md`](docs/04-java-e-instancias.md): Java, instances, servers and keybinds
+- [`docs/03-integrations.md`](docs/03-integrations.md): Microsoft auth, Mojang metadata, loaders and content platforms
+- [`docs/04-java-and-instances.md`](docs/04-java-and-instances.md): Java, instances, servers and keybinds
 - [`docs/05-design-system.md`](docs/05-design-system.md): design tokens, themes and components
 
 ## Roadmap

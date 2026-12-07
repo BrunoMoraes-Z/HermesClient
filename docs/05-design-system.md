@@ -1,131 +1,141 @@
 # Hermes Client — Design system
 
-Fonte da verdade visual: `HermesClient.pen` (variáveis + componentes). Este documento descreve as regras para a
-implementação em GPUI (crate `hermes-theme` + componentes em `hermes-app`).
+Visual source of truth: `HermesClient.pen` (variables + components). This document describes the rules for the
+GPUI implementation (crate `hermes-theme` + components in `hermes-app`, built on gpui-component 0.13 through
+`gpui-kit`; see `01-architecture.md` §3).
 
-## 1. Princípios
+## 1. Principles
 
-1. **Funcional antes de decorativo.** Sem gradientes, sombras ou ilustrações sem significado. Cor indica estado.
-2. **Estado sempre visível.** Rodando, instalando, desatualizado, inseguro: cada estado tem ícone, cor e texto.
-   Cor nunca é o único sinal.
-3. **Contexto preservado.** Ações que levam a outra tela carregam o contexto, por exemplo "Buscar conteúdo" a
-   partir de uma instância trava versão e loader no Descobrir.
-4. **Ação destrutiva é reversível ou confirmada.** Remover mod vai para a lixeira da instância (desfazer por 10
-   s). Desligar o sandbox exige confirmação explícita.
-5. **Grades niveladas.** Todo item de grade (cards, tiles, temas) tem altura fixa definida no componente. Texto longo é truncado, nunca empurra a altura. Em GPUI, isso é altura explícita no elemento, não "hug content".
-6. **Densidade de ferramenta.** Listas e tabelas compactas, com texto de 13 px como base, como num app de
-   desktop e não numa landing page.
+1. **Functional before decorative.** No gradients, shadows or illustrations without meaning. Color signals state.
+2. **State is always visible.** Running, installing, outdated, unsafe: every state has an icon, a color and text.
+   Color is never the only signal.
+3. **Context is preserved.** Actions that lead to another screen carry the context; for example, "Browse content"
+   from an instance locks the game version and loader in Discover.
+4. **Destructive actions are reversible or confirmed.** Removing a mod moves it to the instance trash (undo for 10
+   s). Turning the sandbox Off requires explicit confirmation.
+5. **Level grids.** Every grid item (cards, tiles, themes) has a fixed height defined in the component. Long text is
+   truncated and never pushes the height. In GPUI, that is an explicit height on the element, not "hug content".
+6. **Tool density.** Compact lists and tables, with 13 px text as the base, as in a desktop app and not a landing
+   page.
+7. **Every string is localized.** No user-facing text is hard-coded: it comes from Fluent (`en-US` default and
+   fallback, `pt-BR`), so layouts must tolerate longer translations (truncation with a tooltip, never clipping a
+   control). Numbers, dates and durations follow the locale (`10,532 h` vs `10.532 h`).
 
 ## 2. Tokens
 
-Todos os componentes usam **apenas tokens**, nunca cores literais. Exceções: artes de instância e skins.
+All components use **only tokens**, never literal colors. Exceptions: instance art and skins.
 
-| Token | Uso | Hermes (padrão) |
+| Token | Use | Hermes (default) |
 |---|---|---|
-| `bg` | Fundo da janela/conteúdo | `#0E1217` |
-| `rail` | Barra de navegação lateral, console | `#0A0D11` |
-| `surface` | Cards, tabelas, painéis | `#151A21` |
-| `surface2` | Hover, botões secundários, chips | `#1B222B` |
-| `surface3` | Selecionado em segmentos, trilhos | `#232B36` |
-| `border` / `borderStrong` | Divisores / bordas de modal e foco suave | `#252D38` / `#334050` |
-| `text` / `muted` / `subtle` | Texto primário / secundário / terciário | `#E5E9EF` / `#98A3B3` / `#677385` |
-| `accent` / `accentHover` / `accentSoft` / `accentFg` | Ação primária, seleção | `#4F8CFF` / `#6A9EFF` / 12% / `#FFFFFF` |
-| `success`/`warning`/`danger` (+ `Soft`) | Estados semânticos | `#3DBE7E` / `#E8A93A` / `#F0605D` |
-| `overlay` | Scrim de modais | `#05070ACC` |
+| `bg` | Window/content background | `#0E1217` |
+| `rail` | Side navigation bar, console | `#0A0D11` |
+| `surface` | Cards, tables, panels | `#151A21` |
+| `surface2` | Hover, secondary buttons, chips, title bar caption-button hover | `#1B222B` |
+| `surface3` | Selected segment, tracks | `#232B36` |
+| `border` / `borderStrong` | Dividers / modal borders and soft focus | `#252D38` / `#334050` |
+| `text` / `muted` / `subtle` | Primary / secondary / tertiary text | `#E5E9EF` / `#98A3B3` / `#677385` |
+| `accent` / `accentHover` / `accentSoft` / `accentFg` | Primary action, selection | `#4F8CFF` / `#6A9EFF` / 12% / `#FFFFFF` |
+| `success`/`warning`/`danger` (+ `Soft`) | Semantic states (`danger` is also the close-button hover in the title bar) | `#3DBE7E` / `#E8A93A` / `#F0605D` |
+| `overlay` | Modal scrim | `#05070ACC` |
 
-Temas: `hermes`, `light`, `dracula`, `onedark`, `darcula`, `classic`. Os valores de cada tema estão nas
-variáveis do `.pen`. A cor de destaque escolhida pelo usuário sobrescreve `accent*` e o restante do tema
-continua igual.
+Themes: `hermes`, `light`, `dracula`, `onedark`, `darcula`, `classic`. The values of each theme are in the `.pen`
+variables and in `hermes-theme`'s built-in themes. The accent color chosen by the user overrides `accent*`
+(`accentHover` is derived, `accentSoft` keeps the theme's opacity and `accentFg` is picked for contrast) and the
+rest of the theme stays the same.
 
-**Contraste:** `text` sobre `bg` e `surface` deve passar de 7:1, e `muted` de 4.5:1 (AA). `subtle` serve só
-para metadados não essenciais e nunca para o único rótulo de um controle. Os temas importados passam por esse
-mesmo validador ao carregar.
+**Contrast:** `text` on `bg` and `surface` must exceed 7:1, and `muted` 4.5:1 (AA). `subtle` is only for
+non-essential metadata and never the only label of a control. Imported themes go through the same validator when
+they load (`hermes_theme::validate_contrast`).
 
-**Tipografia:** Inter (UI) e JetBrains Mono (versões, caminhos, logs, argumentos).
+**Typography:** Inter (UI) and JetBrains Mono (versions, paths, logs, arguments), both embedded in the binary
+(SIL OFL 1.1); if registration fails, the UI falls back to the system UI font.
 
-| Papel | Tamanho/peso |
+| Role | Size/weight |
 |---|---|
-| Título de página | 22–24 / 700, tracking −0.3 |
-| Título de seção | 15 / 600 |
-| Corpo / controles | 13 / 400–500 |
-| Metadados | 12 / 400 |
-| Rótulo de coluna/seção | 11 / 600, caixa alta, tracking +0.5 |
+| Page title | 22–24 / 700, tracking −0.3 |
+| Section title | 15 / 600 |
+| Body / controls | 13 / 400–500 |
+| Metadata | 12 / 400 |
+| Column/section label | 11 / 600, uppercase, tracking +0.5 |
 
-**Espaçamento:** escala de 4 px (4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28). Padding de página `24×28`.
-**Raios:** 6 (controles pequenos), 8 (inputs/botões), 10–12 (cards/painéis), 14 (modais).
+**Spacing:** 4 px scale (4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28). Page padding `24×28`.
+**Radii:** 6 (small controls), 8 (inputs/buttons), 10–12 (cards/panels), 14 (modals).
 
-## 3. Formato de tema (TOML)
+## 3. Theme format (TOML)
 
 ```toml
 [meta]
 name = "Dracula"
 id = "dracula"
-base = "dark"          # herda os valores que faltarem
+base = "dark"          # inherits any missing values
 schema = 1
 
 [colors]
 bg = "#282A36"
 surface = "#2E303E"
 accent = "#BD93F9"
-# ... demais tokens
+# ... other tokens
 ```
 
-Temas do usuário ficam em `<dados>/themes/*.toml`, recarregados ao vivo. Se faltar um token, o valor vem de
-`base`. Se o contraste for inválido, a UI avisa mas carrega o tema mesmo assim.
+User themes live in `<config>/themes/*.toml` (`DataDirs::themes()`; on Windows under `%APPDATA%\HermesClient`)
+and are reloaded live. A missing token takes its value from `base` (`dark`, `light` or a built-in theme id). An
+unknown `schema` or `base`, or a file larger than 256 KiB, is rejected. If the contrast is invalid, the UI warns
+but loads the theme anyway.
 
-## 4. Componentes (no `.pen`)
+## 4. Components (in the `.pen`)
 
-| Componente | Variações / estados |
+| Component | Variants / states |
 |---|---|
-| `App/Shell` | Rail (Biblioteca, Descobrir, Skins; Configurações e conta embaixo), topbar com histórico, breadcrumb, busca/comandos (Ctrl K), pílula "em execução" com parar, botão de tarefas com badge. Conteúdo em slot |
-| `Nav/Item` | Normal, hover (`surface2`), ativo (`accentSoft` + ícone `accent`) |
-| `Instance/Card` | **Altura fixa (126 px)** em toda a grade, qualquer que seja o conteúdo. Nome em uma linha com reticências e tooltip com o nome completo. Status curto (`há 3 dias`, `v2.14 disponível`) mais selo de tempo jogado. Estados: ocioso, em execução (botão vira parar), atualização, instalando (cancelar), alerta do scanner (escudo vermelho) |
-| `Icon/Tile` | Altura fixa. Rótulo em até 2 linhas com reticências, alinhado ao topo, para manter as linhas da grade niveladas |
-| `Instance/Header` | Arte, título, chips (MC, loader, Java, sandbox), botão Jogar com menu (offline, servidor, abrir pasta), abas |
-| Botões | Primário, secundário, fantasma, ícone; altura 34 (30 em barras densas) |
-| Inputs | Texto, select, numérico com unidade, busca com atalho |
-| Segmentado, Toggle, Checkbox, Radio card | Usados em seleção de loader, GC, perfis de sandbox, temas |
-| Tabela | Cabeçalho em caixa alta, linhas de 48–52 px, seleção com `accentSoft`, barra de lote flutuante |
-| Keycap | Normal, capturando (`accent`), conflito (`warning`) |
-| Banner | Info, sucesso, aviso, perigo, sempre com ação quando houver uma |
-| Toast/Tarefa | Progresso, pausado, erro com ação, concluído |
+| `App/Shell` | Rail (Library, Discover, Skins; Settings and account at the bottom), top bar with history, breadcrumb, search/commands (Ctrl K), "running" pill with stop, tasks button with badge. Content in a slot. The top bar is also the **custom title bar** (below) |
+| Title bar | Drag region over the top bar; caption buttons (minimize, maximize/restore, close) 46 px wide, theme-aware: hover `surface2`, close hover `danger`, Fluent tooltips. Windows: native snap and snap layouts; macOS: native traffic lights, the rail leaves room for them; Linux: client-side decorations |
+| `Nav/Item` | Normal, hover (`surface2`), active (`accentSoft` + `accent` icon) |
+| `Instance/Card` | **Fixed height (126 px)** across the whole grid, whatever the content. Name on one line with an ellipsis and a tooltip with the full name. Short status (`3 days ago`, `v2.14 available`) plus a play-time badge. States: idle, running (button becomes stop), update, installing (cancel), scanner alert (red shield) |
+| `Icon/Tile` | Fixed height. Label on up to 2 lines with an ellipsis, top-aligned, to keep grid rows level. Used by the instance icon picker (screen 15) |
+| `Instance/Header` | Art (with a pencil to change the icon), title, chips (MC, loader, Java, sandbox), play-time stats (Play time, Last session, Sessions), Play button with a menu (offline, server, open folder), tabs |
+| Buttons | Primary, secondary, ghost, icon; height 34 (30 in dense bars) |
+| Inputs | Text, select, numeric with unit, search with shortcut |
+| Segmented, Toggle, Checkbox, Radio card | Used to pick the loader, GC, sandbox profiles (Strict/Balanced/Off), themes |
+| Table | Uppercase header, 48–52 px rows, selection with `accentSoft`, floating batch bar |
+| Keycap | Normal, capturing (`accent`), conflict (`warning`) |
+| Banner | Info, success, warning, danger, always with an action when there is one |
+| Toast/Task | Progress, paused, error with action, done |
 
-## 5. Padrões de interação
+## 5. Interaction patterns
 
-- **Paleta de comandos (Ctrl K):** busca instâncias, mods instalados, telas e ações ("Jogar Cobblemon", "Abrir
-  pasta de logs", "Mudar tema"). É o atalho principal para usuários avançados.
-- **Menu de contexto** em cards e linhas: Jogar, Jogar offline, Editar, Duplicar, Mover para grupo, Exportar,
-  Abrir pasta, Excluir.
-- **Arrastar e soltar:** jars/zip/mrpack na janela importa ou adiciona à instância aberta; cards entre grupos;
-  servidores para reordenar.
-- **Edição bloqueada durante o jogo:** com a instância rodando, mods, controles e servidores ficam somente
-  leitura, com um banner explicando o motivo e a ação "Parar instância".
-- **Herança de configurações:** cada seção mostra "Sobrescrever global". Desligada, a seção aparece com os
-  valores herdados em leitura, sem esconder nada.
-- **Validação antecipada:** argumentos JVM, nomes offline, endereços de servidor e caminhos de Java são validados
-  ao digitar. Erros aparecem com linha e motivo.
-- **Erros acionáveis:** toda falha diz o que aconteceu e o que fazer. Exemplo: mod bloqueado pelo CurseForge,
-  com o botão "Baixar manualmente".
-- **Vazio útil:** a biblioteca vazia oferece "Criar instância", "Importar" e "Explorar modpacks".
+- **Command palette (Ctrl K):** searches instances, installed mods, screens and actions ("Play Cobblemon", "Open
+  logs folder", "Change theme"). It is the main shortcut for power users.
+- **Context menu** on cards and rows: Play, Play offline, Edit, Duplicate, Move to group, Export, Open folder,
+  Delete.
+- **Drag and drop:** jars/zip/mrpack onto the window imports them or adds them to the open instance; cards between
+  groups; servers to reorder.
+- **Editing locked while playing:** while the instance is running, mods, controls and servers are read-only, with a
+  banner explaining why and a "Stop instance" action.
+- **Settings inheritance:** each section shows "Override global". When off, the section shows the inherited values
+  read-only, without hiding anything.
+- **Early validation:** JVM arguments, offline names, server addresses and Java paths are validated while typing.
+  Errors show the line and the reason.
+- **Actionable errors:** every failure says what happened and what to do. Example: a mod blocked by CurseForge,
+  with a "Download manually" button.
+- **Useful empty states:** the empty library offers "Create instance", "Import" and "Explore modpacks".
 
-## 6. Atalhos de teclado
+## 6. Keyboard shortcuts
 
-| Atalho | Ação |
+| Shortcut | Action |
 |---|---|
-| Ctrl K | Paleta de comandos |
-| Ctrl N | Nova instância |
-| Enter (card focado) | Jogar |
-| Ctrl F | Filtrar a lista atual |
-| Alt ← / Alt → | Voltar / avançar |
-| Ctrl , | Configurações |
-| Del | Remover seleção (com desfazer) |
-| Esc | Fechar modal / limpar seleção / cancelar captura de tecla |
+| Ctrl K | Command palette |
+| Ctrl N | New instance |
+| Enter (focused card) | Play |
+| Ctrl F | Filter the current list |
+| Alt ← / Alt → | Back / forward |
+| Ctrl , | Settings |
+| Del | Remove selection (with undo) |
+| Esc | Close modal / clear selection / cancel key capture |
 
-Todos os controles são alcançáveis por Tab, com anel de foco de 2 px `accent`. Reduzir animações segue o sistema
-operacional.
+All controls are reachable with Tab, with a 2 px `accent` focus ring. Reduce motion follows the operating system
+(and can be set in Settings → Appearance).
 
-## 7. Iconografia
+## 7. Iconography
 
-Lucide (MIT) como biblioteca única. Ícone do app: "H" com asa (referência a Hermes), com gradiente azul
-`#6AA2FF → #2F5FCB`. Logos de plataformas (Modrinth, CurseForge etc.) só aparecem nos arquivos oficiais de cada
-marca, seguindo as diretrizes delas. Nunca são redesenhados.
+Lucide (ISC, with MIT parts) as the single icon library, shipped through `gpui-kit-assets`. App icon: an "H" with a
+wing (a reference to Hermes), with a blue gradient `#6AA2FF → #2F5FCB`. Platform logos (Modrinth, CurseForge etc.)
+only appear as each brand's official files, following their guidelines. They are never redrawn.

@@ -1,4 +1,4 @@
-//! Versioned TOML file migrations — `docs/01-arquitetura.md` §8.3.
+//! Versioned TOML file migrations — `docs/01-architecture.md` §8.3.
 //!
 //! Every file has `schema_version` (integer; missing = 1). A chain of steps where `steps[i]`
 //! migrates version `i + 1` to `i + 2`, operating on [`toml::Value`] (not on the current

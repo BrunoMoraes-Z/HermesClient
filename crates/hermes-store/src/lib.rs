@@ -1,7 +1,7 @@
 //! OS paths, atomic writes, TOML/JSON with migrations, secrets and CAS.
 //!
 //! Stable public API (other crates depend on it):
-//! - [`DataDirs`]: resolves the data root and the layout subfolders (`docs/01-arquitetura.md` §5.2);
+//! - [`DataDirs`]: resolves the data root and the layout subfolders (`docs/01-architecture.md` §5.2);
 //! - [`write_atomic`], [`read_toml`], [`write_toml`], [`read_json`], [`write_json`].
 //!
 //! Additional modules:

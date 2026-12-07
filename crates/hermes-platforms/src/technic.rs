@@ -1,6 +1,6 @@
 //! Minimal Technic Platform API and Solder clients.
 //!
-//! Neither API is officially documented; behaviour follows `docs/03-integracoes.md` §5.3 and
+//! Neither API is officially documented; behaviour follows `docs/03-integrations.md` §5.3 and
 //! responses observed from the public endpoints. The `build` query parameter identifies the
 //! client; `hermes` is currently accepted by the Platform API (decision D12).
 

@@ -3,7 +3,7 @@
 //! Original implementation written from the public documentation only:
 //! - Modrinth API v2 (<https://docs.modrinth.com/api/>) and the `.mrpack` specification;
 //! - CurseForge API v1 "for Studios" (<https://docs.curseforge.com/rest-api/>);
-//! - Technic Platform API / Solder (not officially documented; see `docs/03-integracoes.md` §5.3);
+//! - Technic Platform API / Solder (not officially documented; see `docs/03-integrations.md` §5.3);
 //! - FTB (`api.feed-the-beast.com`), **experimental and read-only** (decision D11).
 //!
 //! Public API overview:

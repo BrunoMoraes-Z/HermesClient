@@ -1,4 +1,4 @@
-//! Project icon URLs per platform, for the instance icon picker (`docs/04-java-e-instancias.md` §5.4).
+//! Project icon URLs per platform, for the instance icon picker (`docs/04-java-and-instances.md` §5.4).
 //!
 //! Sources: Modrinth `icon_url`; CurseForge `logo.thumbnailUrl` (falls back to `logo.url`);
 //! Technic `icon` then `logo`; FTB `square` art then `logo`. The image itself is untrusted: the

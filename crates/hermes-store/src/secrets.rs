@@ -1,4 +1,4 @@
-//! Secret (token) storage — `docs/01-arquitetura.md` §8.4.
+//! Secret (token) storage — `docs/01-architecture.md` §8.4.
 //!
 //! - [`KeyringStore`]: one OS keyring entry per key (Windows Credential Manager, macOS
 //!   Keychain, Linux Secret Service with keyutils fallback). Only for small values: the

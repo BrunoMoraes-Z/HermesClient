@@ -1,4 +1,4 @@
-//! Content-addressed store (SHA-256) — `docs/01-arquitetura.md` §5.3.
+//! Content-addressed store (SHA-256) — `docs/01-architecture.md` §5.3.
 //!
 //! Layout: `<data>/store/sha256/<first 2 hex chars>/<hash>`. Objects are immutable;
 //! [`Cas::materialize`] places them into instances via reflink → hardlink → copy.

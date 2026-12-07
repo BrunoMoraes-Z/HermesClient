@@ -1,4 +1,4 @@
-//! Artifact downloader — `docs/01-arquitetura.md` §7.
+//! Artifact downloader — `docs/01-architecture.md` §7.
 //!
 //! - bounded parallelism: global semaphore + per-host semaphore;
 //! - writes to `<dest>.part`, streaming hash, `fsync` and atomic rename;
