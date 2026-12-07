@@ -1,6 +1,6 @@
 //! Instance management: repository and groups, play time, content (mods/resource packs/shader
 //! packs), `servers.dat`, server list ping, `options.txt` keybinds, icons and the resource pack
-//! scanner. See `docs/04-java-e-instancias.md` Part B and `docs/01-arquitetura.md` §5.
+//! scanner. See `docs/04-java-and-instances.md` Part B and `docs/01-architecture.md` §5.
 //!
 //! Domain code never builds user-facing text: errors implement [`hermes_core::Localize`] and the
 //! Fluent resources live in `locales/<locale>/hermes-instance.ftl`.

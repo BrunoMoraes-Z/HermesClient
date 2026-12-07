@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::sandbox::{ExtraMount, NetworkPolicy, Permission, SandboxPolicy};
 use crate::{GroupId, InstanceId, LoaderKind, SandboxProfile};
 
 pub const INSTANCE_SCHEMA_VERSION: u32 = 1;
@@ -28,6 +29,32 @@ pub struct InstanceConfig {
     pub source: Option<SourceSpec>,
     #[serde(default)]
     pub sandbox: SandboxSettings,
+    /// Jar mods merged over the client jar, in order (later wins). `[[jar_mods]]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jar_mods: Vec<JarMod>,
+}
+
+/// A zip/jar whose entries are merged over the vanilla client jar (legacy "jar mod":
+/// ModLoader, old Forge, Technic `bin/modpack.jar`, OptiFine for old versions).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JarMod {
+    /// Path relative to the instance folder (e.g. `jarmods/ModLoader.zip`, `.minecraft/bin/modpack.jar`).
+    pub path: String,
+    /// Where it came from (free text: URL, `technic`, `user`), for display only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Expected SHA-1; verified before every patch when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha1: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Applied before the loader's own jar mod (e.g. ModLoader under early Forge 1.2.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_loader: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +185,79 @@ pub struct SourceSpec {
 pub struct SandboxSettings {
     #[serde(default)]
     pub profile: SandboxProfile,
+    /// Per-permission overrides on top of the profile (`None` = profile default).
+    #[serde(default, skip_serializing_if = "PermissionOverrides::is_empty")]
+    pub overrides: PermissionOverrides,
+    /// Host folders mapped into the game directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_mounts: Vec<ExtraMount>,
+    #[serde(default)]
+    pub scanner: ScannerSettings,
+}
+
+impl SandboxSettings {
+    /// Effective policy: the profile's defaults with the overrides and extra folders applied.
+    /// Child processes always follow the profile (never overridable).
+    pub fn resolve(&self) -> SandboxPolicy {
+        let mut p = SandboxPolicy::for_profile(self.profile);
+        let o = &self.overrides;
+        if let Some(v) = &o.network {
+            p.network = v.clone();
+        }
+        if let Some(v) = o.microphone {
+            p.microphone = v;
+        }
+        if let Some(v) = o.server_resource_packs {
+            p.server_resource_packs = v;
+        }
+        if let Some(v) = o.clipboard {
+            p.clipboard = v;
+        }
+        if let Some(v) = o.open_links {
+            p.open_links = v;
+        }
+        p.extra_mounts = self.extra_mounts.clone();
+        p
+    }
+}
+
+/// Individual permission overrides of an instance (`None` = inherit from the profile).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PermissionOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub microphone: Option<Permission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_resource_packs: Option<Permission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clipboard: Option<Permission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_links: Option<Permission>,
+}
+
+impl PermissionOverrides {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Pre-launch content scan of the instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScannerSettings {
+    /// Scan new or changed jars and packs before launching.
+    pub enabled: bool,
+    /// Refuse to launch when a critical finding exists.
+    pub block_on_critical: bool,
+    /// Move suspicious files to the quarantine folder.
+    pub quarantine: bool,
+}
+
+impl Default for ScannerSettings {
+    fn default() -> Self {
+        Self { enabled: true, block_on_critical: true, quarantine: true }
+    }
 }
 
 /// Play time (`instances/<id>/playtime.toml`), see `docs/04-java-and-instances.md` §9.1.
@@ -221,6 +321,7 @@ mod tests {
             launch: LaunchSettings::default(),
             source: Some(SourceSpec { platform: Platform::Modrinth, project_id: "5FFgwNNP".into(), version_id: None }),
             sandbox: SandboxSettings::default(),
+            jar_mods: Vec::new(),
         }
     }
 
@@ -231,6 +332,39 @@ mod tests {
         let back: InstanceConfig = toml::from_str(&text).unwrap();
         assert_eq!(cfg, back);
         assert!(text.contains("kind = \"fabric\""));
+        assert!(!text.contains("jar_mods"));
+    }
+
+    #[test]
+    fn jar_mods_roundtrip_and_defaults() {
+        let mut cfg = sample();
+        cfg.jar_mods = vec![
+            JarMod { path: "jarmods/ModLoader.zip".into(), source: None, sha1: None, enabled: true, before_loader: true },
+            JarMod { path: ".minecraft/bin/modpack.jar".into(), source: Some("technic".into()), sha1: None, enabled: false, before_loader: false },
+        ];
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert!(text.contains("[[jar_mods]]"), "{text}");
+        let back: InstanceConfig = toml::from_str(&text).unwrap();
+        assert_eq!(cfg, back);
+        let minimal: JarMod = toml::from_str("path = \"a.zip\"").unwrap();
+        assert!(minimal.enabled && !minimal.before_loader && minimal.sha1.is_none());
+    }
+
+    #[test]
+    fn sandbox_settings_are_backwards_compatible() {
+        let old: SandboxSettings = toml::from_str("profile = \"strict\"").unwrap();
+        assert_eq!(old.profile, SandboxProfile::Strict);
+        assert!(old.overrides.is_empty() && old.extra_mounts.is_empty());
+        assert!(old.scanner.enabled && old.scanner.block_on_critical);
+        let text = toml::to_string(&SandboxSettings::default()).unwrap();
+        assert!(!text.contains("overrides") && !text.contains("extra_mounts"));
+        let mut s = SandboxSettings { profile: SandboxProfile::Balanced, ..Default::default() };
+        s.overrides.microphone = Some(Permission::Allow);
+        s.overrides.network = Some(NetworkPolicy::ServerList);
+        let p = s.resolve();
+        assert_eq!(p.microphone, Permission::Allow);
+        assert_eq!(p.network, NetworkPolicy::ServerList);
+        assert!(!p.allow_child_processes);
     }
 
     #[test]
