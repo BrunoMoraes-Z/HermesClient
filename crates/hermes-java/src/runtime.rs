@@ -22,7 +22,7 @@ pub const MOJANG_RUNTIME_INDEX: &str =
 /// Adoptium API base URL.
 pub const ADOPTIUM_API: &str = "https://api.adoptium.net";
 /// Metadata file written next to an installed runtime.
-const META_FILE: &str = ".hermes-runtime.json";
+pub(crate) const META_FILE: &str = ".hermes-runtime.json";
 const PARALLEL_DOWNLOADS: usize = 8;
 
 /// Provider endpoints (overridable for tests and mirrors).
@@ -43,6 +43,8 @@ impl Default for ProviderUrls {
 pub enum RuntimeProvider {
     Mojang,
     Adoptium,
+    /// Copied from a system installation by [`crate::import_runtime`].
+    Imported,
 }
 
 impl RuntimeProvider {
@@ -50,6 +52,7 @@ impl RuntimeProvider {
         match self {
             Self::Mojang => "mojang",
             Self::Adoptium => "adoptium",
+            Self::Imported => "imported",
         }
     }
 }
@@ -344,11 +347,11 @@ fn archive_kind(name: &str) -> Result<ArchiveKind> {
     }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn unique_suffix() -> String {
+pub(crate) fn unique_suffix() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
@@ -363,7 +366,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 }
 
 /// Writes the metadata, checks a Java binary exists and atomically swaps `staging` into `final_dir`.
-fn finalize(staging: &Path, final_dir: &Path, meta: RuntimeMeta) -> Result<InstalledRuntime> {
+pub(crate) fn finalize(staging: &Path, final_dir: &Path, meta: RuntimeMeta) -> Result<InstalledRuntime> {
     hermes_store::write_json(&staging.join(META_FILE), &meta)?;
     if locate_java_home(staging).is_none() {
         return Err(JavaError::Manifest("runtime has no java binary".into()));

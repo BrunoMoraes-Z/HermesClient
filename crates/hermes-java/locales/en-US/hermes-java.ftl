@@ -72,3 +72,9 @@ java-arg-removed-native-path = Removed { $arg }: it loads native libraries from 
 java-conflict-memory-flags = Use the Memory field instead of { $args } in the arguments.
 java-conflict-multiple-collectors = More than one garbage collector selected: { $args }.
 java-conflict-collector-with-preset = The arguments select a garbage collector ({ $args }) and so does the preset. Use the "Custom" preset.
+
+## Import into managed runtimes
+java-import-action = Copy into Hermes
+java-import-offer = Copy Java { $major } from { $path } into the Hermes data folder (about { $size_mb } MB)? The copy runs inside the sandbox; the original installation is not changed.
+java-import-done = Java { $major } was copied into Hermes and can now run inside the sandbox.
+java-import-damaged = The copied Java runtime is damaged ({ $count } files missing or modified). Copy it again.

@@ -1,4 +1,4 @@
-//! Java runtime discovery, validation and installation (see `docs/04-java-e-instancias.md`, part A).
+//! Java runtime discovery, validation and installation (see `docs/04-java-and-instances.md`, part A).
 //!
 //! Public API overview:
 //! - **Model:** [`JavaInstall`], [`JavaSource`], [`Arch`], [`VmKind`], [`OsKind`], [`parse_major`].
@@ -8,6 +8,8 @@
 //!   [`parse_show_settings`] (`java -XshowSettings:properties -version`).
 //! - **Selection:** [`select_for`], [`check_compatibility`], [`required_major`], [`requires_java8_only`].
 //! - **Managed download:** [`RuntimeInstaller`] (Mojang with Adoptium fallback) and safe extraction.
+//! - **Import:** [`import_runtime`] copies a system Java into `<data>/java/imported-<vendor>-<major>-<arch>/`
+//!   with a SHA-256 manifest ([`ImportManifest`], [`verify_import`]), so it runs from inside the data root.
 //! - **Arguments:** [`memory_flags`], [`gc_flags`], [`recommend_memory`], [`system_ram_mb`],
 //!   [`validate_memory`].
 //! - **Flags:** [`validate_jvm_args`], [`parse_jvm_errors`], [`sanitize_jvm_args`], [`find_conflicts`].
@@ -20,6 +22,7 @@ mod cache;
 mod discover;
 mod extract;
 mod flags;
+mod import;
 mod model;
 mod probe;
 #[cfg(windows)]
@@ -40,6 +43,10 @@ pub use extract::{ExtractLimits, ExtractStats, extract_tar_gz, extract_zip, safe
 pub use flags::{
     ConflictKind, FlagConflict, FlagProblem, InvalidFlag, RemovalReason, RemovedArg, SanitizeReport, find_conflicts,
     parse_jvm_errors, sanitize_jvm_args, validate_jvm_args,
+};
+pub use import::{
+    IMPORT_MANIFEST_FILE, IMPORT_MAX_BYTES, IMPORT_MAX_FILES, ImportManifest, ImportNotice, ImportedFile, import_dir_name, import_runtime,
+    read_import_manifest, vendor_slug, verify_import,
 };
 pub use model::{Arch, JavaInstall, JavaSource, OsKind, VmKind, launch_binary_for, parse_major, probe_binary_for};
 pub use probe::{PROBE_TIMEOUT, ProbeResult, parse_properties, parse_show_settings, probe_java};

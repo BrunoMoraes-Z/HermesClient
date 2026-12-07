@@ -72,3 +72,9 @@ java-arg-removed-native-path = { $arg } foi removido: carrega bibliotecas nativa
 java-conflict-memory-flags = Use o campo Memória em vez de { $args } nos argumentos.
 java-conflict-multiple-collectors = Mais de um coletor de lixo selecionado: { $args }.
 java-conflict-collector-with-preset = Os argumentos escolhem um coletor de lixo ({ $args }) e o preset também. Use o preset "Personalizado".
+
+## Importar para os runtimes gerenciados
+java-import-action = Copiar para o Hermes
+java-import-offer = Copiar o Java { $major } de { $path } para a pasta de dados do Hermes (cerca de { $size_mb } MB)? A cópia roda dentro do sandbox; a instalação original não é alterada.
+java-import-done = O Java { $major } foi copiado para o Hermes e agora pode rodar dentro do sandbox.
+java-import-damaged = O Java copiado está danificado ({ $count } arquivos ausentes ou modificados). Copie-o novamente.
