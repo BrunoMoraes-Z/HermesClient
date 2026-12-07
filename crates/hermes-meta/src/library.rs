@@ -161,8 +161,18 @@ pub fn resolve_libraries(version: &VersionJson, ctx: &RuleContext) -> Result<Vec
     Ok(out)
 }
 
-/// Resolves a single `libraries[]` entry (already allowed by its rules).
+/// Resolves a single `libraries[]` entry (already allowed by its rules). Entries of the
+/// [`crate::corrections`] table get their verified URL/SHA-1/size.
 pub fn resolve_library(lib: &Library, ctx: &RuleContext) -> Result<Vec<ResolvedLibrary>> {
+    let mut out = resolve_library_uncorrected(lib, ctx)?;
+    let corrections = crate::corrections::library_corrections();
+    for r in &mut out {
+        corrections.apply(r);
+    }
+    Ok(out)
+}
+
+fn resolve_library_uncorrected(lib: &Library, ctx: &RuleContext) -> Result<Vec<ResolvedLibrary>> {
     let coord = MavenCoord::parse(&lib.name)?;
     let excludes = lib
         .extract

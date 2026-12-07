@@ -1,0 +1,300 @@
+{
+  "_comment": [
+    "Library corrections for old Minecraft/Forge metadata (see crates/hermes-meta/src/corrections.rs).",
+    "Every url was downloaded and its sha1/size computed on 2026-12-07; 'source' documents where the bytes come from and what anchors the hash.",
+    "libraries: matched by exact Maven coordinate; url/sha1/size override the metadata when the metadata declares no hash or the same hash.",
+    "fml_libraries: files FML 1.3-1.5 (Forge jar-mod era) expects in <gameDir>/lib/ (names and hashes read from cpw.mods.fml.relauncher.CoreFMLLibraries and fmlversion.properties of the official Forge universal zips); the original host files.minecraftforge.net/fmllibs/ is gone."
+  ],
+  "format": 1,
+  "libraries": [
+    {
+      "name": "org.scala-lang:scala-library:2.10.2",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-library/2.10.2/scala-library-2.10.2.jar",
+      "sha1": "6ba65d12cd09d441083262d6f73d2257fec7c663",
+      "size": 7121818,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.6.4/1.7.2 installer install_profile.json. Historically published by Forge as .pack.xz only."
+    },
+    {
+      "name": "org.scala-lang:scala-compiler:2.10.2",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-compiler/2.10.2/scala-compiler-2.10.2.jar",
+      "sha1": "64c8b1380cc53d6850823d6e4e7ae984aa44ef9c",
+      "size": 14411577,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.6.4/1.7.2 installer install_profile.json. Historically .pack.xz only."
+    },
+    {
+      "name": "com.typesafe.akka:akka-actor_2.11:2.3.3",
+      "url": "https://repo1.maven.org/maven2/com/typesafe/akka/akka-actor_2.11/2.3.3/akka-actor_2.11-2.3.3.jar",
+      "sha1": "ed62e9fc709ca0f2ff1a3220daa8b70a2870078e",
+      "size": 2514991,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json. Historically .pack.xz only (typesafe repo)."
+    },
+    {
+      "name": "com.typesafe:config:1.2.1",
+      "url": "https://repo1.maven.org/maven2/com/typesafe/config/1.2.1/config-1.2.1.jar",
+      "sha1": "f771f71fdae3df231bcd54d5ca2d57f0bf93f467",
+      "size": 219554,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang:scala-actors-migration_2.11:1.1.0",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-actors-migration_2.11/1.1.0/scala-actors-migration_2.11-1.1.0.jar",
+      "sha1": "dfa8bc42b181d5b9f1a5dd147f8ae308b893eb6f",
+      "size": 58018,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang:scala-compiler:2.11.1",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-compiler/2.11.1/scala-compiler-2.11.1.jar",
+      "sha1": "56ea2e6c025e0821f28d73ca271218b8dd04926a",
+      "size": 13449765,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang.plugins:scala-continuations-library_2.11:1.0.2",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/plugins/scala-continuations-library_2.11/1.0.2/scala-continuations-library_2.11-1.0.2.jar",
+      "sha1": "0e517c53a7e9acd6b1668c5a35eccbaa3bab9aac",
+      "size": 25365,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net (no checksum in the Forge installer)."
+    },
+    {
+      "name": "org.scala-lang.plugins:scala-continuations-plugin_2.11.1:1.0.2",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/plugins/scala-continuations-plugin_2.11.1/1.0.2/scala-continuations-plugin_2.11.1-1.0.2.jar",
+      "sha1": "f361a3283452c57fa30c1ee69448995de23c60f7",
+      "size": 206575,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net (no checksum in the Forge installer)."
+    },
+    {
+      "name": "org.scala-lang:scala-library:2.11.1",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-library/2.11.1/scala-library-2.11.1.jar",
+      "sha1": "0e11da23da3eabab9f4777b9220e60d44c1aab6a",
+      "size": 5538130,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang:scala-parser-combinators_2.11:1.0.1",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/modules/scala-parser-combinators_2.11/1.0.1/scala-parser-combinators_2.11-1.0.1.jar",
+      "sha1": "f05d7345bf5a58924f2837c6c1f4d73a938e1ff0",
+      "size": 419701,
+      "source": "Maven Central under the later group org.scala-lang.modules (identical bytes to maven.minecraftforge.net org/scala-lang/...). Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang:scala-reflect:2.11.1",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-reflect/2.11.1/scala-reflect-2.11.1.jar",
+      "sha1": "6580347e61cc7f8e802941e7fde40fa83b8badeb",
+      "size": 4372892,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang:scala-swing_2.11:1.0.1",
+      "url": "https://repo1.maven.org/maven2/org/scala-lang/modules/scala-swing_2.11/1.0.1/scala-swing_2.11-1.0.1.jar",
+      "sha1": "b1cdd92bd47b1e1837139c1c53020e86bb9112ae",
+      "size": 726500,
+      "source": "Maven Central under the later group org.scala-lang.modules (identical bytes to maven.minecraftforge.net org/scala-lang/...). Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "org.scala-lang:scala-xml_2.11:1.0.2",
+      "url": "https://maven.minecraftforge.net/org/scala-lang/scala-xml_2.11/1.0.2/scala-xml_2.11-1.0.2.jar",
+      "sha1": "7a80ec00aec122fba7cd4e0d4cdd87ff7e4cb6d0",
+      "size": 648679,
+      "source": "Official Forge maven. The Maven Central artifact (org.scala-lang.modules) is a different build (sha1 820fbca7...) not accepted by Forge. Hash listed in the 'checksums' of the Forge 1.7.10/1.8.9 installer install_profile.json."
+    },
+    {
+      "name": "jline:jline:2.13",
+      "url": "https://repo1.maven.org/maven2/jline/jline/2.13/jline-2.13.jar",
+      "sha1": "2d9530d0a25daffaffda7c35037b046b627bb171",
+      "size": 248566,
+      "source": "Maven Central; same bytes on maven.minecraftforge.net. Hash listed in the Forge 1.8.9 installer."
+    },
+    {
+      "name": "org.scala-lang:scala-library:2.10.0-custom",
+      "url": "https://maven.minecraftforge.net/org/scala-lang/scala-library/2.10.0-custom/scala-library-2.10.0-custom.jar",
+      "sha1": "458d046151ad179c85429ed7420ffb1eaf6ddf85",
+      "size": 7114640,
+      "source": "Official Forge maven only (Forge build of Scala used by FML 1.5.x). Hash equals the scala-library.jar checksum embedded in FML 1.5.x CoreFMLLibraries."
+    },
+    {
+      "name": "net.sourceforge.argo:argo:3.2-small",
+      "url": "https://maven.minecraftforge.net/net/sourceforge/argo/argo/3.2-small/argo-3.2-small.jar",
+      "sha1": "58912ea2858d168c50781f956fa5b59f0f7c6b51",
+      "size": 91333,
+      "source": "Official Forge maven only. Hash equals the argo-small-3.2.jar checksum embedded in FML 1.5.x CoreFMLLibraries."
+    },
+    {
+      "name": "net.minecraftforge:legacyfixer:1.0",
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/legacyfixer/1.0/legacyfixer-1.0.jar",
+      "sha1": "bdc363939e13ba54874825232f4dfe042ebc82af",
+      "size": 6604,
+      "source": "Official Forge maven only (used by the re-released Forge 1.5.2 installer)."
+    },
+    {
+      "name": "lzma:lzma:0.0.1",
+      "url": "https://libraries.minecraft.net/lzma/lzma/0.0.1/lzma-0.0.1.jar",
+      "sha1": "521616dc7487b42bef0e803bd2fa3faf668101d7",
+      "size": 5762,
+      "source": "Official Mojang libraries repository (not on Maven Central); hash from its published .sha1."
+    },
+    {
+      "name": "org.ow2.asm:asm-all:4.1",
+      "url": "https://repo1.maven.org/maven2/org/ow2/asm/asm-all/4.1/asm-all-4.1.jar",
+      "sha1": "054986e962b88d8660ae4566475658469595ef58",
+      "size": 214592,
+      "source": "Maven Central; same bytes on libraries.minecraft.net. Equals the asm-all-4.1.jar checksum embedded in FML 1.5.x."
+    },
+    {
+      "name": "org.ow2.asm:asm-all:5.0.3",
+      "url": "https://repo1.maven.org/maven2/org/ow2/asm/asm-all/5.0.3/asm-all-5.0.3.jar",
+      "sha1": "4333508b8dd8ee72aa4e39afa713b3a74579b773",
+      "size": 241639,
+      "source": "Maven Central; same bytes on libraries.minecraft.net."
+    },
+    {
+      "name": "org.bouncycastle:bcprov-jdk15on:1.47",
+      "url": "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk15on/1.47/bcprov-jdk15on-1.47.jar",
+      "sha1": "b6f5d9926b0afbde9f4dbe3db88c5247be7794bb",
+      "size": 1997327,
+      "source": "Maven Central; same bytes on libraries.minecraft.net. Equals the bcprov-jdk15on-147.jar checksum embedded in FML 1.4.5-1.4.7."
+    },
+    {
+      "name": "org.bouncycastle:bcprov-jdk15on:1.48",
+      "url": "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk15on/1.48/bcprov-jdk15on-1.48.jar",
+      "sha1": "960dea7c9181ba0b17e8bab0c06a43f0a5f04e65",
+      "size": 2318161,
+      "source": "Maven Central. Equals the bcprov-jdk15on-148.jar checksum embedded in FML 1.5.x."
+    },
+    {
+      "name": "com.google.guava:guava:14.0-rc3",
+      "url": "https://repo1.maven.org/maven2/com/google/guava/guava/14.0-rc3/guava-14.0-rc3.jar",
+      "sha1": "931ae21fa8014c3ce686aaa621eae565fefb1a6a",
+      "size": 2189140,
+      "source": "Maven Central. Equals the guava-14.0-rc3.jar checksum embedded in FML 1.5.x."
+    },
+    {
+      "name": "net.minecraft:launchwrapper:1.5",
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.5/launchwrapper-1.5.jar",
+      "sha1": "5150b9c2951f0fde987ce9c33496e26add1de224",
+      "size": 27787,
+      "source": "Official Mojang libraries repository (not on Maven Central); hash from its published .sha1. Used without a hash by old Forge/Technic version JSONs."
+    },
+    {
+      "name": "net.minecraft:launchwrapper:1.8",
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.8/launchwrapper-1.8.jar",
+      "sha1": "d4c0895977dd7f0b3f56281cee53a64d4c0c0322",
+      "size": 28927,
+      "source": "Official Mojang libraries repository; hash from its published .sha1 (listed without a hash by the Forge 1.6.4 installer)."
+    },
+    {
+      "name": "net.minecraft:launchwrapper:1.9",
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.9/launchwrapper-1.9.jar",
+      "sha1": "116f2aad5b0c68353ebed66cd463517db6522f7e",
+      "size": 33162,
+      "source": "Official Mojang libraries repository; hash from its published .sha1 (Forge 1.7.2 installer)."
+    },
+    {
+      "name": "net.minecraft:launchwrapper:1.12",
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar",
+      "sha1": "111e7bea9c968cdb3d06ef4632bf7ff0824d0f36",
+      "size": 32999,
+      "source": "Official Mojang libraries repository; hash from its published .sha1 (Forge 1.7.10/1.8.9 installers)."
+    },
+    {
+      "name": "com.google.guava:guava:17.0",
+      "url": "https://repo1.maven.org/maven2/com/google/guava/guava/17.0/guava-17.0.jar",
+      "sha1": "9c6ef172e8de35fd8d4d8783e4821e57cdef7445",
+      "size": 2243036,
+      "source": "Maven Central; same bytes on libraries.minecraft.net (listed without a hash by the Forge 1.7.10 installer)."
+    },
+    {
+      "name": "org.apache.commons:commons-lang3:3.3.2",
+      "url": "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.3.2/commons-lang3-3.3.2.jar",
+      "sha1": "90a3822c38ec8c996e84c16a3477ef632cbc87a3",
+      "size": 412739,
+      "source": "Maven Central; same bytes on libraries.minecraft.net (listed without a hash by the Forge 1.7.10 installer)."
+    }
+  ],
+  "fml_libraries": [
+    {
+      "file": "argo-2.25.jar",
+      "url": "https://repo1.maven.org/maven2/net/sourceforge/argo/argo/2.25/argo-2.25.jar",
+      "sha1": "bb672829fde76cb163004752b86b0484bd0a7f4b",
+      "size": 123642,
+      "source": "Maven Central net.sourceforge.argo:argo:2.25; hash embedded in FML 1.3.2-1.4.7 CoreFMLLibraries."
+    },
+    {
+      "file": "guava-12.0.1.jar",
+      "url": "https://repo1.maven.org/maven2/com/google/guava/guava/12.0.1/guava-12.0.1.jar",
+      "sha1": "b8e78b9af7bf45900e14c6f958486b6ca682195f",
+      "size": 1795932,
+      "source": "Maven Central com.google.guava:guava:12.0.1; hash embedded in FML 1.3.2-1.4.7 CoreFMLLibraries."
+    },
+    {
+      "file": "asm-all-4.0.jar",
+      "url": "https://web.archive.org/web/20150217063240id_/http://files.minecraftforge.net/fmllibs/asm-all-4.0.jar",
+      "sha1": "98308890597acb64047f7e896638e0d98753ae82",
+      "size": 212767,
+      "source": "Internet Archive copy of the original files.minecraftforge.net/fmllibs file. The Maven Central org.ow2.asm:asm-all:4.0 is a different build (sha1 25187253...) that FML rejects. Integrity is anchored on the hash embedded in FML 1.3.2-1.4.7 CoreFMLLibraries, not on the archive."
+    },
+    {
+      "file": "bcprov-jdk15on-147.jar",
+      "url": "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk15on/1.47/bcprov-jdk15on-1.47.jar",
+      "sha1": "b6f5d9926b0afbde9f4dbe3db88c5247be7794bb",
+      "size": 1997327,
+      "source": "Maven Central org.bouncycastle:bcprov-jdk15on:1.47; hash embedded in FML 1.4.5-1.4.7 CoreFMLLibraries."
+    },
+    {
+      "file": "argo-small-3.2.jar",
+      "url": "https://maven.minecraftforge.net/net/sourceforge/argo/argo/3.2-small/argo-3.2-small.jar",
+      "sha1": "58912ea2858d168c50781f956fa5b59f0f7c6b51",
+      "size": 91333,
+      "source": "Official Forge maven net.sourceforge.argo:argo:3.2-small; hash embedded in FML 1.5-1.5.2 CoreFMLLibraries."
+    },
+    {
+      "file": "guava-14.0-rc3.jar",
+      "url": "https://repo1.maven.org/maven2/com/google/guava/guava/14.0-rc3/guava-14.0-rc3.jar",
+      "sha1": "931ae21fa8014c3ce686aaa621eae565fefb1a6a",
+      "size": 2189140,
+      "source": "Maven Central com.google.guava:guava:14.0-rc3; hash embedded in FML 1.5-1.5.2 CoreFMLLibraries."
+    },
+    {
+      "file": "asm-all-4.1.jar",
+      "url": "https://repo1.maven.org/maven2/org/ow2/asm/asm-all/4.1/asm-all-4.1.jar",
+      "sha1": "054986e962b88d8660ae4566475658469595ef58",
+      "size": 214592,
+      "source": "Maven Central org.ow2.asm:asm-all:4.1; hash embedded in FML 1.5-1.5.2 CoreFMLLibraries."
+    },
+    {
+      "file": "bcprov-jdk15on-148.jar",
+      "url": "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk15on/1.48/bcprov-jdk15on-1.48.jar",
+      "sha1": "960dea7c9181ba0b17e8bab0c06a43f0a5f04e65",
+      "size": 2318161,
+      "source": "Maven Central org.bouncycastle:bcprov-jdk15on:1.48; hash embedded in FML 1.5-1.5.2 CoreFMLLibraries."
+    },
+    {
+      "file": "scala-library.jar",
+      "url": "https://maven.minecraftforge.net/org/scala-lang/scala-library/2.10.0-custom/scala-library-2.10.0-custom.jar",
+      "sha1": "458d046151ad179c85429ed7420ffb1eaf6ddf85",
+      "size": 7114640,
+      "source": "Official Forge maven org.scala-lang:scala-library:2.10.0-custom; hash embedded in FML 1.5-1.5.2 CoreFMLLibraries."
+    },
+    {
+      "file": "deobfuscation_data_1.5.zip",
+      "url": "https://web.archive.org/web/20140720003820id_/http://files.minecraftforge.net/fmllibs/deobfuscation_data_1.5.zip",
+      "sha1": "5f7c142d53776f16304c0bbe10542014abad6af8",
+      "size": 200547,
+      "source": "Internet Archive copy of the original files.minecraftforge.net/fmllibs file (no maven publication exists). Integrity is anchored on fmlbuild.deobfuscation.hash in fmlversion.properties of the official Forge 1.5 universal zip."
+    },
+    {
+      "file": "deobfuscation_data_1.5.1.zip",
+      "url": "https://web.archive.org/web/20160306034852id_/http://files.minecraftforge.net/fmllibs/deobfuscation_data_1.5.1.zip",
+      "sha1": "22e221a0d89516c1f721d6cab056a7e37471d0a6",
+      "size": 200886,
+      "source": "Internet Archive copy of the original files.minecraftforge.net/fmllibs file. Integrity anchored on fmlbuild.deobfuscation.hash of the official Forge 1.5.1 universal zip."
+    },
+    {
+      "file": "deobfuscation_data_1.5.2.zip",
+      "url": "https://web.archive.org/web/20150324115021id_/http://files.minecraftforge.net/fmllibs/deobfuscation_data_1.5.2.zip",
+      "sha1": "446e55cd986582c70fcf12cb27bc00114c5adfd9",
+      "size": 201404,
+      "source": "Internet Archive copy of the original files.minecraftforge.net/fmllibs file. Integrity anchored on fmlbuild.deobfuscation.hash of the official Forge 1.5.2 universal zip."
+    }
+  ]
+}

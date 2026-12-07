@@ -1,6 +1,6 @@
 //! Asset index (`assets/indexes/<id>.json`).
 //!
-//! Layouts (`docs/01-arquitetura.md` §6.5):
+//! Layouts (`docs/01-architecture.md` §6.5):
 //! - modern: objects used directly from `assets/objects/`;
 //! - `virtual: true` (`legacy`, 1.6.x–1.7.2): materialize into `assets/virtual/<id>/<path>`;
 //! - `map_to_resources: true` (`pre-1.6`): copy into `<gameDir>/resources/<path>`.

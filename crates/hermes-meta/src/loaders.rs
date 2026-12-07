@@ -2,16 +2,22 @@
 //!
 //! Pure parsing functions; I/O lives in [`crate::client::MetaClient`].
 //!
-//! TODO(meta): Forge/NeoForge installation (installer with `install_profile.json`, embedded
-//! `version.json` and *processors* run inside the sandbox with networking disabled,
-//! `docs/03-integracoes.md` §4.3–4.4). For now we only list versions.
+//! Forge/NeoForge installation (installer with `install_profile.json`, embedded `version.json`
+//! and *processors* run inside the sandbox with networking disabled, `docs/03-integrations.md`
+//! §4.3–4.4) lives in `hermes-launch` (`hermes_launch::forge`), because it needs Java and the
+//! sandbox. It writes the resulting profile to [`installed_profile_path`], which
+//! [`crate::MetaClient::loader_profile`] reads back.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use hermes_core::LoaderKind;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{MetaError, Result};
+use crate::util::is_safe_component;
 
 /// A loader version compatible with a game version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,7 +166,7 @@ struct NeoForgeVersions {
 }
 
 /// NeoForge version prefix for a game version (NeoForge's own convention,
-/// `docs/03-integracoes.md` §4.4):
+/// `docs/03-integrations.md` §4.4):
 /// - `1.20.4` → `20.4.`, `1.21` → `21.0.`;
 /// - year-based scheme (`26.1`, `26.1.1`) → `26.1.0.`, `26.1.1.`.
 ///
@@ -225,6 +231,60 @@ pub fn parse_neoforge_legacy_versions(bytes: &[u8], game: &str) -> Result<Vec<Lo
             })
         })
         .collect())
+}
+
+/// Exact Maven version of a Forge-like installer artifact.
+///
+/// Accepts either the short loader version (`47.3.0`) or the full Maven version
+/// (`1.20.1-47.3.0`, `1.7.10-10.13.4.1614-1.7.10`) and returns the full one:
+/// - Forge, and NeoForge for 1.20.1 (`net.neoforged:forge`): `{game}-{loader}` unless `loader`
+///   already starts with `{game}-`;
+/// - NeoForge (`net.neoforged:neoforge`): unchanged (`21.1.77`, `26.1.0.10-beta`).
+///
+/// Old Forge versions with a branch suffix (`-1.7.10`) cannot be derived from the short form;
+/// pass [`LoaderVersion::maven_version`] for those.
+pub fn forge_like_maven_version(kind: LoaderKind, game: &str, loader: &str) -> String {
+    let prefixed = matches!(kind, LoaderKind::Forge)
+        || (kind == LoaderKind::NeoForge && neoforge_prefix(game).is_none());
+    if prefixed && !loader.starts_with(&format!("{game}-")) {
+        format!("{game}-{loader}")
+    } else {
+        loader.to_owned()
+    }
+}
+
+/// Where an installed Forge/NeoForge profile (a version JSON with `inheritsFrom`) is cached:
+/// `<meta_dir>/{forge,neoforge}/installed/<game>/<maven version>.json`.
+///
+/// `meta_dir` is `DataDirs::meta()`. `loader` may be the short or the full Maven version (see
+/// [`forge_like_maven_version`]). Fails with [`MetaError::UnsafePath`] for ids that are not
+/// safe path components and with [`MetaError::Unsupported`] for other loader kinds.
+pub fn installed_profile_path(
+    meta_dir: &Path,
+    kind: LoaderKind,
+    game: &str,
+    loader: &str,
+) -> Result<PathBuf> {
+    let source = match kind {
+        LoaderKind::Forge => "forge",
+        LoaderKind::NeoForge => "neoforge",
+        other => {
+            return Err(MetaError::Unsupported(format!(
+                "{other} has no installed profile"
+            )));
+        }
+    };
+    let maven = forge_like_maven_version(kind, game, loader);
+    for c in [game, maven.as_str()] {
+        if !is_safe_component(c) {
+            return Err(MetaError::UnsafePath(c.to_owned()));
+        }
+    }
+    Ok(meta_dir
+        .join(source)
+        .join("installed")
+        .join(game)
+        .join(format!("{maven}.json")))
 }
 
 fn is_prerelease(v: &str) -> bool {
@@ -298,6 +358,40 @@ mod tests {
         assert_eq!(neoforge_prefix("1.20.1"), None);
         assert_eq!(neoforge_prefix("26.4-rc-2"), None);
         assert_eq!(neoforge_prefix("b1.7.3"), None);
+    }
+
+    #[test]
+    fn forge_like_versions() {
+        use LoaderKind::{Forge, NeoForge};
+        assert_eq!(
+            forge_like_maven_version(Forge, "1.20.1", "47.3.0"),
+            "1.20.1-47.3.0"
+        );
+        assert_eq!(
+            forge_like_maven_version(Forge, "1.20.1", "1.20.1-47.3.0"),
+            "1.20.1-47.3.0"
+        );
+        assert_eq!(
+            forge_like_maven_version(Forge, "1.7.10", "1.7.10-10.13.4.1614-1.7.10"),
+            "1.7.10-10.13.4.1614-1.7.10"
+        );
+        assert_eq!(
+            forge_like_maven_version(NeoForge, "1.20.1", "47.1.106"),
+            "1.20.1-47.1.106"
+        );
+        assert_eq!(
+            forge_like_maven_version(NeoForge, "1.21.1", "21.1.77"),
+            "21.1.77"
+        );
+        assert_eq!(
+            forge_like_maven_version(NeoForge, "26.1", "26.1.0.10-beta"),
+            "26.1.0.10-beta"
+        );
+        let p = installed_profile_path(Path::new("m"), Forge, "1.20.1", "47.3.0").unwrap();
+        assert_eq!(p, Path::new("m/forge/installed/1.20.1/1.20.1-47.3.0.json"));
+        assert!(installed_profile_path(Path::new("m"), Forge, "..", "1").is_err());
+        assert!(installed_profile_path(Path::new("m"), NeoForge, "1.21.1", "../x").is_err());
+        assert!(installed_profile_path(Path::new("m"), LoaderKind::Fabric, "1.21.1", "1").is_err());
     }
 
     #[test]

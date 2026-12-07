@@ -1,6 +1,6 @@
 //! `inheritsFrom` inheritance: loader profile (child) on top of the base version (parent).
 //!
-//! Rules (`docs/01-arquitetura.md` §6.2):
+//! Rules (`docs/01-architecture.md` §6.2):
 //! 1. `mainClass`, `type`, `assets`/`assetIndex`, `javaVersion`, `logging`, dates: the
 //!    child's value if present, else the parent's;
 //! 2. the child's `minecraftArguments` replaces the parent's;

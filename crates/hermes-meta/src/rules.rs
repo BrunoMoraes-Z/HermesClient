@@ -1,6 +1,6 @@
 //! Library and argument rules (`rules: [{ action, os?, features? }]`).
 //!
-//! Semantics (`docs/01-arquitetura.md` §6.3): no rules → allowed. With rules, start
+//! Semantics (`docs/01-architecture.md` §6.3): no rules → allowed. With rules, start
 //! disallowed and walk them in order; every matching rule sets the result to its `action`;
 //! the last match wins.
 

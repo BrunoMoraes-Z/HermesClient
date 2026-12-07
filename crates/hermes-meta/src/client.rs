@@ -1,12 +1,14 @@
 //! [`MetaClient`]: fetches metadata with an on-disk cache.
 //!
-//! Cache layout (`docs/01-arquitetura.md` §5.2):
+//! Cache layout (`docs/01-architecture.md` §5.2):
 //! - `meta/mojang/version_manifest_v2.json` (TTL, default 10 min);
 //! - `meta/mojang/versions/<id>.json` (verified by the manifest SHA-1; immutable);
 //! - `assets/indexes/<id>.json` (verified by SHA-1; read by the game itself);
 //! - `meta/{fabric,quilt}/loaders/<game>.json` (TTL, default 1 h);
 //! - `meta/{fabric,quilt}/profiles/<game>/<loader>.json` (immutable);
-//! - `meta/forge/{maven-metadata.xml,promotions_slim.json}`, `meta/neoforge/*.json` (TTL).
+//! - `meta/forge/{maven-metadata.xml,promotions_slim.json}`, `meta/neoforge/*.json` (TTL);
+//! - `meta/{forge,neoforge}/installed/<game>/<maven version>.json`: profiles written by the
+//!   Forge/NeoForge installer in `hermes-launch` (read-only here).
 //!
 //! Without network it falls back to the cache (even if stale) and only fails when there is
 //! no local copy.
@@ -233,7 +235,8 @@ impl MetaClient {
     }
 
     /// Loader launch profile (partial version JSON with `inheritsFrom`).
-    /// Forge/NeoForge need the installer with processors (not implemented yet).
+    /// Forge/NeoForge: only the profile already produced by the installer
+    /// (`hermes_launch::forge`); this method never runs the installer itself.
     pub async fn loader_profile(
         &self,
         kind: LoaderKind,
@@ -248,11 +251,10 @@ impl MetaClient {
                     "vanilla has no loader profile".into(),
                 ));
             }
-            // TODO(meta): Forge/NeoForge installer (install_profile.json + processors in the sandbox).
+            // Forge/NeoForge: the installer (install_profile.json + processors in the sandbox)
+            // is run by `hermes_launch::forge`, which caches the resulting profile here.
             LoaderKind::Forge | LoaderKind::NeoForge => {
-                return Err(MetaError::Unsupported(format!(
-                    "{kind} installation (installer with processors)"
-                )));
+                return self.installed_forge_like_profile(kind, game, loader).await;
             }
         };
         let path = self
@@ -280,6 +282,24 @@ impl MetaClient {
             tracing::warn!(id = %profile.id, inherits = ?profile.inherits_from, game, "loader profile inherits from an unexpected version");
         }
         Ok(profile)
+    }
+
+    /// Forge/NeoForge profile produced by `hermes_launch::forge` (see
+    /// [`loaders::installed_profile_path`]). Not installed yet → [`MetaError::Unsupported`]
+    /// (the caller must run the installer first).
+    async fn installed_forge_like_profile(
+        &self,
+        kind: LoaderKind,
+        game: &str,
+        loader: &str,
+    ) -> Result<VersionJson> {
+        let path = loaders::installed_profile_path(&self.dirs.meta(), kind, game, loader)?;
+        match read_cached(&path).await {
+            Some((bytes, _)) => VersionJson::parse(&bytes),
+            None => Err(MetaError::Unsupported(format!(
+                "{kind} {loader} for {game} is not installed yet (run the installer first)"
+            ))),
+        }
     }
 
     /// Shortcut: loader profile already merged on top of vanilla.
