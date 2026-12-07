@@ -1,0 +1,333 @@
+//! Step 1 of the pipeline: resolve, download, verify and extract (docs/01 §6).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use hermes_core::instance::InstanceConfig;
+use hermes_core::{InstanceId, LoaderKind, LogFormat, ProgressSink, SandboxPolicy, Stage};
+use hermes_instance::{InstanceLock, InstanceRepo};
+use hermes_java::{gc_flags, memory_flags, requires_java8_only, sanitize_jvm_args};
+use hermes_meta::{Argument, CachePolicy, Features, RuleContext, VersionJson, required_java_major, resolve_libraries};
+use tokio_util::sync::CancellationToken;
+
+use crate::LaunchContext;
+use crate::account::Credentials;
+use crate::error::{LaunchError, LaunchWarning, Result};
+use crate::files::ensure_game_files;
+use crate::java::select_java;
+use crate::loader::{LoaderInstallRequest, unsupported};
+use crate::natives::extract_natives;
+use crate::plan::{InstanceLayout, PreparedLaunch, QuickPlay};
+
+/// What to launch and as whom.
+#[derive(Debug, Clone)]
+pub struct LaunchRequest {
+    pub instance: InstanceId,
+    pub credentials: Credentials,
+    /// Overrides the instance's `launch.auto_join_server`.
+    pub quick_play: Option<QuickPlay>,
+    /// Overrides the policy derived from the instance's sandbox profile.
+    pub policy: Option<SandboxPolicy>,
+}
+
+impl LaunchRequest {
+    pub fn new(instance: InstanceId, credentials: Credentials) -> Self {
+        Self { instance, credentials, quick_play: None, policy: None }
+    }
+}
+
+/// Does any `arguments.game` rule of `v` test feature `name`?
+fn supports_feature(v: &VersionJson, name: &str) -> bool {
+    v.arguments.as_ref().is_some_and(|a| {
+        a.game.iter().any(|arg| match arg {
+            Argument::Conditional { rules, .. } => {
+                rules.iter().any(|r| r.features.as_ref().is_some_and(|f| f.contains_key(name)))
+            }
+            Argument::Plain(_) => false,
+        })
+    })
+}
+
+fn required_major(v: &VersionJson, cfg: &InstanceConfig, java8_only: bool) -> u32 {
+    if java8_only { 8 } else { cfg.java.major.unwrap_or_else(|| required_java_major(v)) }
+}
+
+fn component(v: &VersionJson, cfg: &InstanceConfig) -> Option<String> {
+    if cfg.java.major.is_some() { None } else { v.java_version.as_ref().and_then(|j| j.component.clone()) }
+}
+
+/// JVM arguments the launcher must provide for the legacy format (docs/01 §6.10).
+fn legacy_jvm_defaults() -> Vec<String> {
+    [
+        "-Djava.library.path=${natives_directory}",
+        "-Dminecraft.launcher.brand=${launcher_name}",
+        "-Dminecraft.launcher.version=${launcher_version}",
+        "-cp",
+        "${classpath}",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect()
+}
+
+/// `(targets, subdirs)` relative to the natives root, from the raw JVM args:
+/// targets = where native libraries must be extracted (`java.library.path`,
+/// LWJGL extract path); subdirs = every `${natives_directory}/X` mentioned.
+fn natives_dirs(raw_jvm: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    const P: &str = "${natives_directory}";
+    let rel = |s: &str| -> Option<PathBuf> {
+        let i = s.find(P)?;
+        let tail = s[i + P.len()..].trim_start_matches(['/', '\\']);
+        let tail = tail.split([';', ':', ' ']).next().unwrap_or("");
+        let ok = !tail.is_empty() && tail.split(['/', '\\']).all(|c| !c.is_empty() && c != "." && c != "..");
+        ok.then(|| PathBuf::from(tail))
+    };
+    let mut targets = Vec::new();
+    let mut subdirs = Vec::new();
+    for a in raw_jvm {
+        let Some(r) = rel(a) else { continue };
+        let is_target = ["-Djava.library.path=", "-Dorg.lwjgl.system.SharedLibraryExtractPath=", "-Dorg.lwjgl.librarypath="]
+            .iter()
+            .any(|p| a.starts_with(p));
+        if is_target && !targets.contains(&r) {
+            targets.push(r.clone());
+        }
+        if !subdirs.contains(&r) {
+            subdirs.push(r);
+        }
+    }
+    (targets, subdirs)
+}
+
+/// Resolves and prepares everything for a launch (see the crate docs). Holds
+/// the instance lock from here until the session ends.
+pub async fn prepare(
+    ctx: &LaunchContext,
+    req: LaunchRequest,
+    progress: Arc<dyn ProgressSink>,
+    cancel: &CancellationToken,
+) -> Result<PreparedLaunch> {
+    let check = || if cancel.is_cancelled() { Err(LaunchError::Cancelled) } else { Ok(()) };
+    progress.stage(Stage::ResolvingVersion);
+    let repo = InstanceRepo::new(ctx.dirs.clone());
+    let instance = repo.load(&req.instance)?;
+    let lock = InstanceLock::acquire(&instance.dir)?;
+    let layout = InstanceLayout::new(&instance.dir);
+    layout.create_all()?;
+    let cfg = instance.config.clone();
+    let game = cfg.game.version.clone();
+    let kind = cfg.loader.kind;
+    let mut warnings = Vec::new();
+
+    let vanilla = ctx.meta.version_json_by_id(&game, CachePolicy::Normal).await?;
+    check()?;
+    let java8_only = requires_java8_only(kind, &game);
+    let loader_version = || cfg.loader.version.clone().filter(|v| !v.is_empty()).ok_or(LaunchError::LoaderVersionMissing { kind });
+    let (merged, early_java) = match kind {
+        LoaderKind::Vanilla => (vanilla.clone(), None),
+        LoaderKind::Fabric | LoaderKind::Quilt => {
+            let v = loader_version()?;
+            let profile = ctx.meta.loader_profile(kind, &game, &v).await?;
+            (ctx.meta.resolve(profile).await?, None)
+        }
+        // Forge ≤ 1.5.2 is a jar mod applied over vanilla after the files are ready (`crate::legacy`).
+        LoaderKind::Forge if crate::legacy::is_jar_mod_forge(kind, &game) => (vanilla.clone(), None),
+        LoaderKind::Forge | LoaderKind::NeoForge => {
+            let installer = ctx.loader_installer.clone().ok_or_else(|| unsupported(kind))?;
+            let v = loader_version()?;
+            let required = required_major(&vanilla, &cfg, java8_only);
+            let java = select_java(ctx, &cfg.java, required, component(&vanilla, &cfg), java8_only, &progress, cancel, &mut warnings)
+                .await?;
+            progress.stage(Stage::InstallingLoader);
+            let r = LoaderInstallRequest {
+                kind,
+                game_version: game.clone(),
+                loader_version: v,
+                vanilla: vanilla.clone(),
+                minecraft_jar: ctx.dirs.versions().join(&game).join(format!("{game}.jar")),
+                java: java.path.clone(),
+            };
+            let profile = installer.install(&r, progress.clone(), cancel).await.map_err(LaunchError::normalize)?;
+            (ctx.meta.resolve(profile).await?, Some(java))
+        }
+    };
+    check()?;
+    let main_class = merged
+        .main_class
+        .clone()
+        .filter(|m| !m.trim().is_empty())
+        .ok_or_else(|| LaunchError::InvalidVersion { version: merged.id.clone(), detail: "missing mainClass".into() })?;
+
+    // ---- Java
+    let required = required_major(&merged, &cfg, java8_only);
+    let java = match early_java {
+        Some(j) if j.major >= required => j,
+        _ => {
+            select_java(ctx, &cfg.java, required, component(&merged, &cfg), java8_only, &progress, cancel, &mut warnings).await?
+        }
+    };
+    // A system JDK 24+ outside the data root is not refused here: when sandboxed, `launch`
+    // exposes its home through a second virtual drive (and checks it with a preflight).
+    let policy = req.policy.clone().unwrap_or_else(|| cfg.sandbox.resolve());
+
+    // ---- arguments (rules evaluated with the session features)
+    let quick_play = req
+        .quick_play
+        .clone()
+        .or_else(|| cfg.launch.auto_join_server.clone().filter(|s| !s.trim().is_empty()).map(QuickPlay::Multiplayer));
+    let quick_play_native = match &quick_play {
+        Some(QuickPlay::Singleplayer(_)) => supports_feature(&merged, "is_quick_play_singleplayer"),
+        Some(QuickPlay::Multiplayer(_)) => supports_feature(&merged, "is_quick_play_multiplayer"),
+        Some(QuickPlay::Realms(_)) => supports_feature(&merged, "is_quick_play_realms"),
+        None => false,
+    };
+    let features = Features {
+        has_custom_resolution: true,
+        is_quick_play_singleplayer: quick_play_native && matches!(quick_play, Some(QuickPlay::Singleplayer(_))),
+        is_quick_play_multiplayer: quick_play_native && matches!(quick_play, Some(QuickPlay::Multiplayer(_))),
+        is_quick_play_realms: quick_play_native && matches!(quick_play, Some(QuickPlay::Realms(_))),
+        ..Features::default()
+    };
+    let rules = RuleContext::current().with_features(features);
+    let raw_game = merged.game_arguments(&rules);
+    let mut raw_jvm = merged.jvm_arguments(&rules);
+    let legacy_arguments = merged.arguments.is_none();
+    if !merged.provides_jvm_arguments() {
+        let mut v = legacy_jvm_defaults();
+        v.append(&mut raw_jvm);
+        raw_jvm = v;
+    }
+
+    // ---- files
+    let libs = resolve_libraries(&merged, &RuleContext::current())?;
+    let mut files = ensure_game_files(ctx, &merged, &game, &libs, &layout.game_dir, &progress, cancel, &mut warnings).await?;
+    // Jar mods / Forge ≤ 1.5.2 / FML runtime files: the patched jar replaces the vanilla one.
+    if let Some(l) =
+        crate::legacy::prepare_legacy(ctx, &cfg, &instance.dir, &layout.game_dir, &files.client_jar, &progress, cancel).await?
+    {
+        files.client_jar = l.client_jar;
+    }
+    check()?;
+
+    // ---- natives
+    progress.stage(Stage::ExtractingNatives);
+    let (targets, subdirs) = natives_dirs(&raw_jvm);
+    // 26.x: Mojang's `NativeLibrariesBootstrap` creates and checks `natives/<kind>/<version>`
+    // itself, so the per-kind subfolders (never the root) are writable for the game.
+    let natives_rw: Vec<PathBuf> = subdirs.iter().map(|d| layout.natives.join(d)).collect();
+    let natives = {
+        let (libs, lib_dir, root) = (libs.clone(), ctx.dirs.libraries(), layout.natives.clone());
+        tokio::task::spawn_blocking(move || extract_natives(&libs, &lib_dir, &root, &targets, &subdirs))
+            .await
+            .map_err(|e| LaunchError::Io { path: layout.natives.clone(), source: std::io::Error::other(e) })??
+    };
+    tracing::debug!(count = natives.files.len(), jna = natives.jna_dispatch, "natives extracted");
+
+    let lwjgl_library_path = if raw_jvm.iter().any(|a| a.starts_with("-Dorg.lwjgl.librarypath=")) {
+        None
+    } else {
+        let extract = raw_jvm.iter().find(|a| a.starts_with("-Dorg.lwjgl.system.SharedLibraryExtractPath=")).cloned();
+        let (t, _) = natives_dirs(&extract.into_iter().collect::<Vec<_>>());
+        Some(t.first().map_or_else(|| layout.natives.clone(), |r| layout.natives.join(r)))
+    };
+
+    // ---- classpath
+    let mut classpath: Vec<PathBuf> = Vec::new();
+    // Native-only jars (`natives-*`) were extracted above and stay off the classpath: with them
+    // on it, LWJGL 3 extracts its DLLs itself (Low-labelled inside the AppContainer, so the
+    // IMAGE_LOAD_NO_LOW_LABEL mitigation refuses them) instead of loading ours from
+    // `org.lwjgl.librarypath`/`java.library.path`.
+    for l in libs.iter().filter(|l| l.on_classpath && !l.is_native) {
+        let p = ctx.dirs.libraries().join(&l.path);
+        if !classpath.contains(&p) {
+            classpath.push(p);
+        }
+    }
+    // Modern Forge/NeoForge (BootstrapLauncher/ModLauncher) load the patched game from their own
+    // libraries; the vanilla jar on the classpath becomes a second module exporting the same
+    // packages ("Module minecraft contains package net.minecraft.server"). LaunchWrapper-era
+    // Forge (≤ 1.12.2) still needs it.
+    let modern_forge = matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge) && main_class != "net.minecraft.launchwrapper.Launch";
+    if !modern_forge && !classpath.contains(&files.client_jar) {
+        classpath.push(files.client_jar.clone());
+    }
+
+    // ---- JVM flags
+    let max = cfg.java.max_memory_mb.unwrap_or(ctx.java_defaults.max_memory_mb);
+    let min = cfg.java.min_memory_mb.unwrap_or(ctx.java_defaults.min_memory_mb);
+    let mut base_jvm = memory_flags(min, max, java.major, None);
+    base_jvm.extend(gc_flags(cfg.java.gc.unwrap_or(ctx.java_defaults.gc), java.major, java.vm, max).flags);
+    let extra: Vec<String> = ctx.java_defaults.extra_jvm_args.iter().chain(&cfg.java.extra_jvm_args).cloned().collect();
+    let sanitized = sanitize_jvm_args(&extra, &instance.dir);
+    warnings.extend(sanitized.removed.into_iter().map(LaunchWarning::JvmArgRemoved));
+
+    let log_format = if files.log_config.is_some() { LogFormat::Log4jXml } else { LogFormat::PlainText };
+    progress.stage(Stage::Launching);
+    let appdata_override = crate::legacy::appdata_override(files.asset_layout, &layout.dir, &layout.game_dir);
+    Ok(PreparedLaunch {
+        layout,
+        lock: Some(lock),
+        dirs: ctx.dirs.clone(),
+        java,
+        version_id: merged.id.clone(),
+        game_version: game,
+        version_type: merged.version_type().as_str().to_owned(),
+        main_class,
+        raw_jvm,
+        raw_game,
+        base_jvm,
+        extra_jvm: sanitized.kept,
+        extra_game: cfg.launch.extra_game_args.clone(),
+        classpath,
+        files,
+        credentials: req.credentials,
+        window: cfg.window.clone(),
+        legacy_arguments,
+        quick_play,
+        quick_play_native,
+        jna_boot_path: natives.jna_dispatch,
+        lwjgl_library_path,
+        natives_writable: natives_rw,
+        user_env: cfg.launch.env.clone(),
+        appdata_override,
+        policy,
+        log_format,
+        warnings,
+        instance,
+    })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natives_dirs_from_26x_args() {
+        let raw: Vec<String> = [
+            "-Djava.library.path=${natives_directory}/java",
+            "-Djna.tmpdir=${natives_directory}/jna",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives_directory}/lwjgl",
+            "-Dio.netty.native.workdir=${natives_directory}/netty",
+            "-Dbad=${natives_directory}/../x",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (t, s) = natives_dirs(&raw);
+        assert_eq!(t, vec![PathBuf::from("java"), PathBuf::from("lwjgl")]);
+        assert_eq!(s, ["java", "jna", "lwjgl", "netty"].map(PathBuf::from).to_vec());
+        let (t, s) = natives_dirs(&["-Djava.library.path=${natives_directory}".to_string()]);
+        assert!(t.is_empty() && s.is_empty());
+    }
+
+    #[test]
+    fn quick_play_feature_detection() {
+        let v = VersionJson::parse(
+            br#"{"id":"x","arguments":{"game":[{"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],"value":["--quickPlayMultiplayer","${quickPlayMultiplayer}"]}],"jvm":[]}}"#,
+        )
+        .unwrap();
+        assert!(supports_feature(&v, "is_quick_play_multiplayer"));
+        assert!(!supports_feature(&v, "is_quick_play_realms"));
+    }
+}
