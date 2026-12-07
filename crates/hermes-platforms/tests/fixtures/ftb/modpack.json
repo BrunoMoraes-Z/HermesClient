@@ -1,0 +1,191 @@
+{
+ "status": "success",
+ "id": 126,
+ "name": "FTB Presents Direwolf20 1.21",
+ "slug": "ftb-presents-direwolf20-121",
+ "description": "# FTB Presents Direwolf20 1.21: A New Chapter in the Ultimate Modded Minecraft Adventure\n\nSince 2011, FTB and Direwolf20 have been crafting kitchen-sink-style modpacks that are perfect for modded Mine",
+ "synopsis": "Join Direwolf20 for an immersive Minecraft journey set in the minecraft 1.21 mod ecosystem. Brought to you by an FTB and Direwolf20 collaboration!",
+ "type": "release",
+ "released": 1726343594,
+ "updated": 1724968268,
+ "private": false,
+ "featured": false,
+ "plays": 1693194,
+ "installs": 256588,
+ "plays_14d": 1227702,
+ "tags": [
+  {
+   "id": 9,
+   "name": "FTB"
+  },
+  {
+   "id": 12,
+   "name": "Magic"
+  },
+  {
+   "id": 13,
+   "name": "Tech"
+  },
+  {
+   "id": 55,
+   "name": "NeoForge"
+  },
+  {
+   "id": 101,
+   "name": "1.21"
+  },
+  {
+   "id": 23,
+   "name": "Exploration"
+  },
+  {
+   "id": 102,
+   "name": "Kitchen Sink"
+  }
+ ],
+ "links": [
+  {
+   "id": -1,
+   "name": "Wiki",
+   "link": "https://docs.feed-the-beast.com",
+   "type": "misc"
+  },
+  {
+   "id": -1,
+   "name": "Issue Tracker",
+   "link": "https://github.com/ftbteam/ftb-modpack-issues/issues",
+   "type": "misc"
+  }
+ ],
+ "art": [
+  {
+   "url": "https://cdn.feed-the-beast.com/blob/d9/d9e1ac17b1232176575ee10154dddea0110a26cc2f048c461a1ef288931624c5.png",
+   "type": "square",
+   "updated": 0,
+   "width": 512,
+   "height": 512,
+   "compressed": false,
+   "mirrors": [],
+   "id": -1,
+   "sha1": "7a65d2524f5700dce550e95c5af6da3f08b8a7eb",
+   "title": "Logo",
+   "order": 0
+  },
+  {
+   "url": "https://cdn.feed-the-beast.com/blob/56/5622da90ca4f1b55d9e2ca43f4f61fd1803a100c1f8a6e71bcdb788d8250f080.png",
+   "type": "splash",
+   "updated": 0,
+   "width": 1920,
+   "height": 1080,
+   "compressed": false,
+   "mirrors": [],
+   "id": -1,
+   "sha1": "f54d6e8efc9b9a9ef46ee69c695122a49da5e264",
+   "title": "Background",
+   "order": 1
+  }
+ ],
+ "authors": [
+  {
+   "id": -1,
+   "website": "https://www.feed-the-beast.com/",
+   "name": "FTB Team",
+   "type": "team",
+   "updated": 0
+  }
+ ],
+ "versions": [
+  {
+   "specs": {
+    "minimum": 4096,
+    "recommended": 6144,
+    "id": -1
+   },
+   "targets": [
+    {
+     "id": -1,
+     "name": "minecraft",
+     "version": "1.21.1",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "id": -1,
+     "name": "neoforge",
+     "version": "21.1.51",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "id": -1,
+     "name": "java",
+     "version": "21.0.4+7-LTS",
+     "type": "runtime",
+     "updated": 0
+    }
+   ],
+   "id": 12482,
+   "name": "1.0.0",
+   "type": "release",
+   "updated": 1726343594,
+   "released": 1726343594,
+   "private": false
+  },
+  {
+   "specs": {
+    "minimum": 4096,
+    "recommended": 6144,
+    "id": -1
+   },
+   "targets": [
+    {
+     "id": -1,
+     "name": "minecraft",
+     "version": "1.21.1",
+     "type": "game",
+     "updated": 0
+    },
+    {
+     "id": -1,
+     "name": "neoforge",
+     "version": "21.1.51",
+     "type": "modloader",
+     "updated": 0
+    },
+    {
+     "id": -1,
+     "name": "java",
+     "version": "21.0.4+7-LTS",
+     "type": "runtime",
+     "updated": 0
+    }
+   ],
+   "id": 12486,
+   "name": "1.1.0",
+   "type": "release",
+   "updated": 1726555564,
+   "released": 1726555564,
+   "private": false
+  }
+ ],
+ "provider": "modpacks.ch",
+ "notification": "",
+ "rating": {
+  "id": -1,
+  "configured": false,
+  "verified": false,
+  "age": 7,
+  "gambling": false,
+  "frightening": true,
+  "alcoholdrugs": false,
+  "nuditysexual": false,
+  "sterotypeshate": false,
+  "language": false,
+  "violence": true
+ },
+ "meta": {
+  "supportsWorlds": true,
+  "curseforgeProjectId": 1103362,
+  "isLegacy": false
+ }
+}

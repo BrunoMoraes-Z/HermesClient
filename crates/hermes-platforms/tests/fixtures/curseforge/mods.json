@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "id": 238222, "gameId": 432, "name": "Just Enough Items (JEI)", "slug": "jei",
+      "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/jei" },
+      "summary": "View Items and Recipes", "downloadCount": 1.0, "classId": 6,
+      "authors": [ { "id": 1, "name": "mezz" } ], "categories": [], "latestFilesIndexes": [],
+      "allowModDistribution": true
+    },
+    {
+      "id": 500, "gameId": 432, "name": "Faithful", "slug": "faithful",
+      "links": { "websiteUrl": "https://www.curseforge.com/minecraft/texture-packs/faithful" },
+      "summary": "Textures", "downloadCount": 1.0, "classId": 12,
+      "authors": [], "categories": [], "latestFilesIndexes": [],
+      "allowModDistribution": false
+    }
+  ]
+}

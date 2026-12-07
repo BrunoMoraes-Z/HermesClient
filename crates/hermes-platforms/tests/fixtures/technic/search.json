@@ -1,0 +1,109 @@
+{
+ "modpacks": [
+  {
+   "id": "735902",
+   "name": "Tekkit Legends",
+   "slug": "tekkit-legends",
+   "url": "https://www.technicpack.net/modpack/tekkit-legends.735902",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/735902.png?1765910032"
+  },
+  {
+   "id": "552547",
+   "name": "Tekkit",
+   "slug": "tekkitmain",
+   "url": "https://www.technicpack.net/modpack/tekkitmain.552547",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/552547.png?1759513210"
+  },
+  {
+   "id": "552560",
+   "name": "Tekkit Classic",
+   "slug": "tekkit",
+   "url": "https://www.technicpack.net/modpack/tekkit.552560",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/552560.png?1774914004"
+  },
+  {
+   "id": "552675",
+   "name": "Tekkit Lite",
+   "slug": "tekkitlite",
+   "url": "https://www.technicpack.net/modpack/tekkitlite.552675",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/552675.png?1631992514"
+  },
+  {
+   "id": "1935271",
+   "name": "Tekkit 2",
+   "slug": "tekkit-2",
+   "url": "https://www.technicpack.net/modpack/tekkit-2.1935271",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/1935271.png?1765909988"
+  },
+  {
+   "id": "1988819",
+   "name": "Tekkit SMP (2025)",
+   "slug": "tekkit-smp",
+   "url": "https://www.technicpack.net/modpack/tekkit-smp.1988819",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/1988819.png?1765909962"
+  },
+  {
+   "id": "1253751",
+   "name": "Tekxit 3 [Official]",
+   "slug": "tekxit-3-official-1122",
+   "url": "https://www.technicpack.net/modpack/tekxit-3-official-1122.1253751",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/1253751.png?1767109160"
+  },
+  {
+   "id": "786294",
+   "name": "The Classic Pack",
+   "slug": "tc-redux",
+   "url": "https://www.technicpack.net/modpack/tc-redux.786294",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/786294.png?1734992860"
+  },
+  {
+   "id": "697965",
+   "name": "Tekxit 2 Older (Official)",
+   "slug": "tekxit-2-mc17",
+   "url": "https://www.technicpack.net/modpack/tekxit-2-mc17.697965",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/697965.png?1771517436"
+  },
+  {
+   "id": "1718228",
+   "name": "Tekxit 3.14 Pi (Official)",
+   "slug": "tekxit-314-official-1122",
+   "url": "https://www.technicpack.net/modpack/tekxit-314-official-1122.1718228",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/1718228.png?1786124869"
+  },
+  {
+   "id": "968900",
+   "name": "Advanced Wizardry",
+   "slug": "advanced-wizardry",
+   "url": "https://www.technicpack.net/modpack/advanced-wizardry.968900",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/968900.png?1665071435"
+  },
+  {
+   "id": "685506",
+   "name": "IndustrialBox",
+   "slug": "industrialbox",
+   "url": "https://www.technicpack.net/modpack/industrialbox.685506",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/685506.png?1466731092"
+  },
+  {
+   "id": "1921233",
+   "name": "Tekxit 4 (Official)",
+   "slug": "tekxit-4-official",
+   "url": "https://www.technicpack.net/modpack/tekxit-4-official.1921233",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/1921233.png?1794433802"
+  },
+  {
+   "id": "598176",
+   "name": "A Era do Futuro Brasil",
+   "slug": "mine-work-a-era-do-futuro-2",
+   "url": "https://www.technicpack.net/modpack/mine-work-a-era-do-futuro-2.598176",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/598176.png?1741401870"
+  },
+  {
+   "id": "1246406",
+   "name": "TCR Classic Refined 1.12+",
+   "slug": "tcr-classic-refined-112",
+   "url": "https://www.technicpack.net/modpack/tcr-classic-refined-112.1246406",
+   "iconUrl": "https://cdn.technicpack.net/platform2/pack-icons/1246406.png?1719782676"
+  }
+ ]
+}

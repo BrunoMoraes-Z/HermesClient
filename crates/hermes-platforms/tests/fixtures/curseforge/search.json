@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "id": 238222, "gameId": 432, "name": "Just Enough Items (JEI)", "slug": "jei",
+      "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/jei", "wikiUrl": "", "issuesUrl": "https://github.com/mezz/JustEnoughItems/issues", "sourceUrl": "https://github.com/mezz/JustEnoughItems" },
+      "summary": "View Items and Recipes", "status": 4, "downloadCount": 412345678.0, "isFeatured": false,
+      "primaryCategoryId": 421, "classId": 6,
+      "categories": [ { "id": 421, "gameId": 432, "name": "API and Library", "slug": "library-api", "classId": 6 } ],
+      "authors": [ { "id": 32358, "name": "mezz", "url": "https://www.curseforge.com/members/mezz" } ],
+      "logo": { "id": 1, "modId": 238222, "title": "logo", "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/29/69/256/256/635838945588716414.jpeg", "url": "https://media.forgecdn.net/avatars/29/69/635838945588716414.jpeg" },
+      "screenshots": [], "mainFileId": 4712345,
+      "latestFilesIndexes": [ { "gameVersion": "1.20.1", "fileId": 4712345, "filename": "jei-1.20.1-forge-15.2.0.27.jar", "releaseType": 1, "modLoader": 1 } ],
+      "dateCreated": "2015-11-23T00:00:00Z", "dateModified": "2024-01-01T00:00:00Z", "dateReleased": "2024-01-01T00:00:00Z",
+      "allowModDistribution": true, "gamePopularityRank": 1, "isAvailable": true, "thumbsUpCount": 1200
+    }
+  ],
+  "pagination": { "index": 0, "pageSize": 20, "resultCount": 1, "totalCount": 1 }
+}

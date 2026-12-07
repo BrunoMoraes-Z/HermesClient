@@ -1,0 +1,38 @@
+{
+ "id": 552547,
+ "name": "tekkitmain",
+ "displayName": "Tekkit",
+ "user": "sct",
+ "url": null,
+ "platformUrl": "https://www.technicpack.net/modpack/tekkitmain.552547",
+ "minecraft": "1.4.7",
+ "ratings": 2,
+ "installs": 3742495,
+ "runs": 22498868,
+ "description": "We have Liftoff! Tekkit has launched into a new era, and with it new frontiers to explore! Dimensions, pockets and planets, it’s all there for you and your friends to exploit and conquer.",
+ "tags": null,
+ "isServer": false,
+ "isOfficial": true,
+ "version": "1.0",
+ "feed": [
+  {
+   "user": "Pyker",
+   "date": 1707659659,
+   "content": "Lumy Skin Patch has been updated to 1.0.13 so skins should be working again. Existing modpack builds were updated to the fixed version.",
+   "avatar": "https://gravatar.com/avatar/6c8909a6d20966ade52d88c1fb146561bb0acbf6c54dec7f2ed0b78a9967c8ef?s=60&d=retro",
+   "url": "https://www.technicpack.net/status/4962142"
+  }
+ ],
+ "icon": {
+  "url": "https://cdn.technicpack.net/platform2/pack-icons/552547.png?1759513210"
+ },
+ "logo": {
+  "url": "https://cdn.technicpack.net/platform2/pack-logos/552547.png?1759513210"
+ },
+ "background": {
+  "url": "https://cdn.technicpack.net/platform2/pack-backgrounds/552547.jpg?1759513210"
+ },
+ "solder": "https://solder.technicpack.net/api/",
+ "discordServerId": "42463947818795009",
+ "serverPackUrl": "https://servers.technicpack.net/Technic/servers/tekkitmain/Tekkit_Server_v1.2.9g-2.zip"
+}

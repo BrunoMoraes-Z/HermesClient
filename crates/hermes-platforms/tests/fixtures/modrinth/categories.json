@@ -1,0 +1,242 @@
+[
+ {
+  "icon": "",
+  "name": "128x",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "16x",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "256x",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "32x",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "48x",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "512x+",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "64x",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "8x-",
+  "project_type": "resourcepack",
+  "header": "resolutions"
+ },
+ {
+  "icon": "",
+  "name": "adventure",
+  "project_type": "mod",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "adventure",
+  "project_type": "modpack",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "adventure-mode",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_meta"
+ },
+ {
+  "icon": "",
+  "name": "anarchy",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_gameplay"
+ },
+ {
+  "icon": "",
+  "name": "atmosphere",
+  "project_type": "shader",
+  "header": "features"
+ },
+ {
+  "icon": "",
+  "name": "audio",
+  "project_type": "resourcepack",
+  "header": "features"
+ },
+ {
+  "icon": "",
+  "name": "battle-royale",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_gameplay"
+ },
+ {
+  "icon": "",
+  "name": "bedwars",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_gameplay"
+ },
+ {
+  "icon": "",
+  "name": "blocks",
+  "project_type": "resourcepack",
+  "header": "features"
+ },
+ {
+  "icon": "",
+  "name": "bloom",
+  "project_type": "shader",
+  "header": "features"
+ },
+ {
+  "icon": "",
+  "name": "bosses",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_features"
+ },
+ {
+  "icon": "",
+  "name": "cartoon",
+  "project_type": "shader",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "challenging",
+  "project_type": "modpack",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "classes",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_features"
+ },
+ {
+  "icon": "",
+  "name": "colored-lighting",
+  "project_type": "shader",
+  "header": "features"
+ },
+ {
+  "icon": "",
+  "name": "combat",
+  "project_type": "modpack",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "combat",
+  "project_type": "resourcepack",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "competitive",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_community"
+ },
+ {
+  "icon": "",
+  "name": "core-shaders",
+  "project_type": "resourcepack",
+  "header": "features"
+ },
+ {
+  "icon": "",
+  "name": "creative-mode",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_meta"
+ },
+ {
+  "icon": "",
+  "name": "creator-community",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_community"
+ },
+ {
+  "icon": "",
+  "name": "crossplay",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_meta"
+ },
+ {
+  "icon": "",
+  "name": "cursed",
+  "project_type": "shader",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "cursed",
+  "project_type": "resourcepack",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "cursed",
+  "project_type": "mod",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "custom-content",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_features"
+ },
+ {
+  "icon": "",
+  "name": "decoration",
+  "project_type": "mod",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "decoration",
+  "project_type": "resourcepack",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "dungeons",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_features"
+ },
+ {
+  "icon": "",
+  "name": "economy",
+  "project_type": "minecraft_java_server",
+  "header": "minecraft_server_features"
+ },
+ {
+  "icon": "",
+  "name": "economy",
+  "project_type": "mod",
+  "header": "categories"
+ },
+ {
+  "icon": "",
+  "name": "entities",
+  "project_type": "resourcepack",
+  "header": "features"
+ }
+]

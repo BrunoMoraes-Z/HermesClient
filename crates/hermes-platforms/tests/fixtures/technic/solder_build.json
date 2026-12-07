@@ -1,0 +1,29 @@
+{
+ "minecraft": "1.6.4",
+ "forge": null,
+ "java": "",
+ "memory": 0,
+ "mods": [
+  {
+   "name": "applied-energistics",
+   "version": "v14-finale3",
+   "md5": "7d08e4086b31588925756d30a10de088",
+   "url": "https://mirror-mods.technicpack.net/mods/applied-energistics/applied-energistics-v14-finale3.zip",
+   "filesize": 1212676
+  },
+  {
+   "name": "backpacks",
+   "version": "v1.28.37",
+   "md5": "fc8edcfff37783300eeff75ab74e5cca",
+   "url": "https://mirror-mods.technicpack.net/mods/backpacks/backpacks-v1.28.37.zip",
+   "filesize": 144338
+  },
+  {
+   "name": "balkonsweaponmod",
+   "version": "v1.13",
+   "md5": "fe38472293a6f0ed3905c070ed0967fc",
+   "url": "https://mirror-mods.technicpack.net/mods/balkonsweaponmod/balkonsweaponmod-v1.13.zip",
+   "filesize": 231452
+  }
+ ]
+}

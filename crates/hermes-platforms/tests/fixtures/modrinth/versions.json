@@ -1,0 +1,78 @@
+[
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "fabric",
+   "quilt"
+  ],
+  "environment": "client_only",
+  "id": "OihdIimA",
+  "project_id": "AANobbMI",
+  "author_id": "TEZXhE2U",
+  "featured": false,
+  "name": "Sodium 0.5.13 for Fabric",
+  "version_number": "mc1.20.1-0.5.13-fabric",
+  "changelog": "This is a stable release which back-ports many fixes and improvements from newer versions of Sodium.\n\nFor more information about the (many) changes in this release, please see the change-log for [Sodi",
+  "changelog_url": null,
+  "date_published": "2025-03-03T17:45:49.132919Z",
+  "downloads": 12954773,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "KcvCzyWY",
+    "hashes": {
+     "sha512": "81c64f9c2d3402dfa43ee54d8f5a054f5243bfb08984e3addcab9fe885073c79c43c1c8c41e8f30b625d26a656f82a8e5f370bbbbf222ff1c08f4b324edb7ea4",
+     "sha1": "bcdbf37d9494e405cba210d7a80ed58e756297b5"
+    },
+    "url": "https://cdn.modrinth.com/data/AANobbMI/versions/OihdIimA/sodium-fabric-0.5.13%2Bmc1.20.1.jar",
+    "filename": "sodium-fabric-0.5.13+mc1.20.1.jar",
+    "primary": true,
+    "size": 971552,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "fabric",
+   "quilt"
+  ],
+  "environment": "client_only",
+  "id": "ryOMVRuG",
+  "project_id": "AANobbMI",
+  "author_id": "TEZXhE2U",
+  "featured": false,
+  "name": "Sodium 0.5.12 (Beta 2) for Fabric 1.20.1",
+  "version_number": "mc1.20.1-0.5.12-beta.2-fabric",
+  "changelog": "This version backports many improvements and bug fixes from newer versions of Sodium 0.6. We recommend that players and mod pack authors update to this version, as some changes can significantly impro",
+  "changelog_url": null,
+  "date_published": "2025-02-26T00:54:03.278312Z",
+  "downloads": 625320,
+  "version_type": "beta",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "QRwpUN42",
+    "hashes": {
+     "sha1": "8f6bdf3c1fe2737f819fd4f186f5d89ad68d2e51",
+     "sha512": "e6906b77e709c17bfe445d065353010853cad58a65252f70f9e7e06113156f21c85e91a71e5ccebb4ea0f0168280737bb12ae407e115a9f1df3b5e8d21b87ec5"
+    },
+    "url": "https://cdn.modrinth.com/data/AANobbMI/versions/ryOMVRuG/sodium-fabric-0.5.12-beta.2%2Bmc1.20.1.jar",
+    "filename": "sodium-fabric-0.5.12-beta.2+mc1.20.1.jar",
+    "primary": true,
+    "size": 971376,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ }
+]

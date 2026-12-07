@@ -1,0 +1,24 @@
+{
+  "data": {
+    "isCacheBuilt": true,
+    "exactMatches": [
+      {
+        "id": 238222,
+        "file": {
+          "id": 4712345, "gameId": 432, "modId": 238222, "displayName": "jei-1.20.1-forge-15.2.0.27",
+          "fileName": "jei-1.20.1-forge-15.2.0.27.jar", "releaseType": 1,
+          "hashes": [ { "value": "aabbccddeeff00112233445566778899aabbccdd", "algo": 1 } ],
+          "fileDate": "2024-01-01T00:00:00Z", "fileLength": 1234567,
+          "downloadUrl": "https://edge.forgecdn.net/files/4712/345/jei-1.20.1-forge-15.2.0.27.jar",
+          "gameVersions": [ "1.20.1", "Forge" ], "dependencies": [], "fileFingerprint": 3608431418
+        },
+        "latestFiles": []
+      }
+    ],
+    "exactFingerprints": [ 3608431418 ],
+    "partialMatches": [],
+    "partialMatchFingerprints": {},
+    "installedFingerprints": [ 3608431418, 1 ],
+    "unmatchedFingerprints": [ 1 ]
+  }
+}

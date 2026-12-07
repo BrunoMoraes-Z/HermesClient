@@ -1,0 +1,29 @@
+[package]
+name = "hermes-platforms"
+description = "Modrinth, CurseForge, Technic and FTB clients; modpack formats."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+hermes-core.workspace = true
+hermes-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+url.workspace = true
+zip.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# MIT/Apache-2.0: MD5 for Technic Solder mods (the hermes-net Downloader has no MD5 support).
+md-5 = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+# MIT/Apache-2.0: fake HTTP server for client tests.
+wiremock = "0.6"
