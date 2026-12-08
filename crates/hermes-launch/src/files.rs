@@ -96,7 +96,6 @@ pub(crate) async fn ensure_game_files(
     warnings: &mut Vec<LaunchWarning>,
 ) -> Result<GameFiles> {
     let dirs = &ctx.dirs;
-    let check_cancel = || if cancel.is_cancelled() { Err(LaunchError::Cancelled) } else { Ok(()) };
 
     // ---- client jar + libraries + log config
     progress.stage(Stage::DownloadingLibraries);
@@ -155,8 +154,8 @@ pub(crate) async fn ensure_game_files(
         }
         _ => None,
     };
-    check_cancel()?;
-    ctx.downloader.download_all(specs, progress.clone(), cancel).await.map_err(|e| LaunchError::from(e).normalize())?;
+    crate::check_cancelled(cancel)?;
+    crate::send_boxed(ctx.downloader.download_all(specs, progress.clone(), cancel)).await.map_err(|e| LaunchError::from(e).normalize())?;
 
     for (rel, dest, name) in to_pin {
         let d = dest.clone();
@@ -171,7 +170,7 @@ pub(crate) async fn ensure_game_files(
 
     // ---- assets
     progress.stage(Stage::DownloadingAssets);
-    check_cancel()?;
+    crate::check_cancelled(cancel)?;
     let index = ctx.meta.asset_index(merged).await?;
     let index_id = merged.asset_index_id().to_owned();
     let objects_dir = dirs.assets().join("objects");
@@ -181,8 +180,8 @@ pub(crate) async fn ensure_game_files(
         blocking(move || Ok(missing_objects(&index, &objects_dir))).await?
     };
     tracing::debug!(missing = specs.len(), total = index.objects.len(), "asset objects");
-    check_cancel()?;
-    ctx.downloader.download_all(specs, progress.clone(), cancel).await.map_err(|e| LaunchError::from(e).normalize())?;
+    crate::check_cancelled(cancel)?;
+    crate::send_boxed(ctx.downloader.download_all(specs, progress.clone(), cancel)).await.map_err(|e| LaunchError::from(e).normalize())?;
 
     let layout = index.layout();
     let game_assets = match layout {

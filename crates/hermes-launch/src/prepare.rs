@@ -107,7 +107,6 @@ pub async fn prepare(
     progress: Arc<dyn ProgressSink>,
     cancel: &CancellationToken,
 ) -> Result<PreparedLaunch> {
-    let check = || if cancel.is_cancelled() { Err(LaunchError::Cancelled) } else { Ok(()) };
     progress.stage(Stage::ResolvingVersion);
     let repo = InstanceRepo::new(ctx.dirs.clone());
     let instance = repo.load(&req.instance)?;
@@ -120,15 +119,18 @@ pub async fn prepare(
     let mut warnings = Vec::new();
 
     let vanilla = ctx.meta.version_json_by_id(&game, CachePolicy::Normal).await?;
-    check()?;
+    crate::check_cancelled(cancel)?;
     let java8_only = requires_java8_only(kind, &game);
-    let loader_version = || cfg.loader.version.clone().filter(|v| !v.is_empty()).ok_or(LaunchError::LoaderVersionMissing { kind });
+    // A plain value, not a closure borrowing `cfg`: borrows held across `.await` make the
+    // future's `Send` impl not general enough for `tokio::spawn`.
+    let configured_loader = cfg.loader.version.clone().filter(|v| !v.is_empty());
+    let loader_version = move || configured_loader.clone().ok_or(LaunchError::LoaderVersionMissing { kind });
     let (merged, early_java) = match kind {
         LoaderKind::Vanilla => (vanilla.clone(), None),
         LoaderKind::Fabric | LoaderKind::Quilt => {
             let v = loader_version()?;
-            let profile = ctx.meta.loader_profile(kind, &game, &v).await?;
-            (ctx.meta.resolve(profile).await?, None)
+            let profile = crate::send_boxed(ctx.meta.loader_profile(kind, &game, &v)).await?;
+            (crate::send_boxed(ctx.meta.resolve(profile)).await?, None)
         }
         // Forge ≤ 1.5.2 is a jar mod applied over vanilla after the files are ready (`crate::legacy`).
         LoaderKind::Forge if crate::legacy::is_jar_mod_forge(kind, &game) => (vanilla.clone(), None),
@@ -148,10 +150,10 @@ pub async fn prepare(
                 java: java.path.clone(),
             };
             let profile = installer.install(&r, progress.clone(), cancel).await.map_err(LaunchError::normalize)?;
-            (ctx.meta.resolve(profile).await?, Some(java))
+            (crate::send_boxed(ctx.meta.resolve(profile)).await?, Some(java))
         }
     };
-    check()?;
+    crate::check_cancelled(cancel)?;
     let main_class = merged
         .main_class
         .clone()
@@ -200,14 +202,26 @@ pub async fn prepare(
 
     // ---- files
     let libs = resolve_libraries(&merged, &RuleContext::current())?;
-    let mut files = ensure_game_files(ctx, &merged, &game, &libs, &layout.game_dir, &progress, cancel, &mut warnings).await?;
+    let mut files = crate::send_boxed(ensure_game_files(ctx, &merged, &game, &libs, &layout.game_dir, &progress, cancel, &mut warnings)).await?;
     // Jar mods / Forge ≤ 1.5.2 / FML runtime files: the patched jar replaces the vanilla one.
     if let Some(l) =
-        crate::legacy::prepare_legacy(ctx, &cfg, &instance.dir, &layout.game_dir, &files.client_jar, &progress, cancel).await?
+        crate::send_boxed(crate::legacy::prepare_legacy(ctx, &cfg, &instance.dir, &layout.game_dir, &files.client_jar, &progress, cancel)).await?
     {
         files.client_jar = l.client_jar;
     }
-    check()?;
+    // Pre-1.6: launcher-owned agent for the retired skin/cape/resource/session services, and the
+    // applet-style launch for ModLoader jars (`crate::legacy::fixes`).
+    let legacy_launch = crate::send_boxed(crate::legacy::legacy_launch_adjustments(
+        ctx,
+        &cfg,
+        files.asset_layout,
+        &main_class,
+        &files.client_jar,
+        &req.credentials,
+    ))
+    .await?;
+    raw_jvm.extend(legacy_launch.jvm_args.iter().cloned());
+    crate::check_cancelled(cancel)?;
 
     // ---- natives
     progress.stage(Stage::ExtractingNatives);
@@ -251,6 +265,8 @@ pub async fn prepare(
     if !modern_forge && !classpath.contains(&files.client_jar) {
         classpath.push(files.client_jar.clone());
     }
+    classpath.extend(legacy_launch.classpath.iter().cloned());
+    let main_class = legacy_launch.main_class.clone().unwrap_or(main_class);
 
     // ---- JVM flags
     let max = cfg.java.max_memory_mb.unwrap_or(ctx.java_defaults.max_memory_mb);

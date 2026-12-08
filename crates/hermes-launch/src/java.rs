@@ -102,8 +102,8 @@ async fn managed(
         return Ok(j);
     }
     let installer = RuntimeInstaller::new(ctx.http.clone(), ctx.dirs.java());
-    let rt = installer
-        .install(&RuntimeRequest::native(major, component), progress.as_ref(), cancel)
+    let request = RuntimeRequest::native(major, component);
+    let rt = crate::send_boxed(installer.install(&request, progress.as_ref(), cancel))
         .await
         .map_err(|e| LaunchError::from(e).normalize())?;
     Ok(SelectedJava { path: rt.launch_bin, home: rt.home, major, vm: VmKind::HotSpot, managed: true })

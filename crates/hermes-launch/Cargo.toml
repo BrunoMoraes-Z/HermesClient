@@ -27,6 +27,7 @@ async-trait.workspace = true
 time.workspace = true
 uuid.workspace = true
 sha1.workspace = true
+sha2.workspace = true
 hex.workspace = true
 zip.workspace = true
 # forge: installer work directory (MIT/Apache-2.0).
@@ -38,3 +39,5 @@ wiremock = "0.6"
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
+# legacy_e2e: Technic Solder client for the real Tekkit Classic import.
+hermes-platforms.workspace = true

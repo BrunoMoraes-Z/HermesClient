@@ -35,7 +35,17 @@ Other public items: `LaunchError`/`LaunchWarning`/`ExitInfo` (`Localize`, ids `l
 `QuickPlay` (`Singleplayer`/`Multiplayer`/`Realms`; defaults to the instance's
 `auto_join_server`), `InstanceLayout`, `LogParser`/`Redactor`, `args::Substitutions`,
 `natives::extract_natives`, `files::LibraryPins`, `java::find_managed`,
-`LoaderInstaller`/`LoaderInstallRequest`, `FLUENT_EN_US`/`FLUENT_PT_BR`.
+`LoaderInstaller`/`LoaderInstallRequest`, `FLUENT_EN_US`/`FLUENT_PT_BR`,
+`shim::{SHIM_JAR, SHIM_SHA256, SHIM_PROVIDER_CLASS, shim_jar_path, ensure_shim_jar, shim_jvm_args}`,
+`LaunchOptions::writability_shim` (default `true`).
+
+`prepare` and `launch` return `Send` futures (checked at compile time by a unit test that
+`tokio::spawn`s them): the UI spawns them as ordinary tokio tasks. Dependency futures whose
+`Send` the compiler cannot prove once nested (rust-lang/rust#110338: "`Send`/`FnOnce` is not
+general enough") are boxed with `crate::send_boxed`, cancellation checks are plain functions
+instead of closures borrowing the token, and the per-file download streams in `hermes-net`
+(`Downloader::download_all`) and `hermes-java` (`RuntimeInstaller`) iterate indices instead of
+`&spec` closures.
 
 System Java in the sandbox: `SelectedJava::needs_home_drive(root)`, `JAVA_HOME_DRIVE_MIN_MAJOR`
 (24), `LaunchError::SystemJavaSandbox { path, major, stage: SystemJavaStage::{Drive, Spawn,
@@ -110,19 +120,65 @@ instances should store the returned `path`).
    `tmp`, `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` → instance `home`, CPU variables) plus the
    instance `launch.env`. Grants: read-only `libraries/`, `assets/`, `versions/<game>/`,
    `natives/`, `launch/` (+ Java home, by the sandbox); read-write `.minecraft/`, `home/`, `tmp/`.
-3. `Sandbox::spawn` with the ACL ledger at `<instance>/.hermes/acl-ledger.json` (host paths)
+3. **Writability shim** (sandboxed launches only, `LaunchOptions::writability_shim`): see below;
+   `-Xbootclasspath/a:Z:\libraries\hermesclient\hermes-nio-shim\<hash>\hermes-nio-shim.jar
+   -Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider` are
+   prepended to the JVM arguments after the jar's SHA-256 is verified (rewritten if it differs).
+4. `Sandbox::spawn` with the ACL ledger at `<instance>/.hermes/acl-ledger.json` (host paths)
    and the drive mapping (the sandbox adds "list this folder only" grants on the drive root and
    the folders leading to each grant, so `Path.toRealPath()` works).
-4. Supervision task: stdout/stderr → `LogParser` (incremental log4j XML + plain text, access
+5. Supervision task: stdout/stderr → `LogParser` (incremental log4j XML + plain text, access
    token redacted) → `GameEvent::Log` and `<instance>/logs/launch-<time>.log`; sandbox events;
    `PlaytimeTracker` checkpoint every 60 s; on exit: crash detection (non-zero code and a new file
    in `crash-reports/`), play time recorded, then process → virtual drive → instance lock are
    released and `GameEvent::Exited` is sent.
 
+## Writability shim (`java-shim/`, `src/shim.rs`)
+
+Inside the AppContainer the JDK's `checkAccess(WRITE)` — `Files.isWritable()` — returns `false`
+for folders and files the game can write (its `AccessCheck` ignores the integrity label; Windows
+assumes Medium and the Low-IL token fails no-write-up). `jdk.zipfs` then opens new jars
+read-only and Fabric/Quilt die with `error remapping game jars ... client-intermediary.jar.tmp
+can't be written`. `java-shim/` is our own (Apache-2.0) default `FileSystemProvider`:
+
+- `hermesclient.nio.WritableAccessProvider` delegates every operation to the platform provider;
+  only when the platform **denies `WRITE`** does it test the real thing — open an existing file
+  for writing (no truncation, nothing written) or create + delete
+  `.hermes-write-probe-*.tmp` in a directory. READ/EXECUTE keep the platform's answer.
+  Java 8u51 cannot even evaluate the check on the virtual drive (`FileSystemException: The
+  directory is not a subdirectory of the root directory`); then READ and WRITE are answered by
+  real opens and EXECUTE stays denied. `-Dhermesclient.nio.debug=true` logs each probe.
+- The JDK requires the default provider to own its `FileSystem` and `Path` objects, so
+  `ShimFileSystem`/`ShimPath`/`ShimDirectoryStream`/`ShimWatchService` are thin wrappers
+  (paths compare equal, `toFile()` works, watch keys report the registered path).
+- Installation: `-Djava.nio.file.spi.DefaultFileSystemProvider=<class>` is read by
+  `java.nio.file.FileSystems` since **Java 7** (not 9), so Java 8 needs nothing special; the jar
+  goes on `-Xbootclasspath/a` (the class is loaded through the system class loader, which
+  delegates to the boot loader), which keeps it off the game's class path (Knot, ModLauncher and
+  LaunchWrapper never see it). Verified on Java 8u51 (Mojang `jre-legacy`), 17, 21, 25 (Mojang)
+  and Temurin 25.
+- `java.io.File.canWrite()` is not affected (on Windows it only checks the read-only attribute;
+  it answers `true` even for read-only grants inside the container).
+- Build: `java-shim/build.ps1 -Jdk <JDK 17>` (javac `--release 8`, `-Xlint:all -Werror`, jar
+  entries sorted, fixed timestamp, no manifest) — rebuilding twice gives the same bytes.
+  The jar is committed and embedded with `include_bytes!`; `SHIM_SHA256` pins it (unit test) and
+  `ensure_shim_jar` checks the embedded bytes and the copy at
+  `<data>/libraries/hermesclient/hermes-nio-shim/<hash prefix>/hermes-nio-shim.jar` (read-only for
+  the game, like every library) before each launch.
+
 ## Tests
 
 `cargo test -p hermes-launch --lib --tests`: unit tests (placeholders, argfile escaping, log
-parser, natives extraction, asset materialization, pins, Fluent ids).
+parser, natives extraction, asset materialization, pins, Fluent ids, shim jar hash/repair,
+`prepare`/`launch` futures spawnable).
+
+`tests/nio_shim.rs` (ignored, `HERMES_E2E=1`, needs a JDK ≥ 9 `javac` — `HERMES_JAVAC` or the
+newest `C:\Program Files\Java\jdk-*`): runs `tests/fixtures/ShimProbe.java` in the real
+AppContainer through the virtual drive with every managed runtime, without and with the shim.
+
+| Runtime | Without shim | With shim |
+|---|---|---|
+| Mojang 8u51, 17.0.21, 21.0.13, 25.0.5; Temurin 25.0.1 | `isWritable` dir/file `false/false`, `zipfs` opens read-only → `ReadOnlyFileSystemException` | `isWritable` dir/file `true/true`, read-only grant `false`; `isReadable` `true`; new jar via `zipfs` written; `toRealPath` on dir, file and a jar in `libraries/` OK; `createTempFile`, `walkFileTree`, `WatchService` (key/path identity) OK; no probe files left |
 
 `tests/e2e.rs` (ignored, `HERMES_E2E=1`): real launches, see results below.
 
@@ -143,7 +199,15 @@ OpenGL context and resource reload; then a screenshot and `kill()`.
 | Vanilla 26.3 (latest release) | Mojang 25 | **OK** — `Using graphics backend OpenGL, using drivers: 3.3.0 NVIDIA 621.01`, `Using graphics device: NVIDIA GeForce RTX 5070 Ti`; JDK 25 `java.security`/`toRealPath` fine via `Z:` | ~12 s | `design/impl/launch-latest-release.png` |
 | Vanilla 1.12.2 (LWJGL 2, `minecraftArguments`) | Mojang 8 | **OK** (`-cp` on the command line, short thanks to `Z:`) | ~4 s | `design/impl/launch-vanilla-1.12.2.png` |
 | Forge 1.20.1 (47.4.28, via `src/forge`) | Mojang 17 | **OK** title screen | ~14 s | `design/impl/launch-forge-1.20.1.png` |
-| Fabric 1.21.1 (loader 0.20.1 + Fabric API) | Mojang 21 | **FAILS**: `RuntimeException: error remapping game jars [Z:\versions\1.21.1\1.21.1.jar]` / `IOException: the jar file Z:\instances\...\.minecraft\.fabric\remappedJars\minecraft-1.21.1-0.20.1\client-intermediary.jar.tmp can't be written` | — | — |
+| Fabric 1.21.1 (loader 0.20.1 + Fabric API 0.116.19, 54 mods) | Mojang 21 | **OK** with the writability shim — "Fabric is preparing JARs on first launch" (remap) then the first-run accessibility screen. Without the shim: `error remapping game jars` / `client-intermediary.jar.tmp can't be written` | ~28 s first launch (remap), ~15 s | `design/impl/launch-fabric-1.21.1.png` |
+| Quilt 1.21.1 (loader 0.30.2 + Fabric API) | Mojang 21 | **OK** with the shim (54 mods) | ~46 s first launch | `design/impl/launch-quilt-1.21.1.png` |
+| Fabric 26.3 (loader 0.20.1 + Fabric API 0.169.0) | Temurin 25 (imported) | **OK** (50 mods; unobfuscated, no remap) | ~30 s | `design/impl/launch-fabric-latest-release.png` |
+| Fabric 1.16.5 (loader 0.20.1 + Fabric API 0.42.0, 49 mods) | Mojang 8u51 | **OK** with the shim (remap on Java 8; title screen "Minecraft 1.16.5/Fabric (Modded)") | ~14 s | `design/impl/launch-fabric-1.16.5.png` |
+
+The rows above were re-run with the shim installed (every sandboxed launch now gets it):
+vanilla 1.21.1 (~8 s), 26.3 (~12 s), 1.12.2 (~3 s; one run of three crashed natively in LWJGL 2's
+`OpenAL64.dll` while opening the audio device, unrelated to the shim, the other two passed) and
+Forge 1.20.1 (~14 s) still reach the menu.
 
 System Java (same machine and day, latest release 26.3, Balanced, data root `%TEMP%\hermes-e2e`):
 
@@ -157,12 +221,14 @@ No JDK needed the import fallback on this machine; it is the only JDK ≥ 24 ins
 still receive the Java's host path (`forge/processors.rs` maps only the data root): a system
 JDK ≥ 24 chosen for a Forge install would fail there; import it or use a managed runtime.
 
-Fabric root cause (reproduced in `hermes-sandbox/tests/virtual_drive.rs`): inside any
-AppContainer `Files.isWritable()` returns `false` for writable paths (the JDK's `AccessCheck`
-ignores the integrity label and Windows assumes Medium for the Low-IL token), so `jdk.zipfs`
-opens the remapper's output jar read-only. Not related to `toRealPath`, which works. Fix options:
-hermes-sandbox README, risk 9. Fabric on unobfuscated versions (26.x) does not remap and is
-expected to work (not run).
+Fabric root cause (reproduced in `hermes-sandbox/tests/virtual_drive.rs` and
+`tests/nio_shim.rs`): inside any AppContainer `Files.isWritable()` returns `false` for writable
+paths, so `jdk.zipfs` opens the remapper's output jar read-only. Fixed by the writability shim
+(above). E2e caveat: several agents shared `%TEMP%\hermes-e2e` during these runs; a concurrent
+harness calling `VirtualDrive::cleanup_stale` on the same root removed the live `Z:` mapping
+twice (`FileNotFoundException: Z:\libraries\...` mid-game, and an `AccessDeniedException` in
+Knot's `toRealPath` once); on a quiet machine every case above passed. One launcher process per
+data root is assumed.
 
 Problems found and fixed during the runs (all in this crate):
 1. `UnsatisfiedLinkError: ...\tmp\lwjgl_<user>\3.3.3+5\x64\lwjgl.dll: Access is denied` — LWJGL
@@ -193,8 +259,28 @@ official Forge artifacts (no code from other launchers).
 - **Forge ≤ 1.5.2** (`legacy::forge`): `forge-<mc>-<v>-universal.zip`, else `-client.zip`
   (1.2.x, first 1.3.2 builds) from `maven.minecraftforge.net`, verified with the published
   `.sha1`, applied as a jar mod. Forge 1.2.5 builds before 3.2.4.110 do not bundle ModLoader:
-  the user must add ModLoader as a jar mod with `before_loader = true`
-  (`launch-legacy-modloader-required`); there is no official/stable ModLoader source.
+  the user adds it (below); a ModLoader zip listed after the loader is moved in front of it, and
+  without one the launch fails with `launch-legacy-modloader-required`.
+- **ModLoader / ModLoaderMP** (`legacy::modloader`): ModLoader has no official or redistributable
+  source, so Hermes never downloads it. `inspect_jar_mod` + `add_jar_mod` are the "Add ModLoader
+  jar" flow: zip validated, `ModLoader.class` found (also inside one top folder, flattened),
+  version read from the class (`b1.7.3`, `1.2.5`), SHA-256 compared with the archived official
+  releases (`KNOWN_MODLOADER`, digests from MCArchive), copied to `<instance>/jarmods/` and
+  ordered ModLoader → ModLoaderMP → loader → other jar mods; notices (`JarModNotice`) are
+  localized. `install_modloader_mp` downloads ModLoaderMP from Modrinth (archived there with the
+  author's permission; SHA-1 and size verified).
+- **Applet-style launch** (`legacy::fixes::needs_applet_launch`): ModLoader cannot run under
+  LaunchWrapper (its `jar:` code sources make ModLoader fail with "URI is not hierarchical"), so
+  when the patched jar contains ModLoader and no FML relauncher the main class becomes
+  `dev.hermesclient.legacyfix.LegacyLaunch` (our own `MinecraftApplet` host in the legacy jar).
+- **Legacy fixes** (`legacy::fixes`, `java/legacyfix/`, see `docs/legacy-research.md`): our own
+  Java agent (Java 7 bytecode, built by `java/legacyfix/build.ps1`, embedded; a unit test checks
+  the jar matches the sources) added with `-javaagent` for `pre-1.6`/`legacy` asset layouts
+  unless `launch.disable_legacy_fixes`. It rewrites the retired skin/cape/resource/session/
+  telemetry URLs in the game's constant pools to an in-process `hermeslegacy:` handler: skins
+  and capes from the current profile/texture APIs (64×32), the dead resource index fails fast so
+  the game installs the sounds placed in `resources/`, and `joinserver.jsp` uses the session
+  server. No proxy, no socket.
 - **FML 1.3–1.5 runtime files** (`legacy::fml`): the names/SHA-1s are read from
   `CoreFMLLibraries.class` and `fmlversion.properties` of the patched jar and the files are
   pre-placed in `<gameDir>/lib/` from `hermes_meta::library_corrections().fml_library`
@@ -204,11 +290,15 @@ official Forge artifacts (no code from other launchers).
   metadata; applied by `hermes_meta::library::resolve_library` and the legacy Forge installer.
 - **Technic** (`legacy::technic`): `detect_technic_pack(game_dir, api_minecraft)` +
   `apply_to_config` (`bin/modpack.jar` with `version.json` → loader from it; without →
-  jar mod; `bin/version.json`; else vanilla).
+  jar mod, version from `fmlversion.properties`; `bin/version.json`; else vanilla).
+  `finalize_technic_import(repo, id, solder_minecraft)` is the import hook to call once the pack
+  files are extracted into the instance.
+- **MultiMC / Prism exports** (`legacy::mmc`): `inspect_mmc_zip` / `import_mmc_zip` read
+  `instance.cfg` + `mmc-pack.json` + `patches/` (jar mod components, `customjar`, loaders) or old
+  `instMods/` instances and create the instance (used by the app's "Import file").
 - Very old versions: `map_to_resources`/`virtual` assets are materialized by `prepare`;
   Mojang's ≤ 1.5.2 JSONs start through LaunchWrapper; Java 8 is required up to 1.12.2 Forge.
-  **Later "legacy fixes" task**: skins/capes/sounds of ≤ 1.5.2 come from dead servers
-  (`s3.amazonaws.com/MinecraftSkins`, `MinecraftResources`) — no proxy is implemented.
+  Skins/capes/sounds of ≤ 1.5.2 are handled by the legacy fixes above.
 - Applet-era versions on Windows: `APPDATA` points at the instance folder so the game's and
   FML's `%APPDATA%\.minecraft` is the instance game directory (`legacy::appdata_override`).
 - Forge processors with a system JDK 24+ outside the data root map that Java home to an extra
@@ -218,6 +308,11 @@ Real legacy launches (`tests/legacy_e2e.rs`, Balanced sandbox, virtual drive, of
 2026-12-07): vanilla 1.2.5 and 1.5.2, Forge 1.2.5 (3.4.9.171), 1.4.7 (6.6.2.534),
 1.5.2 (7.8.1.738), 1.6.4 (9.11.1.1345), 1.7.10 (10.13.4.1614), 1.12.2 (14.23.5.2859) all reach
 the main menu (screenshots `design/impl/legacy-*.png`).
+
+Added 2026-12-07 (`HERMES_E2E_ROOT` = a separate temporary root): ModLoader 1.2.5 alone,
+ModLoader b1.7.3, Forge 1.2.5 3.2.3.108 + ModLoader + ModLoaderMP, Tekkit Classic 3.1.2 from
+the Technic Solder API (42 mods), a MultiMC-format export imported and launched, and skins/capes
+in-world on 1.2.5 and 1.5.2 (`design/impl/legacy-fixes-skins-*.png`).
 
 ```text
 $env:HERMES_E2E="1"; cargo test -p hermes-launch --test legacy_e2e -- --ignored --test-threads=1 --nocapture

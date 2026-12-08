@@ -117,7 +117,10 @@ async fn install_fabric_api(http: &HttpClient, mods: &Path, game: &str) {
         "https://api.modrinth.com/v2/project/fabric-api/version?game_versions=%5B%22{game}%22%5D&loaders=%5B%22fabric%22%5D"
     );
     let versions: serde_json::Value = http.get_json(&url).await.expect("modrinth");
-    let file = &versions[0]["files"][0];
+    let Some(file) = versions.get(0).map(|v| &v["files"][0]) else {
+        eprintln!("[e2e] no Fabric API build for {game}; launching the loader alone");
+        return;
+    };
     let spec = DownloadSpec {
         url: file["url"].as_str().unwrap().to_owned(),
         dest: mods.join(file["filename"].as_str().unwrap()),
@@ -208,7 +211,7 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         cfg.java.extra_jvm_args = vec!["-Dorg.lwjgl.util.Debug=true".into(), "-Dorg.lwjgl.util.DebugLoader=true".into()];
     }
     repo.save(&cfg).unwrap();
-    if loader == LoaderKind::Fabric {
+    if matches!(loader, LoaderKind::Fabric | LoaderKind::Quilt) {
         let mods = inst.game_dir().join("mods");
         std::fs::create_dir_all(&mods).unwrap();
         install_fabric_api(&http, &mods, &game).await;
@@ -227,7 +230,9 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         prepared.java.path.display(),
         prepared.warnings
     );
-    let mut session = launch(prepared, LaunchOptions::default()).await.unwrap_or_else(|e| panic!("launch failed: {e} ({e:?})"));
+    // `HERMES_E2E_NO_SHIM=1`: compare against a launch without the writability shim.
+    let options = LaunchOptions { writability_shim: std::env::var("HERMES_E2E_NO_SHIM").is_err(), ..LaunchOptions::default() };
+    let mut session = launch(prepared, options).await.unwrap_or_else(|e| panic!("launch failed: {e} ({e:?})"));
     eprintln!("[e2e] pid {} report {:?}", session.pid(), session.report());
     assert_eq!(!session.report().extra_drives.is_empty(), expect_java_drive, "Java home drive");
     eprintln!("[e2e] command: {}", session.display_command());
@@ -329,6 +334,27 @@ async fn e2e_vanilla_1_21_1() {
 #[ignore = "real launch: needs HERMES_E2E=1, network, a GPU and an interactive desktop"]
 async fn e2e_fabric_1_21_1() {
     run_case("fabric-1.21.1", Some("1.21.1"), LoaderKind::Fabric).await;
+}
+
+/// Quilt Loader (with Fabric API, which Quilt runs) — same remapping path as Fabric.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "real launch: needs HERMES_E2E=1, network, a GPU and an interactive desktop"]
+async fn e2e_quilt_1_21_1() {
+    run_case("quilt-1.21.1", Some("1.21.1"), LoaderKind::Quilt).await;
+}
+
+/// Fabric on the latest release (26.x: unobfuscated, no game-jar remapping).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "real launch: needs HERMES_E2E=1, network, a GPU and an interactive desktop"]
+async fn e2e_fabric_latest_release() {
+    run_case("fabric-latest-release", None, LoaderKind::Fabric).await;
+}
+
+/// Java-8-era Fabric (Mojang runtime 8u51, LWJGL 3.2).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "real launch: needs HERMES_E2E=1, network, a GPU and an interactive desktop"]
+async fn e2e_fabric_1_16_5() {
+    run_case("fabric-1.16.5", Some("1.16.5"), LoaderKind::Fabric).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

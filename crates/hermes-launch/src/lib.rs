@@ -34,6 +34,7 @@ pub mod natives;
 pub mod plan;
 pub mod prepare;
 pub mod session;
+pub mod shim;
 
 pub mod forge;
 pub mod legacy;
@@ -53,6 +54,22 @@ pub use logparse::{LogLine, LogParser, LogStream, Redactor};
 pub use plan::{BuiltPlan, InstanceLayout, PreparedLaunch, QuickPlay};
 pub use prepare::{LaunchRequest, prepare};
 pub use session::{ExitInfo, GameEvent, GameSession, LaunchOptions, SessionControl, launch};
+
+/// `Err(Cancelled)` once `cancel` fired. A function, not a closure borrowing the token:
+/// closures holding references across `.await` make `prepare` fail `tokio::spawn`.
+pub(crate) fn check_cancelled(cancel: &tokio_util::sync::CancellationToken) -> Result<()> {
+    if cancel.is_cancelled() { Err(LaunchError::Cancelled) } else { Ok(()) }
+}
+
+/// Boxes a dependency's future as `Send`. Proving `Send` here, on the concrete future,
+/// sidesteps the compiler's "`Send` is not general enough" limitation (rust-lang/rust#110338)
+/// that appears when some `async fn`s taking references are nested inside `prepare`/`launch`,
+/// which the UI spawns as ordinary tokio tasks.
+pub(crate) fn send_boxed<'a, T>(
+    fut: impl std::future::Future<Output = T> + Send + 'a,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>> {
+    Box::pin(fut)
+}
 
 /// Fluent resources shipped by this crate.
 pub const FLUENT_EN_US: &str = include_str!("../locales/en-US/hermes-launch.ftl");
@@ -169,4 +186,26 @@ mod locale_tests {
         "launch-exit-error",
         "launch-exit-ok",
     ];
+}
+
+#[cfg(test)]
+mod send_tests {
+    use std::sync::Arc;
+
+    use hermes_core::ProgressSink;
+    use tokio_util::sync::CancellationToken;
+
+    /// Compile-time check: the UI spawns `prepare` + `launch` as a normal tokio task.
+    #[allow(dead_code)]
+    fn prepare_and_launch_can_be_spawned(
+        ctx: crate::LaunchContext,
+        req: crate::LaunchRequest,
+        progress: Arc<dyn ProgressSink>,
+        cancel: CancellationToken,
+    ) {
+        drop(tokio::spawn(async move {
+            let prepared = crate::prepare(&ctx, req, progress, &cancel).await?;
+            crate::launch(prepared, crate::LaunchOptions::default()).await
+        }));
+    }
 }

@@ -36,13 +36,24 @@ pub struct LaunchOptions {
     pub virtual_drive: bool,
     /// `privateNetworkClientServer` ("Open to LAN").
     pub allow_lan: bool,
-    /// Process mitigations (see `hermes_sandbox::windows_mitigations`).
+    /// Process mitigations (see `hermes_sandbox::windows_mitigations_for`; the
+    /// Low-label image-load block depends on the profile).
     pub process_mitigations: bool,
+    /// Install the writability shim (`crate::shim`) when sandboxed on Windows, so
+    /// `Files.isWritable()` tells the truth inside the AppContainer (Fabric/Quilt
+    /// remapping). Disable only for diagnostics.
+    pub writability_shim: bool,
 }
 
 impl Default for LaunchOptions {
     fn default() -> Self {
-        Self { startup_window: Duration::from_secs(10), virtual_drive: true, allow_lan: false, process_mitigations: true }
+        Self {
+            startup_window: Duration::from_secs(10),
+            virtual_drive: true,
+            allow_lan: false,
+            process_mitigations: true,
+            writability_shim: true,
+        }
     }
 }
 
@@ -352,7 +363,12 @@ pub async fn launch(mut prepared: PreparedLaunch, opts: LaunchOptions) -> Result
     if let Some((_, alias)) = &java_drive {
         mappings.push(alias.clone());
     }
-    let built = prepared.build_plan(&|p: &Path| map_any(&mappings, p))?;
+    let mut built = prepared.build_plan(&|p: &Path| map_any(&mappings, p))?;
+    if drives_wanted && opts.writability_shim {
+        let jar = crate::shim::ensure_shim_jar(&prepared.dirs)?;
+        let args = crate::shim::shim_jvm_args(&map_any(&mappings, &jar));
+        built.plan.jvm_args.splice(0..0, args.into_iter().map(Arg::Plain));
+    }
     if let Some((path, contents)) = &built.argfile {
         hermes_store::write_atomic(path, contents.as_bytes())?;
     }
