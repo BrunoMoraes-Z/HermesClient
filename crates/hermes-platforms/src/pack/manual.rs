@@ -81,6 +81,39 @@ pub fn find_manual_downloads(folders: &[PathBuf], pending: &[ManualDownload]) ->
     found
 }
 
+/// Suffixes browsers and download managers use for files still being written (Chromium
+/// `.crdownload`, Firefox `.part`, Safari `.download`, generic `.tmp`/`.partial`, Opera
+/// `.opdownload`). Such files are never hashed.
+const INCOMPLETE_SUFFIXES: [&str; 6] = [".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload"];
+
+/// `true` for names of downloads still in progress (see [`INCOMPLETE_SUFFIXES`]) and of hidden or
+/// lock files (`.~lock`, `~$x`).
+pub fn is_incomplete_download_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with('.') || lower.starts_with("~$") || INCOMPLETE_SUFFIXES.iter().any(|s| lower.ends_with(s))
+}
+
+/// Checks one file against the `pending` list: index of the first pending file whose size (when
+/// published) and SHA-1 (or, failing that, CurseForge fingerprint) match. Symlinks, files larger
+/// than [`MAX_CANDIDATE_BYTES`] and unreadable files never match.
+pub fn match_manual_file(path: &Path, pending: &[ManualDownload]) -> Option<usize> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_CANDIDATE_BYTES {
+        return None;
+    }
+    let size = meta.len();
+    let candidates: Vec<usize> = (0..pending.len())
+        .filter(|i| pending[*i].hashes.sha1.is_some() || pending[*i].hashes.murmur2.is_some())
+        .filter(|i| pending[*i].size.is_none_or(|s| s == size))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let hashes = FileHashes::compute_reader(BufReader::new(file)).ok()?;
+    candidates.into_iter().find(|i| matches(&pending[*i], &hashes))
+}
+
 /// Copies a found file to `<root>/<dest_rel>` (the plan's sanitized destination). Returns the
 /// destination path.
 pub fn place_manual_download(root: &Path, manual: &ManualDownload, found: &Path) -> Result<PathBuf, PackError> {
@@ -146,5 +179,29 @@ mod tests {
         // Without any hash nothing is matched.
         m.hashes.murmur2 = None;
         assert!(find_manual_downloads(&[d.path().to_path_buf()], &[m]).is_empty());
+    }
+
+    #[test]
+    fn matches_a_single_file_by_hash_and_size() {
+        let d = tempfile::tempdir().unwrap();
+        let a = manual("a.jar", b"alpha contents", "mods/a.jar");
+        let b = manual("b.jar", b"bravo contents", "mods/b.jar");
+        let p = d.path().join("whatever.jar");
+        std::fs::write(&p, b"bravo contents").unwrap();
+        assert_eq!(match_manual_file(&p, &[a.clone(), b.clone()]), Some(1));
+        std::fs::write(&p, b"bravo c0ntents").unwrap();
+        assert_eq!(match_manual_file(&p, &[a.clone(), b]), None);
+        assert_eq!(match_manual_file(&d.path().join("missing.jar"), &[a]), None);
+        assert_eq!(match_manual_file(d.path(), &[]), None);
+    }
+
+    #[test]
+    fn incomplete_download_names() {
+        for n in ["a.jar.crdownload", "a.jar.part", "A.JAR.TMP", "a.partial", ".hidden.jar", "~$lock.jar", "x.opdownload"] {
+            assert!(is_incomplete_download_name(n), "{n}");
+        }
+        for n in ["a.jar", "pack.zip", "mod-1.0+part.jar"] {
+            assert!(!is_incomplete_download_name(n), "{n}");
+        }
     }
 }
