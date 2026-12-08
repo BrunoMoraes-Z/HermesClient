@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hermes_core::instance::InstanceConfig;
+use hermes_core::sandbox::{NetworkPolicy, SandboxProfile};
 use hermes_core::{InstanceId, LoaderKind, LogFormat, ProgressSink, SandboxPolicy, Stage};
 use hermes_instance::{InstanceLock, InstanceRepo};
 use hermes_java::{gc_flags, memory_flags, requires_java8_only, sanitize_jvm_args};
@@ -256,7 +257,16 @@ pub async fn prepare(
     };
     // A system JDK 24+ outside the data root is not refused here: when sandboxed, `launch`
     // exposes its home through a second virtual drive (and checks it with a preflight).
-    let policy = req.policy.clone().unwrap_or_else(|| cfg.sandbox.resolve());
+    let mut policy = req.policy.clone().unwrap_or_else(|| cfg.sandbox.resolve());
+    if policy.network == NetworkPolicy::ServerList
+        && policy.profile != SandboxProfile::Off
+        && !hermes_sandbox::SERVER_LIST_SUPPORTED
+    {
+        // Strict's "only listed servers" needs WFP (phase F4). Block the network instead of
+        // failing the launch: stricter than asked, never looser.
+        policy.network = NetworkPolicy::Blocked;
+        warnings.push(LaunchWarning::ServerListUnavailable);
+    }
 
     // ---- arguments (rules evaluated with the session features)
     let quick_play = req

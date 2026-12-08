@@ -186,7 +186,15 @@ impl RunningSessions {
 
     fn attach(&mut self, id: &str, name: &str, game: LaunchedGame, cx: &mut Context<Self>) {
         let started = local_now();
-        let LaunchedGame { pid, mut logs, mut exit, kill } = game;
+        let LaunchedGame { pid, mut logs, mut exit, kill, notices } = game;
+        if !notices.is_empty() {
+            let toasts = super::AppModels::get(cx).toasts;
+            toasts.update(cx, |t, cx| {
+                for n in notices {
+                    t.push(super::ToastKind::Warning, n, None, cx);
+                }
+            });
+        }
         let instance = id.to_owned();
         let pump = cx.spawn(async move |this, cx| {
             loop {

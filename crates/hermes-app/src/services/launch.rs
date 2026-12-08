@@ -58,6 +58,8 @@ pub struct LaunchedGame {
     pub exit: oneshot::Receiver<Option<i32>>,
     /// Cancelling kills the game.
     pub kill: CancellationToken,
+    /// Launch warnings the user should see as a notification (also written to the log).
+    pub notices: Vec<Message>,
 }
 
 fn kind_of(level: LogLevel) -> LogKind {
@@ -119,9 +121,10 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     }
     let sink = ctx.sink();
     let cancel = ctx.cancel.clone();
-    let mut session = tokio::spawn(async move {
+    let (mut session, warnings) = tokio::spawn(async move {
         let prepared = hermes_launch::prepare(&launch_ctx, request, sink, &cancel).await?;
-        hermes_launch::launch(prepared, hermes_launch::LaunchOptions::default()).await
+        let warnings: Vec<(Message, bool)> = prepared.warnings.iter().map(|w| (w.message(), w.is_notable())).collect();
+        hermes_launch::launch(prepared, hermes_launch::LaunchOptions::default()).await.map(|s| (s, warnings))
     })
     .await
     .map_err(internal_error)?
@@ -129,6 +132,13 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     let pid = session.pid();
     let mut events = session.take_events().ok_or_else(|| internal_error("game events already taken"))?;
     let (tx, rx) = mpsc::unbounded_channel();
+    let mut notices = Vec::new();
+    for (message, notable) in warnings {
+        let _ = tx.send(LogLine::localized(clock(None), LogKind::Warn, "hermes", message.clone()));
+        if notable {
+            notices.push(message);
+        }
+    }
     let (exit_tx, exit_rx) = oneshot::channel();
     let kill = CancellationToken::new();
     let k = kill.clone();
@@ -170,5 +180,5 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
         // Keep the session alive until the event stream ends.
         drop(session);
     });
-    Ok(LaunchedGame { pid: Some(pid), logs: rx, exit: exit_rx, kill })
+    Ok(LaunchedGame { pid: Some(pid), logs: rx, exit: exit_rx, kill, notices })
 }

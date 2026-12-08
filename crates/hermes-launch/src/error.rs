@@ -177,6 +177,16 @@ pub enum LaunchWarning {
     UnknownPlaceholder { name: String },
     /// A library without a published hash was pinned on first download (TOFU).
     LibraryPinned { name: String },
+    /// The profile asks for "only listed servers", which this platform cannot enforce yet: the
+    /// game runs with the network blocked instead (stricter, never looser).
+    ServerListUnavailable,
+}
+
+impl LaunchWarning {
+    /// Warnings the user should see right away (as a notification), not only in the log.
+    pub fn is_notable(&self) -> bool {
+        matches!(self, Self::ServerListUnavailable)
+    }
 }
 
 impl Localize for LaunchWarning {
@@ -193,6 +203,7 @@ impl Localize for LaunchWarning {
                 Message::new("launch-warning-unknown-placeholder").arg("name", name.as_str())
             }
             Self::LibraryPinned { name } => Message::new("launch-warning-library-pinned").arg("library", name.as_str()),
+            Self::ServerListUnavailable => Message::new("launch-warning-server-list-unavailable"),
         }
     }
 }

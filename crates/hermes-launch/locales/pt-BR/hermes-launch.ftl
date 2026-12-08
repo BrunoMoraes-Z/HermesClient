@@ -30,6 +30,7 @@ launch-error-cancelled = O lançamento foi cancelado.
 launch-warning-java-outside-data-root = O Java { $major } em { $path } está fora da pasta de dados do Hermes. O Hermes o executa no sandbox a partir de uma letra de unidade temporária; se isso falhar, copie-o para o Hermes ou use um Java gerenciado pelo Hermes.
 launch-warning-java-newer = Usando Java { $actual } para um jogo feito para o Java { $required }.
 launch-warning-unknown-placeholder = Os metadados da versão usam um argumento desconhecido (${ $name }); ele foi repassado sem alteração.
+launch-warning-server-list-unavailable = "Somente servidores da lista" ainda não está disponível neste sistema, então esta instância roda com a rede bloqueada (o singleplayer funciona). Para jogar online, permita todas as conexões nas configurações de sandbox da instância ou use o perfil Equilibrado.
 launch-warning-library-pinned = { $library } não publica checksum; o hash foi registrado no primeiro download e será verificado daqui em diante.
 launch-exit-ok = O jogo foi fechado normalmente.
 launch-exit-killed = O jogo foi interrompido.
