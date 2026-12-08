@@ -323,7 +323,7 @@ Notes:
 ### 2.3 Texture cache
 
 - `textures.minecraft.net/texture/<hash>` URLs are **content-addressed** (the hash identifies the image), therefore immutable. Permanent cache in `<cache>/textures/<hash>.png`, no revalidation.
-- LRU cleanup by total size (e.g. 50 MB).
+- LRU cleanup by total size (e.g. 50 MB) **[not implemented yet: textures are a few KB each]**.
 - Session server requests for third-party avatars (friends/server lists, if any) have a profile cache with a ~10 min TTL, respecting the rate limit.
 - Thumbnails (2D head, front body) generated from the texture and cached by `(hash, size, variant)`.
 
@@ -376,6 +376,8 @@ GPUI offers no 3D API nor direct access to the graphics device (the internal bac
 | D — Integration with GPUI's internal renderer | Custom element with its own primitives | Theoretically the most efficient | Unstable internal API. Would require forking GPUI. **Not recommended.** |
 
 **Recommendation:** **A** for the interactive preview and **C** (or A itself at a fixed angle) for thumbnails and avatars. Isolate rendering in a `hermes-skin-render` crate with no GPUI dependency (input: texture + parameters; output: RGBA), which makes testing and an eventual switch to B easier.
+
+**Implemented (option A):** `crates/hermes-skin-render` (perspective camera, back-face culling of the opaque base layer, z-buffer, perspective-correct nearest sampling, alpha-tested/blended second layer sorted back to front, flat directional shading, optional supersampling). `hermes-app` renders one BGRA frame per animation tick at device resolution into a GPUI `RenderImage` (the previous one is dropped from the atlas). Library tiles use a cached static three-quarter render; avatars paint the 8×8 face + hat with nearest neighbour. Cape textures are fetched with `hermes_auth::TextureCache` (only `textures.minecraft.net/texture/<hash>` URLs, PNG + size validated, cached in `<cache>/textures/<hash>.png`).
 
 ---
 

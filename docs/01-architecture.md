@@ -91,6 +91,7 @@ HermesClient/
 │   ├── hermes-instance/       # instances and groups, play time, content, servers.dat, ping, keybinds, icons, scanner
 │   ├── hermes-launch/         # pipeline: resolve → download → verify → build LaunchPlan (in progress)
 │   ├── hermes-sandbox/        # runs a LaunchPlan under a policy (own document)
+│   ├── hermes-skin-render/    # software rasterizer of the player model (skins, capes, heads); no I/O
 │   ├── hermes-theme/          # theme model, built-in themes, user TOML themes, contrast checks
 │   └── hermes-update/         # signed self-update (minisign manifest, staging, apply) + `hermes-release` tool
 │   # crates with user-facing messages ship crates/<crate>/locales/{en-US,pt-BR}/<crate>.ftl
@@ -120,6 +121,7 @@ Shared external dependency versions are declared in `[workspace.dependencies]` (
 | `hermes-instance` | Instance repository and groups, play time, instance content (mods/resource packs/shader packs), `servers.dat` (NBT), server list ping, `options.txt` keybinds, icons, resource pack scanner. | `hermes-core`, `hermes-store` | GPUI, `hermes-launch` |
 | `hermes-launch` | Orchestrates the pipeline (section 6) and produces a `LaunchPlan`; hands it to the sandbox; parses the log. Currently a skeleton that depends only on `hermes-core`. | (planned) `hermes-core`, `hermes-meta`, `hermes-net`, `hermes-store`, `hermes-java`, `hermes-auth`, `hermes-instance`, `hermes-sandbox` | GPUI |
 | `hermes-sandbox` | Receives `LaunchPlan` + `SandboxPolicy`, creates the confined process, exposes output streams and control (kill). | `hermes-core`, `tokio` (+ OS crates such as `windows`) | GPUI, network (`hermes-net`) |
+| `hermes-skin-render` | Software renderer of the Minecraft player model (docs/03 §2.5): skin normalization (legacy 64×32), box UV layout, idle pose, z-buffered perspective rasterizer, cape/head thumbnails. Input RGBA, output RGBA/BGRA. | — | GPUI, any I/O |
 | `hermes-theme` | Theme token model (semantic colors), the 6 built-in themes (Hermes, Light, Dracula, One Dark Pro, Darcula, Classic), loading/validation of user TOML themes, WCAG contrast checks. | `serde`, `toml` | GPUI (the mapping to GPUI lives in `hermes-app`; decided, see 10.2) |
 | `hermes-update` | Launcher self-update (`docs/06-release.md`): fetch and verify the signed release manifest (minisign/Ed25519, public key embedded), SemVer/channel/expiry checks, hash-verified staged download, apply (silent installer or portable executable swap with rollback). Ships the `hermes-release` maintainer tool. | `hermes-core`, `hermes-net`, `ed25519-dalek`, `semver`, `zip` | GPUI |
 | `hermes-app` | Binary. GPUI bootstrap, tokio runtime, views/entities, `JobManager`, i18n (Fluent), custom title bar, application of the theme to `gpui-component`. | the crates above (today `hermes-core`, `hermes-store`, `hermes-theme`; the rest as the screens are wired), `gpui-kit` | — |
