@@ -16,7 +16,7 @@ use crate::i18n::{I18n, t, ta};
 use crate::services::updates::{self, UpdateStatus, Updates};
 use crate::theme::{Palette, colors};
 use crate::ui::kit::{Tone, activatable, banner, format_bytes, page_title, section, segmented, setting_row};
-use crate::ui::widgets::{ButtonKind, button, icon, progress_bar};
+use crate::ui::widgets::{ButtonKind, button, icon, progress_bar, spinner};
 
 /// Release list (fallback "release notes" link and manual download for unmanaged copies).
 const RELEASES_URL: &str = "https://github.com/BrunoMoraes-Z/HermesClient/releases";
@@ -182,7 +182,7 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
             .items_center()
             .gap(px(8.))
             .text_color(c.muted)
-            .child(icon(IconName::LoaderCircle, 14., c.muted))
+            .child(spinner(14., c.muted))
             .child(label)
             .into_any_element()
     };

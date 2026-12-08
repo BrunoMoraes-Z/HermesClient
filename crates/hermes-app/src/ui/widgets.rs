@@ -15,6 +15,26 @@ pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
     Icon::new(name).w(px(size)).h(px(size)).text_color(color)
 }
 
+/// Like [`icon`], but progress glyphs (`LoaderCircle`) spin continuously, so "installing",
+/// "downloading" and other busy states visibly move.
+pub fn live_icon(name: IconName, size: f32, color: Hsla) -> AnyElement {
+    if matches!(name, IconName::LoaderCircle) {
+        spinner(size, color)
+    } else {
+        icon(name, size, color).into_any_element()
+    }
+}
+
+/// A spinning `LoaderCircle` (one turn per second, linear).
+pub fn spinner(size: f32, color: Hsla) -> AnyElement {
+    use gpui_kit::{Animation, AnimationExt as _, Transformation, percentage};
+    icon(IconName::LoaderCircle, size, color)
+        .with_animation("spinner", Animation::new(std::time::Duration::from_secs(1)).repeat(), |icon, delta| {
+            icon.transform(Transformation::rotate(percentage(delta)))
+        })
+        .into_any_element()
+}
+
 /// Column/section label: 11 / 600, upper case.
 pub fn section_label(text: impl Into<SharedString>, c: &Palette) -> Div {
     let text: SharedString = text.into();
@@ -63,7 +83,7 @@ pub fn button(
         .cursor_pointer()
         .when_some(border, |d, b| d.border_1().border_color(b))
         .hover(move |s| s.bg(hover))
-        .when_some(leading, |d, i| d.child(icon(i, 15., fg)))
+        .when_some(leading, |d, i| d.child(live_icon(i, 15., fg)))
         .child(label.into())
 }
 
@@ -123,7 +143,7 @@ pub fn tag(label: impl Into<SharedString>, leading: Option<IconName>, fg: Hsla, 
         .text_color(fg)
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
-        .when_some(leading, |d, i| d.child(icon(i, 13., fg)))
+        .when_some(leading, |d, i| d.child(live_icon(i, 13., fg)))
         .child(label.into())
 }
 

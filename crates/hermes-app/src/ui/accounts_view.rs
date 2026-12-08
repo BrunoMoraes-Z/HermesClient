@@ -27,7 +27,7 @@ use crate::ui::kit::{Tone, activatable, banner, modal, pill, segmented};
 use crate::ui::qr::{QrMatrix, qr_view};
 use crate::ui::remote_image::remote_bytes;
 use crate::ui::skin_view::{Facing, SkinTexture, head_canvas, skin_canvas};
-use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label};
+use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label, spinner};
 
 /// A skin in the local library.
 #[derive(Clone)]
@@ -1240,7 +1240,7 @@ impl AccountsState {
                 .border_1()
                 .border_color(c.border)
                 .child(
-                    div().flex().gap(px(12.)).child(icon(IconName::LoaderCircle, 18., c.accent)).child(
+                    div().flex().gap(px(12.)).child(spinner(18., c.accent)).child(
                         div()
                             .flex()
                             .flex_col()

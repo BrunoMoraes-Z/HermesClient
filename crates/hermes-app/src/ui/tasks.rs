@@ -14,7 +14,7 @@ use crate::i18n::{I18n, t, ta};
 use crate::services::jobs::Job;
 use crate::services::{AppModels, ToastKind};
 use crate::theme::colors;
-use crate::ui::widgets::{icon, icon_button, progress_bar};
+use crate::ui::widgets::{icon, icon_button, live_icon, progress_bar};
 
 /// Fluent id of a job stage.
 pub fn stage_label(stage: &Stage, cx: &App) -> SharedString {
@@ -179,7 +179,7 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
         .py(px(10.))
         .border_b_1()
         .border_color(c.border)
-        .child(div().pt(px(1.)).child(icon(glyph, 16., fg)))
+        .child(div().pt(px(1.)).child(live_icon(glyph, 16., fg)))
         .child(
             div()
                 .flex()

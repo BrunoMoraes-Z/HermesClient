@@ -17,7 +17,7 @@ use crate::services::launch::LaunchOptions;
 use crate::theme::colors;
 use crate::ui::library::last_played_text;
 use crate::ui::menu::MenuEntry;
-use crate::ui::widgets::{art, icon, icon_button, under_construction};
+use crate::ui::widgets::{art, icon, icon_button, spinner, under_construction};
 
 /// `41 h 12 min` style duration (locale-aware thousands).
 pub fn duration_text(secs: u64, cx: &App) -> SharedString {
@@ -314,7 +314,7 @@ impl HermesApp {
                                 } else if busy {
                                     d.bg(c.surface3)
                                         .text_color(c.muted)
-                                        .child(icon(IconName::LoaderCircle, 15., c.muted))
+                                        .child(spinner(15., c.muted))
                                         .child(t(cx, "action-preparing"))
                                 } else {
                                     d.bg(c.accent)

@@ -17,7 +17,7 @@ use crate::services::AppModels;
 use crate::services::launch::LaunchOptions;
 use crate::theme::colors;
 use crate::ui::menu::MenuEntry;
-use crate::ui::widgets::{ButtonKind, art, button, chip, icon};
+use crate::ui::widgets::{ButtonKind, art, button, chip, icon, live_icon};
 
 /// Card height is fixed for the whole grid (design system §1.5).
 pub const CARD_HEIGHT: f32 = 126.;
@@ -696,7 +696,7 @@ impl HermesApp {
                             .min_w_0()
                             .text_size(px(12.))
                             .text_color(status_color)
-                            .child(icon(status_icon, 14., status_color))
+                            .child(live_icon(status_icon, 14., status_color))
                             .child(div().truncate().child(status_text)),
                     )
                     .child(self.hours_badge(inst, cx))
@@ -751,7 +751,7 @@ impl HermesApp {
                     .gap(px(6.))
                     .text_size(px(12.))
                     .text_color(status_color)
-                    .child(icon(status_icon, 14., status_color))
+                    .child(live_icon(status_icon, 14., status_color))
                     .child(div().truncate().child(status_text)),
             )
             .child(self.hours_badge(inst, cx))
