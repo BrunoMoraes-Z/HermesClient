@@ -655,21 +655,45 @@ fn tone_color(tone: ConsoleTone, c: &Palette) -> gpui_kit::Hsla {
 
 /// Styled spans as GPUI text (theme colours, bold/italic/underline).
 pub fn styled_text(text: &StyledText, base: gpui_kit::Hsla, c: &Palette) -> AnyElement {
-    div()
-        .flex()
-        .flex_wrap()
-        .children(text.spans.iter().map(|s| {
-            let tone = logic::tone_of(s.style.color);
-            let color = if tone == ConsoleTone::Default { base } else { tone_color(tone, c) };
-            div()
-                .text_color(if s.style.obfuscated { c.subtle } else { color })
-                .when(s.style.bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .when(s.style.italic, |d| d.italic())
-                .when(s.style.underlined, |d| d.underline())
-                .when(s.style.strikethrough, |d| d.line_through())
-                .child(s.text.replace('\t', "    "))
-        }))
-        .into_any_element()
+    div().child(styled_runs(text, base, c)).into_any_element()
+}
+
+/// Styled spans as one inline text element: wraps (or truncates, under `truncate()`) like plain
+/// text. Server colours go through the theme ([`logic::tone_of`]); `base` is the default colour.
+pub fn styled_runs(text: &StyledText, base: gpui_kit::Hsla, c: &Palette) -> gpui_kit::StyledText {
+    let mut s = String::new();
+    let mut highlights = Vec::with_capacity(text.spans.len());
+    for span in &text.spans {
+        let start = s.len();
+        s.push_str(&span.text.replace('\t', "    "));
+        let st = span.style;
+        let tone = logic::tone_of(st.color);
+        let color = if st.obfuscated {
+            c.subtle
+        } else if tone == ConsoleTone::Default {
+            base
+        } else {
+            tone_color(tone, c)
+        };
+        highlights.push((
+            start..s.len(),
+            gpui_kit::HighlightStyle {
+                color: Some(color),
+                font_weight: st.bold.then_some(FontWeight::SEMIBOLD),
+                font_style: st.italic.then_some(gpui_kit::FontStyle::Italic),
+                underline: st.underlined.then(|| gpui_kit::UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(color),
+                    wavy: false,
+                }),
+                strikethrough: st
+                    .strikethrough
+                    .then(|| gpui_kit::StrikethroughStyle { thickness: px(1.), color: Some(color) }),
+                ..Default::default()
+            },
+        ));
+    }
+    gpui_kit::StyledText::new(s).with_highlights(highlights)
 }
 
 pub fn render(
@@ -798,7 +822,7 @@ pub fn render(
         tile(IconName::SquareTerminal, 44., c.muted, c.surface2),
         conn.name.clone().into(),
         status,
-        chips,
+        chips.into_iter().map(IntoElement::into_any_element).collect(),
         actions.into_any_element(),
         &c,
     )

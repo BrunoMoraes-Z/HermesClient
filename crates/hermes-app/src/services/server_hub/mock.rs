@@ -104,7 +104,10 @@ fn server(identifier: &str, name: &str, node: &str, ip: &str, alias: Option<&str
         "name": name,
         "node": node,
         "description": "Survival vanilla+ com amigos. Temporada 3 desde outubro.",
-        "sftp_details": { "ip": format!("{node}.anacraft.com.br"), "port": 2022 },
+        "sftp_details": {
+            "ip": if node.contains('.') { node.to_owned() } else { format!("{node}.anacraft.com.br") },
+            "port": 2022
+        },
         "limits": { "memory": mem_mib, "swap": 0, "disk": 20480, "io": 500, "cpu": 200 },
         "feature_limits": { "databases": 2, "allocations": 4, "backups": 3 },
         "docker_image": "ghcr.io/pterodactyl/yolks:java_21",
@@ -136,9 +139,18 @@ fn usage(state: PowerState, cpu: f64, mem_gib: f64) -> Option<ResourceUsage> {
 pub fn servers() -> Vec<PanelServerVm> {
     vec![
         PanelServerVm {
-            server: server("3f2a1b9c", "Survival SMP", "br-sp-01", "45.162.80.14", None, 25565, 6144),
+            // Long host names and a `§`-coloured version (a maintenance plugin's ping reply).
+            server: server(
+                "3f2a1b9c",
+                "Survival SMP",
+                "br-sp-01.node.anacraft.com.br",
+                "45.162.80.14",
+                Some("survival-smp.br-sp-01.anacraft.com.br"),
+                25624,
+                6144,
+            ),
             usage: usage(PowerState::Running, 34., 3.1),
-            ping: Some(PingInfo { players: (7, 20), version: "Paper 1.21.4".into() }),
+            ping: Some(PingInfo { players: (7, 20), version: "§c§lMANUTENÇÃO §8· §7Paper 1.21.4".into() }),
         },
         PanelServerVm {
             server: server(
@@ -205,28 +217,61 @@ pub fn test_result(target: &ConnectionTarget) -> TestResult {
 // ---------------------------------------------------------------------------
 // Panel server tabs
 
-/// Console history of the mock "Survival SMP" (Wings sends ANSI-coloured lines).
+/// Marks, in [`console_lines`], a command the user sent from Hermes (not server output).
+pub const SENT_COMMAND: &str = "\u{0}sent:";
+
+/// Console history of the mock "Survival SMP", raw as Wings forwards a Paper console: daemon
+/// lines, the jline prompt redrawn around log lines (`> `, `\r`, `ESC[K`, `ESC[2K`, the `>....`
+/// placeholders), ANSI and `§` colours, an echoed command, a stack trace and a bare prompt.
 pub fn console_lines() -> Vec<String> {
-    [
-        "[21:40:12 INFO]: Starting minecraft server version 1.21.4",
-        "[21:40:13 INFO]: This server is running Paper version 1.21.4-187 (MC: 1.21.4)",
-        "[21:40:15 INFO]: Preparing level \"world\"",
-        "[21:40:19 INFO]: Done (6.212s)! For help, type \"help\"",
-        "\u{1b}[33m\u{1b}[1m[Pterodactyl Daemon]:\u{1b}[39m Server marked as running...\u{1b}[0m",
-        "[21:52:03 INFO]: Bruno_MC joined the game",
-        "[21:58:30 INFO]: Lucas_Gamer joined the game",
-        "[22:04:11 WARN]: Can't keep up! Is the server overloaded? Running 2134ms or 42 ticks behind",
-        "[22:05:40 INFO]: <Ana_Bia> alguém tem diamante pra trocar?",
-        "[22:06:02 INFO]: [Server] Reinício às 23h para atualizar plugins",
-        "[22:07:15 ERROR]: Could not pass event PlayerInteractEvent to ChestShop v3.12.2",
-        "[22:07:15 ERROR]: java.lang.NullPointerException: Cannot invoke \"Sign.getLine(int)\" because \"sign\" is null",
-        "[22:09:48 INFO]: Ana_Bia has made the advancement \u{1b}[32m[Diamonds!]\u{1b}[0m",
-        "\u{1b}[33m\u{1b}[1m[Pterodactyl Daemon]:\u{1b}[39m Checking server disk space usage, this could take a few seconds...\u{1b}[0m",
-        "[22:11:21 INFO]: Saved the game",
+    const DAEMON: &str = "\u{1b}[33m\u{1b}[1m[Pterodactyl Daemon]:\u{1b}[39m";
+    let p = "> \r\u{1b}[K";
+    let sent = format!("{SENT_COMMAND}say Reinício às 23h para atualizar plugins");
+    vec![
+        format!("{DAEMON} Checking server disk space usage, this could take a few seconds...\u{1b}[0m"),
+        format!("{DAEMON} Updating process configuration files...\u{1b}[0m"),
+        "container@pterodactyl~ java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -jar server.jar\r"
+            .into(),
+        "[21:40:12 INFO]: Starting minecraft server version 1.21.4".into(),
+        "[21:40:13 INFO]: This server is running Paper version 1.21.4-187-main@2f1e3c1 (2025-01-20T09:14:02Z) \
+         (Implementing API version 1.21.4-R0.1-SNAPSHOT)"
+            .into(),
+        format!("{p}[21:40:15 INFO]: Preparing level \"world\""),
+        ">....[21:40:19 INFO]: Done (6.212s)! For help, type \"help\"".into(),
+        format!("{DAEMON} Server marked as running...\u{1b}[0m"),
+        format!("{p}[21:52:03 INFO]: \u{1b}[93mBruno_MC\u{1b}[0m joined the game\r"),
+        format!("{p}[21:58:30 INFO]: Lucas_Gamer joined the game"),
+        "> \r\u{1b}[2K\u{1b}[1G[22:04:11 \u{1b}[33mWARN\u{1b}[m]: \u{1b}[33mCan't keep up! Is the server overloaded? \
+         Running 2134ms or 42 ticks behind\u{1b}[m"
+            .into(),
+        format!("{p}[22:05:40 INFO]: <Ana_Bia> alguém tem diamante pra trocar?"),
+        sent,
+        "> say Reinício às 23h para atualizar plugins\r".into(),
+        format!("{p}[22:06:02 INFO]: [Server] Reinício às 23h para atualizar plugins"),
+        format!(
+            "{p}[22:06:40 INFO]: [ElderCore] Catálogo de recompensas recarregado: §a42 itens§r em §e3§r categorias"
+        ),
+        format!("{p}[22:06:41 INFO]: [ElderCore] <p:primary-color>Evento semanal</p> agendado para sábado"),
+        // `list` typed in the panel's web console: echoed, then the server's lines.
+        "> list\r".into(),
+        ">....>....[22:06:55 INFO]: [Essentials] CONSOLE issued server command: /list".into(),
+        format!("{p}[22:06:55 INFO]: There are 3 of a max of 20 players online: Bruno_MC, Lucas_Gamer, Ana_Bia"),
+        format!("{p}[22:07:15 ERROR]: Could not pass event PlayerInteractEvent to ChestShop v3.12.2"),
+        "java.lang.NullPointerException: Cannot invoke \"org.bukkit.block.Sign.getLine(int)\" because \"sign\" is null"
+            .into(),
+        "\tat com.Acrobot.ChestShop.Listeners.Block.Break.SignBreak.onSignBreak(SignBreak.java:88) ~[ChestShop.jar:?]"
+            .into(),
+        "\tat org.bukkit.plugin.RegisteredListener.callEvent(RegisteredListener.java:70) ~[paper-api-1.21.4.jar:?]"
+            .into(),
+        "\t... 22 more".into(),
+        format!("{p}[22:09:48 INFO]: Ana_Bia has made the advancement \u{1b}[32m[Diamonds!]\u{1b}[0m"),
+        format!(
+            "{p}[22:10:02 WARN]: [ViaVersion] You are running a development version of the plugin, please report any \
+             bugs to GitHub."
+        ),
+        format!("{p}[22:11:21 INFO]: Saved the game\r"),
+        "> ".into(),
     ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect()
 }
 
 /// CPU samples (percent) for the mock sparkline.

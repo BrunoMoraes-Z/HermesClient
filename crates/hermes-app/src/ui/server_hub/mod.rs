@@ -724,14 +724,20 @@ pub fn open_edit_dialog(app: &mut HermesApp, id: ConnectionId, window: &mut Wind
 }
 
 /// Page header of the console / server pages: tile, title, status, chips and actions.
+///
+/// The title column takes the width the actions leave: the title truncates, the chips wrap onto
+/// a second row (and each one truncates when it alone is wider than the column), so nothing ever
+/// paints over the actions.
 pub fn page_header(
     tile_el: Div,
     title: SharedString,
     status: AnyElement,
-    chips: Vec<Div>,
+    chips: Vec<AnyElement>,
     actions: AnyElement,
     c: &Palette,
 ) -> Div {
+    use gpui_kit::StatefulInteractiveElement as _;
+    let tip = title.clone();
     div()
         .flex()
         .flex_none()
@@ -747,17 +753,30 @@ pub fn page_header(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .gap(px(6.))
                 .child(
                     div()
                         .flex()
                         .items_center()
+                        .min_w_0()
                         .gap(px(10.))
-                        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).truncate().child(title))
-                        .child(status),
+                        .child(
+                            div()
+                                .id("hub-page-title")
+                                .min_w_0()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::BOLD)
+                                .truncate()
+                                .child(title)
+                                .tooltip(move |w, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                }),
+                        )
+                        .child(div().flex_none().child(status)),
                 )
-                .child(div().flex().items_center().gap(px(6.)).children(chips)),
+                .child(div().flex().flex_wrap().items_center().min_w_0().gap(px(6.)).children(chips)),
         )
-        .child(actions)
+        .child(div().flex_none().child(actions))
         .text_color(c.text)
 }

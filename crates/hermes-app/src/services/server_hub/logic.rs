@@ -1,5 +1,5 @@
-//! Pure view-model logic of the Server Hub (no GPUI): console colours, log line classification,
-//! command history and completion, `list` parsing, the public-RCON confirmation rule, the file
+//! Pure view-model logic of the Server Hub (no GPUI): console colours, console line levels (the
+//! parsing itself is `hermes_servers::log_line`), command history and completion, `list` parsing, the public-RCON confirmation rule, the file
 //! table (sorting, selection), resource series and the editor's change counter.
 
 use std::collections::{BTreeSet, VecDeque};
@@ -86,68 +86,6 @@ pub enum LineLevel {
     Panel,
     /// A command the user sent from Hermes.
     Command,
-}
-
-/// One classified console line: time (`HH:MM:SS` when the server printed one), level and the
-/// rest of the text (still raw: it may contain formatting codes).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClassifiedLine {
-    pub time: Option<String>,
-    pub level: LineLevel,
-    pub text: String,
-}
-
-/// Splits a plain console line into time, level and message. Understands the Paper/Spigot format
-/// (`[21:40:12 INFO]: text`), the vanilla/Fabric one (`[21:40:12] [Server thread/WARN]: text`) and
-/// the daemon prefix (`[Pterodactyl Daemon]: text`). Anything else is `Info` without a time.
-pub fn classify_line(plain: &str) -> ClassifiedLine {
-    let trimmed = plain.trim_start();
-    if trimmed.starts_with("[Pterodactyl Daemon]") || trimmed.starts_with("[Pelican Daemon]") {
-        return ClassifiedLine { time: None, level: LineLevel::Panel, text: trimmed.to_owned() };
-    }
-    let level_of = |s: &str| {
-        let up = s.to_ascii_uppercase();
-        if up.ends_with("WARN") || up.ends_with("WARNING") {
-            LineLevel::Warn
-        } else if up.ends_with("ERROR") || up.ends_with("SEVERE") || up.ends_with("FATAL") {
-            LineLevel::Error
-        } else {
-            LineLevel::Info
-        }
-    };
-    // `[HH:MM:SS LEVEL]: text`
-    if let Some(inner) = trimmed.strip_prefix('[')
-        && let Some((head, rest)) = inner.split_once(']')
-    {
-        let mut words = head.split_whitespace();
-        if let Some(time) = words.next().filter(|t| is_clock(t)) {
-            let level_word = words.next();
-            let rest = rest.trim_start();
-            // Vanilla: `[time] [thread/LEVEL]: text`
-            if level_word.is_none()
-                && let Some(inner2) = rest.strip_prefix('[')
-                && let Some((thread, rest2)) = inner2.split_once(']')
-            {
-                let level = level_of(thread.rsplit('/').next().unwrap_or(thread));
-                let text = rest2.trim_start_matches(':').trim_start().to_owned();
-                return ClassifiedLine { time: Some(time.to_owned()), level, text };
-            }
-            let level = level_word.map(level_of).unwrap_or(LineLevel::Info);
-            let text = rest.trim_start_matches(':').trim_start().to_owned();
-            return ClassifiedLine { time: Some(time.to_owned()), level, text };
-        }
-    }
-    let level = if trimmed.starts_with("java.") || trimmed.starts_with("\tat ") || trimmed.starts_with("Caused by:") {
-        LineLevel::Error
-    } else {
-        LineLevel::Info
-    };
-    ClassifiedLine { time: None, level, text: trimmed.to_owned() }
-}
-
-fn is_clock(s: &str) -> bool {
-    let parts: Vec<&str> = s.split(':').collect();
-    parts.len() == 3 && parts.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 // ---------------------------------------------------------------------------
@@ -722,33 +660,6 @@ mod tests {
         let t = hermes_servers::StyledText::parse("§aok §cfail §7dim");
         let tones: Vec<_> = t.spans.iter().map(|s| tone_of(s.style.color)).collect();
         assert_eq!(tones, vec![ConsoleTone::Success, ConsoleTone::Danger, ConsoleTone::Muted]);
-    }
-
-    #[test]
-    fn console_lines_are_classified() {
-        let l = classify_line("[21:40:12 INFO]: Starting minecraft server version 1.21.4");
-        assert_eq!(l.time.as_deref(), Some("21:40:12"));
-        assert_eq!(l.level, LineLevel::Info);
-        assert_eq!(l.text, "Starting minecraft server version 1.21.4");
-
-        let l = classify_line("[22:04:11 WARN]: Can't keep up!");
-        assert_eq!(l.level, LineLevel::Warn);
-
-        let l = classify_line("[22:07:15] [Server thread/ERROR]: Could not pass event");
-        assert_eq!(l.time.as_deref(), Some("22:07:15"));
-        assert_eq!(l.level, LineLevel::Error);
-        assert_eq!(l.text, "Could not pass event");
-
-        let l = classify_line("[Pterodactyl Daemon]: Server marked as running...");
-        assert_eq!(l.level, LineLevel::Panel);
-
-        let l = classify_line("java.lang.NullPointerException: boom");
-        assert_eq!((l.time, l.level), (None, LineLevel::Error));
-
-        let l = classify_line("plain text");
-        assert_eq!((l.time, l.level, l.text.as_str()), (None, LineLevel::Info, "plain text"));
-        // Brackets that are not a clock stay in the text.
-        assert_eq!(classify_line("[Server] hi").text, "[Server] hi");
     }
 
     #[test]

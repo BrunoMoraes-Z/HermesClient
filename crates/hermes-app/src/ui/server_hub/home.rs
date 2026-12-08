@@ -445,7 +445,8 @@ fn server_row(conn: ConnectionId, s: &PanelServerVm, cx: &mut Context<HermesApp>
     let state = s.state();
     let (state_label, state_color) = super::power_label(state, cx);
     let running = matches!(state, PowerState::Running | PowerState::Starting);
-    let version = s.ping.as_ref().map(|p| p.version.clone()).unwrap_or_default();
+    // Server-provided (ping) text: `§` colours rendered through the theme, never shown raw.
+    let version = s.ping.as_ref().map(|p| hermes_servers::StyledText::parse(&p.version).trim()).unwrap_or_default();
     let address = s.address().unwrap_or_default();
     let detail = ta(cx, "hub-node-detail", crate::args![("node", s.server.node.clone()), ("address", address)]);
 
@@ -509,7 +510,14 @@ fn server_row(conn: ConnectionId, s: &PanelServerVm, cx: &mut Context<HermesApp>
                                 .items_center()
                                 .gap(px(8.))
                                 .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                                .child(div().text_size(px(12.)).text_color(c.subtle).flex_none().child(version)),
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .flex_none()
+                                        .max_w(px(240.))
+                                        .truncate()
+                                        .child(super::rcon::styled_runs(&version, c.subtle, &c)),
+                                ),
                         )
                         .child(div().text_size(px(12.)).text_color(c.muted).truncate().child(detail)),
                 ),
