@@ -506,3 +506,42 @@ memory-recommendation = Recomendado para { $mods } mods: { $min }–{ $max } GB.
 
 ## Launch
 launch-no-account = Adicione uma conta (Contas e skins) antes de jogar, ou use “Jogar offline”.
+
+## Logs console: selection and copy
+logs-copied = Copiado
+logs-jump-latest = Ir para o fim
+logs-menu-copy = Copiar
+logs-menu-copy-all = Copiar tudo
+logs-menu-select-all = Selecionar tudo
+logs-selected-count = { $count } linhas selecionadas
+
+## Account switcher (rail avatar) and command palette
+switcher-title = Contas
+switcher-empty = Nenhuma conta ainda
+switcher-microsoft = Conta Microsoft
+switcher-offline = Perfil offline
+switcher-add-microsoft = Adicionar conta Microsoft
+switcher-create-offline = Criar perfil offline
+switcher-manage = Gerenciar contas…
+switcher-switched = Jogando agora como { $name }
+palette-switch-account = Trocar de conta: { $name }
+palette-kind-account = Conta
+palette-kind-active = Ativa
+palette-manage-accounts = Gerenciar contas
+
+## Play offline / create offline profile dialog
+offline-play-title = Jogar offline
+offline-play-desc = Escolha o nome de jogador desta sessão offline de { $instance }. Sessões offline não entram em servidores em modo online.
+offline-create-title = Criar perfil offline
+offline-create-desc = Perfis offline jogam sem login. Eles ficam salvos com as suas contas e podem ser trocados pelo menu de contas.
+offline-name-label = Nome de jogador
+offline-name-placeholder = ex.: Steve
+offline-name-rule = 3 a 16 caracteres: letras, números e _
+offline-name-length = Use de 3 a 16 caracteres.
+offline-name-characters = Só são permitidos letras (A–Z), números e _.
+offline-name-ok = Nome válido
+offline-uuid = UUID offline
+offline-profiles = Perfis offline
+offline-profile-active = Ativo
+offline-save-profile = Salvar como perfil offline
+offline-create-action = Criar perfil

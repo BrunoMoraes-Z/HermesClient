@@ -84,8 +84,12 @@ impl RunningSessions {
                 kill: None,
                 _pump: None,
             };
-            for (time, level, thread, text) in crate::mock::log_lines() {
-                session.push(LogLine::new(time, LogKind::parse(level).unwrap_or(LogKind::Info), thread, text));
+            // `HERMES_MOCK_LOGS=long` repeats the mock log (console scrolling, screenshots).
+            let repeat = if std::env::var("HERMES_MOCK_LOGS").is_ok_and(|v| v == "long") { 40 } else { 1 };
+            for _ in 0..repeat {
+                for (time, level, thread, text) in crate::mock::log_lines() {
+                    session.push(LogLine::new(time, LogKind::parse(level).unwrap_or(LogKind::Info), thread, text));
+                }
             }
             // The Logs tab of the mock Cobblemon instance shows the same log as its last session.
             let mut cobble = GameSession {
