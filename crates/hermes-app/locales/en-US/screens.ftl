@@ -88,6 +88,12 @@ discover-results = { $count ->
 discover-context-title = Installing into
 discover-context-meta = { $loader } · { $version } · filters locked
 discover-context-clear = Change instance
+discover-context-world = World: { $world }
+discover-toast-datapack-library = { $count ->
+    [0] { $name } saved to the downloaded data packs of { $instance }. Add it to worlds from the Worlds tab.
+    [one] { $name } + 1 dependency saved to the downloaded data packs of { $instance }: { $list }. Add them to worlds from the Worlds tab.
+   *[other] { $name } + { $count } dependencies saved to the downloaded data packs of { $instance }: { $list }. Add them to worlds from the Worlds tab.
+}
 discover-filter-version = Game version
 discover-filter-loader = Loader
 discover-filter-any = Any
@@ -112,6 +118,22 @@ discover-job-files = { $count ->
     [one] 1 file (with dependencies)
    *[other] { $count } files (with dependencies)
 }
+discover-job-installing = { $count ->
+    [0] Installing { $name }
+    [one] Installing { $name } + 1 dependency: { $list }
+   *[other] Installing { $name } + { $count } dependencies: { $list }
+}
+discover-toast-installed = { $count ->
+    [0] { $name } installed in { $instance }
+    [one] { $name } + 1 dependency installed in { $instance }: { $list }
+   *[other] { $name } + { $count } dependencies installed in { $instance }: { $list }
+}
+discover-toast-deps-unavailable = { $count ->
+    [one] { $name } requires { $list }, which has no version for this game version and loader, so it was not installed. { $name } may not work.
+   *[other] { $name } requires { $list }, which have no version for this game version and loader, so they were not installed. { $name } may not work.
+}
+discover-toast-incompatible = { $name } is marked incompatible with { $list }, which is installed in this instance.
+discover-toast-optional = Optional add-ons for { $name } (not installed): { $list }
 discover-error-no-compatible = No version of { $project } is compatible with this instance.
 discover-error-no-hash = { $project } has no file with a published hash; it was not installed.
 discover-error-unsupported = This content type cannot be installed into an instance.

@@ -174,8 +174,8 @@ pub struct JobCtx {
 }
 
 impl JobCtx {
-    /// A context outside the job manager (tests that run a job body directly).
-    #[cfg(test)]
+    /// A context outside the job manager (tests that run a job body directly, dry runs such as the
+    /// modpack update preview).
     pub fn detached() -> Self {
         Self { cancel: CancellationToken::new(), cell: Arc::new(ProgressCell::default()) }
     }
@@ -217,6 +217,9 @@ impl JobCtx {
 pub enum JobEvent {
     /// A running job created this instance (the instance list should pick it up).
     InstanceBound(String),
+    /// A job that installs or changes files of this instance finished (succeeded, failed or was
+    /// cancelled): views listing its content must reload.
+    ContentChanged(String),
 }
 
 pub struct Job {
@@ -351,8 +354,15 @@ impl JobManager {
         {
             self.locks.remove(i);
         }
+        // A cancelled install may already have written some files.
+        let changed = (job.request.exclusive && is_install_kind(job.request.kind))
+            .then(|| job.request.instance.clone())
+            .flatten();
         self.schedule(cx);
         cx.notify();
+        if let Some(id) = changed {
+            cx.emit(JobEvent::ContentChanged(id));
+        }
     }
 
     /// Re-queues a failed or cancelled job with the same body.
@@ -459,9 +469,15 @@ impl JobManager {
                 job.state = JobState::Failed { error, retryable };
             }
         }
+        let changed = (job.request.exclusive && is_install_kind(job.request.kind))
+            .then(|| job.request.instance.clone())
+            .flatten();
         self.prune();
         self.schedule(cx);
         cx.notify();
+        if let Some(id) = changed {
+            cx.emit(JobEvent::ContentChanged(id));
+        }
         if let Some((f, value)) = done {
             cx.defer(move |cx| f(value, cx));
         }

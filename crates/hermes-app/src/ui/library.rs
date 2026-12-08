@@ -71,6 +71,12 @@ pub fn effective_status(inst: &InstanceVm, cx: &App) -> InstanceStatus {
     if let Some(job) = job {
         return InstanceStatus::Installing { progress: job.fraction().unwrap_or(0.) };
     }
+    // A newer modpack version (pack update check) shows on the card.
+    if matches!(inst.status, InstanceStatus::Idle)
+        && let Some(u) = crate::services::pack_updates::update_for(&inst.id, cx)
+    {
+        return InstanceStatus::UpdateAvailable { version: u.label() };
+    }
     inst.status.clone()
 }
 
@@ -697,6 +703,22 @@ impl HermesApp {
             })
             .disabled(inst.dir.is_none()),
         );
+        // Modpack instances (Modrinth/CurseForge source): update, downgrade or switch version.
+        let is_pack = inst
+            .config
+            .as_ref()
+            .and_then(|c| c.source.as_ref())
+            .is_some_and(|s| crate::services::pack_apply::platform_of(s.platform).is_some())
+            || crate::services::pack_updates::update_for(&inst.id, cx).is_some();
+        if is_pack {
+            let i6 = id.clone();
+            entries.push(
+                MenuEntry::item(IconName::CircleArrowUp, t(cx, "pack-update-menu"), move |this, _, cx| {
+                    crate::ui::pack_update::open(this, &i6, cx)
+                })
+                .disabled(running || busy || inst.dir.is_none() && !crate::services::Services::get(cx).mock),
+            );
+        }
         entries.push(MenuEntry::Header(t(cx, "action-move-to-group")));
         for g in groups.iter().filter(|g| g.id != inst.group) {
             let gid = g.id.clone();
@@ -804,7 +826,7 @@ impl HermesApp {
             InstanceStatus::Running => (IconName::CirclePlay, t(cx, "status-running"), c.success),
             InstanceStatus::UpdateAvailable { version } => (
                 IconName::CircleArrowUp,
-                ta(cx, "status-update-available", crate::args![("version", version.clone())]),
+                ta(cx, "status-pack-update", crate::args![("version", version.clone())]),
                 c.warning,
             ),
             InstanceStatus::Installing { progress } => (
@@ -862,6 +884,14 @@ impl HermesApp {
         let id = inst.id.clone();
         let menu_id = inst.id.clone();
         let (status_icon, status_text, status_color) = self.status_parts(inst, &status, cx);
+        // The status can be truncated on narrow cards: the full text (modpack updates say which
+        // pack version) shows on hover.
+        let status_tip = match &status {
+            InstanceStatus::UpdateAvailable { version } => {
+                ta(cx, "status-pack-update-tip", crate::args![("version", version.clone())])
+            }
+            _ => status_text.clone(),
+        };
         let name: SharedString = inst.name.clone().into();
         let tooltip_name = name.clone();
         let drag = DraggedInstance { id: inst.id.clone(), name: name.clone() };
@@ -930,7 +960,15 @@ impl HermesApp {
                             .text_size(px(12.))
                             .text_color(status_color)
                             .child(live_icon(status_icon, 14., status_color))
-                            .child(div().truncate().child(status_text)),
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("card-status-{}", inst.id)))
+                                    .truncate()
+                                    .tooltip(move |w, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(status_tip.clone()).build(w, cx)
+                                    })
+                                    .child(status_text),
+                            ),
                     )
                     .child(self.hours_badge(inst, cx))
                     .child(self.shield(inst, cx))

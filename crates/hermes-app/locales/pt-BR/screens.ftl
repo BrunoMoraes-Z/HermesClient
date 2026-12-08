@@ -88,6 +88,12 @@ discover-results = { $count ->
 discover-context-title = Instalando em
 discover-context-meta = { $loader } · { $version } · filtros travados
 discover-context-clear = Trocar instância
+discover-context-world = Mundo: { $world }
+discover-toast-datapack-library = { $count ->
+    [0] { $name } salvo nos data packs baixados de { $instance }. Adicione-o aos mundos pela aba Mundos.
+    [one] { $name } + 1 dependência salvos nos data packs baixados de { $instance }: { $list }. Adicione-os aos mundos pela aba Mundos.
+   *[other] { $name } + { $count } dependências salvos nos data packs baixados de { $instance }: { $list }. Adicione-os aos mundos pela aba Mundos.
+}
 discover-filter-version = Versão do jogo
 discover-filter-loader = Loader
 discover-filter-any = Qualquer
@@ -112,6 +118,22 @@ discover-job-files = { $count ->
     [one] 1 arquivo (com dependências)
    *[other] { $count } arquivos (com dependências)
 }
+discover-job-installing = { $count ->
+    [0] Instalando { $name }
+    [one] Instalando { $name } + 1 dependência: { $list }
+   *[other] Instalando { $name } + { $count } dependências: { $list }
+}
+discover-toast-installed = { $count ->
+    [0] { $name } instalado em { $instance }
+    [one] { $name } + 1 dependência instalados em { $instance }: { $list }
+   *[other] { $name } + { $count } dependências instalados em { $instance }: { $list }
+}
+discover-toast-deps-unavailable = { $count ->
+    [one] { $name } requer { $list }, que não tem versão para esta versão do jogo e loader, então não foi instalado. { $name } pode não funcionar.
+   *[other] { $name } requer { $list }, que não têm versão para esta versão do jogo e loader, então não foram instalados. { $name } pode não funcionar.
+}
+discover-toast-incompatible = { $name } está marcado como incompatível com { $list }, que está instalado nesta instância.
+discover-toast-optional = Complementos opcionais para { $name } (não instalados): { $list }
 discover-error-no-compatible = Nenhuma versão de { $project } é compatível com esta instância.
 discover-error-no-hash = { $project } não tem arquivo com hash publicado; não foi instalado.
 discover-error-unsupported = Este tipo de conteúdo não pode ser instalado em uma instância.

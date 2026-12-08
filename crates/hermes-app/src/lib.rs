@@ -76,6 +76,7 @@ pub fn run() -> anyhow::Result<()> {
         services::AppModels::init(cx);
         services::data_location::init(cx);
         services::updates::init(cx);
+        services::pack_updates::init(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

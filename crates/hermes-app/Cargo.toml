@@ -71,5 +71,7 @@ winresource = "0.1"
 
 [dev-dependencies]
 tempfile.workspace = true
+# MIT/Apache-2.0. Fake Modrinth/CurseForge servers for the dependency-resolution tests.
+wiremock = "0.6"
 serde_json.workspace = true
 zip.workspace = true

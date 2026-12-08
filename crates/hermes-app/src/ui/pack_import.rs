@@ -287,6 +287,7 @@ pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Resul
     let plan = preview.plan.clone().ok_or(ImportError::Task)?;
     ctx.stage(Stage::ResolvingVersion);
     let (icon, source) = pack_icon(&deps, &req).await;
+    let recorded = source.clone();
     let spec = NewInstance {
         name: req.name.clone(),
         group: req.group.clone(),
@@ -345,27 +346,10 @@ pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Resul
         let mut archive = SafeArchive::open(open(&path)?, PackLimits::default())?;
         archive.extract_overrides(&plan2.overrides, &game2)?;
         let mut lock = ContentLock::rebuild(&game2, &ContentLock::default())?;
-        for e in &mut lock.entries {
-            if let Some(m) = plan2.manual.iter().find(|m| m.dest_rel.as_deref() == Some(e.path.as_str()))
-                && let (Ok(project_id), Ok(file_id)) = (m.project_id.parse(), m.file_id.parse())
-            {
-                e.source = ContentSource::Curseforge { project_id, file_id };
-                continue;
-            }
-            let Some(src) = plan2.downloads.iter().find(|d| d.dest_rel == e.path).and_then(|d| d.source.as_ref())
-            else {
-                continue;
-            };
-            e.source = match src.platform {
-                Platform::Modrinth => {
-                    ContentSource::Modrinth { project_id: src.project_id.clone(), version_id: src.file_id.clone() }
-                }
-                Platform::CurseForge => match (src.project_id.parse(), src.file_id.parse()) {
-                    (Ok(project_id), Ok(file_id)) => ContentSource::Curseforge { project_id, file_id },
-                    _ => continue,
-                },
-                _ => continue,
-            };
+        assign_pack_sources(&mut lock, &plan2);
+        // Which files came from the pack (and with which hashes): what a later update diffs against.
+        if let Err(e) = crate::services::pack_apply::record_install(&dir, &game2, &plan2, recorded.as_ref()) {
+            tracing::warn!("could not record the modpack's files: {e}");
         }
         lock.save(&dir)?;
         Ok(())
@@ -373,6 +357,32 @@ pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Resul
     .await
     .map_err(|_| ImportError::Task)??;
     Ok(loaded.id.as_str().to_owned())
+}
+
+/// Sets the platform source of the `hermes.lock` entries the pack plan downloaded (or lists as
+/// manual downloads), matched by path.
+pub fn assign_pack_sources(lock: &mut ContentLock, plan: &PackPlan) {
+    for e in &mut lock.entries {
+        if let Some(m) = plan.manual.iter().find(|m| m.dest_rel.as_deref() == Some(e.path.as_str()))
+            && let (Ok(project_id), Ok(file_id)) = (m.project_id.parse(), m.file_id.parse())
+        {
+            e.source = ContentSource::Curseforge { project_id, file_id };
+            continue;
+        }
+        let Some(src) = plan.downloads.iter().find(|d| d.dest_rel == e.path).and_then(|d| d.source.as_ref()) else {
+            continue;
+        };
+        e.source = match src.platform {
+            Platform::Modrinth => {
+                ContentSource::Modrinth { project_id: src.project_id.clone(), version_id: src.file_id.clone() }
+            }
+            Platform::CurseForge => match (src.project_id.parse(), src.file_id.parse()) {
+                (Ok(project_id), Ok(file_id)) => ContentSource::Curseforge { project_id, file_id },
+                _ => continue,
+            },
+            _ => continue,
+        };
+    }
 }
 
 /// Copies the manually downloaded files to their place in the game dir: first the ones the preview

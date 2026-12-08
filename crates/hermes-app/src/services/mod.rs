@@ -16,7 +16,9 @@
 //!   - [`AccountStore`]: accounts (`hermes-auth`), default account, offline accounts;
 //!   - [`RunningSessions`]: running games, their log buffers and stop;
 //!   - [`Settings`]: the global `config.toml` (`GlobalConfig`) with persistence;
-//!   - [`Toasts`]: transient notifications (errors, "Undo").
+//!   - [`Toasts`]: transient notifications (errors, "Undo");
+//!   - [`content_watch::ContentRevisions`]: per-instance content revision (bumped by installs and
+//!     every other content change; the Content tab reloads when it moves).
 //!
 //! Launcher self-update state lives in its own global ([`updates::UpdatesModel`]).
 //!
@@ -30,8 +32,10 @@
 pub mod accounts;
 pub mod content;
 pub mod content_icons;
+pub mod content_watch;
 pub mod controls;
 pub mod data_location;
+pub mod datapacks;
 pub mod errors;
 pub mod instances;
 pub mod jarmods;
@@ -42,6 +46,8 @@ pub mod loader_change;
 pub mod logs;
 pub mod manual;
 pub mod missing_files;
+pub mod pack_apply;
+pub mod pack_updates;
 pub mod servers;
 pub mod sessions;
 pub mod settings;
@@ -164,6 +170,8 @@ pub struct AppModels {
     pub toasts: Entity<Toasts>,
     /// Pending manual downloads of every instance + the Downloads watcher.
     pub missing: Entity<missing_files::MissingFiles>,
+    /// Per-instance content revisions (installed/removed/renamed content files).
+    pub content: Entity<content_watch::ContentRevisions>,
 }
 
 impl Global for AppModels {}
@@ -182,11 +190,24 @@ impl AppModels {
         // A job that just created its instance (new instance, modpack import): list it right away
         // so the library shows it as installing instead of waiting for the job to finish.
         let list = instances.clone();
+        let content = cx.new(|_| content_watch::ContentRevisions::new());
+        let revisions = content.clone();
         cx.subscribe(&jobs, move |_, ev: &JobEvent, cx| match ev {
             JobEvent::InstanceBound(_) => list.update(cx, |l, cx| l.refresh(cx)),
+            // Installs, updates and loader changes: the Content tab and Discover reload.
+            JobEvent::ContentChanged(id) => revisions.update(cx, |r, cx| r.bump(id, cx)),
         })
         .detach();
-        cx.set_global(AppModels { instances: instances.clone(), jobs, accounts, sessions, settings, toasts, missing });
+        cx.set_global(AppModels {
+            instances: instances.clone(),
+            jobs,
+            accounts,
+            sessions,
+            settings,
+            toasts,
+            missing,
+            content,
+        });
         instances.update(cx, |list, cx| list.refresh(cx));
         if mock {
             mock_jobs(&models_jobs(cx), cx);

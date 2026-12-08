@@ -323,6 +323,7 @@ impl HermesApp {
         subs.push(cx.observe(&m.settings, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.toasts, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.missing, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.content, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&crate::services::data_location::DataLocationModel::get(cx), |_, _, cx| cx.notify()));
         // Lets models and toast actions navigate (e.g. "Show" missing files).
         let shell = cx.entity().downgrade();
@@ -331,6 +332,45 @@ impl HermesApp {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let (start, settings_page) = start_route();
+        // `HERMES_START_MOCK_INSTALL=<title>` (mock mode) "installs" a mod into the start instance
+        // a moment after startup — a data pack into its first world when the start tab is Worlds —
+        // so the list updates live and the install toast shows (screenshots of the refresh).
+        if let (Route::Instance { id, tab }, Some(title), true) = (
+            &start,
+            std::env::var("HERMES_START_MOCK_INSTALL").ok().filter(|t| !t.is_empty()),
+            crate::services::Services::get(cx).mock,
+        ) {
+            let id = id.clone();
+            let worlds_tab = *tab == InstanceTab::Worlds;
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                cx.update(|cx| {
+                    let name = crate::services::AppModels::get(cx)
+                        .instances
+                        .read(cx)
+                        .get(&id)
+                        .map(|i| i.name.clone())
+                        .unwrap_or_default();
+                    if worlds_tab {
+                        let world = crate::ui::discover_view::WorldTarget {
+                            folder: "Mega Base".into(),
+                            name: "Mega Base".into(),
+                        };
+                        crate::ui::discover_view::mock_install_datapack(&id, &world, &title, cx);
+                        return;
+                    }
+                    crate::ui::discover_view::mock_install(
+                        &id,
+                        &name,
+                        &title,
+                        "",
+                        hermes_platforms::ProjectType::Mod,
+                        cx,
+                    );
+                });
+            })
+            .detach();
+        }
         // `HERMES_START_PLAY=online|offline` presses Play on the start instance once it is loaded
         // (end-to-end checks of the launch flow).
         if let (Route::Instance { id, .. }, Some(mode)) = (&start, std::env::var("HERMES_START_PLAY").ok()) {
@@ -542,6 +582,7 @@ impl Render for HermesApp {
             Overlay::DeleteGroup => Some(self.render_delete_group_dialog(cx)),
         };
         let data_dialog = crate::ui::data_location::render_dialog(self, window, cx);
+        let pack_dialog = crate::ui::pack_update::render_dialog(self, window, cx);
         // Drag and drop of jars/zips/mrpacks (design system §5) over the whole content area.
         let area = div()
             .flex_1()
@@ -591,6 +632,7 @@ impl Render for HermesApp {
             .when_some(menu, |d, m| d.child(m))
             .when_some(modal, |d, m| d.child(m))
             .when_some(overlay, |d, o| d.child(o))
+            .when_some(pack_dialog, |d, o| d.child(o))
             // Data location dialog (first-run migration, move progress): above everything else.
             .when_some(data_dialog, |d, o| d.child(o))
     }

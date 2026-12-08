@@ -116,7 +116,7 @@ impl HermesApp {
             .flex()
             .flex_col()
             .when(fill, |d| d.size_full())
-            .child(self.render_instance_header(&inst, cx))
+            .child(self.render_instance_header(&inst, window, cx))
             .child(div().flex().flex_none().gap(px(28.)).px(px(28.)).border_b_1().border_color(c.border).children(tabs))
             .map(|d| {
                 if fill {
@@ -129,7 +129,7 @@ impl HermesApp {
             .into_any_element()
     }
 
-    fn render_instance_header(&self, inst: &InstanceVm, cx: &mut Context<Self>) -> AnyElement {
+    fn render_instance_header(&self, inst: &InstanceVm, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let header_chip = |glyph: IconName, label: SharedString, fg: Hsla, bg: Hsla, border: Hsla| {
             div()
@@ -193,6 +193,10 @@ impl HermesApp {
         let menu_id = inst.id.clone();
         let more_id = inst.id.clone();
         let dir = inst.dir.clone();
+        // Modpack update available: "Update" next to Play (opens the update dialog).
+        let pack_update = crate::ui::pack_update::header_button(&inst.id, cx);
+        // Narrow windows: the play-time stats give their room to the name and the buttons.
+        let show_stats = f32::from(window.viewport_size().width) >= if pack_update.is_some() { 1360. } else { 1180. };
         div()
             .flex()
             .items_center()
@@ -231,13 +235,16 @@ impl HermesApp {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
                     .gap(px(8.))
                     .min_w_0()
+                    .overflow_hidden()
                     .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).truncate().child(inst.name.clone()))
                     .child(
                         div()
                             .flex()
                             .gap(px(6.))
+                            .overflow_hidden()
                             .child(game_chip(
                                 "chip-game-version",
                                 header_chip(
@@ -292,21 +299,23 @@ impl HermesApp {
                             }),
                     ),
             )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .gap(px(26.))
-                    .pl(px(16.))
-                    .border_l_1()
-                    .border_color(c.border)
-                    .child(stat(duration_text(inst.play_secs.unwrap_or(0), cx), t(cx, "instance-stat-play-time")))
-                    .child(stat(last_session, t(cx, "instance-stat-last-session")))
-                    .child(stat(
-                        cx.global::<I18n>().number(inst.sessions as f64, 0).into(),
-                        t(cx, "instance-stat-sessions"),
-                    )),
-            )
+            .when(show_stats, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(26.))
+                        .pl(px(16.))
+                        .border_l_1()
+                        .border_color(c.border)
+                        .child(stat(duration_text(inst.play_secs.unwrap_or(0), cx), t(cx, "instance-stat-play-time")))
+                        .child(stat(last_session, t(cx, "instance-stat-last-session")))
+                        .child(stat(
+                            cx.global::<I18n>().number(inst.sessions as f64, 0).into(),
+                            t(cx, "instance-stat-sessions"),
+                        )),
+                )
+            })
             .child(
                 icon_button("instance-folder", IconName::FolderOpen, 34., true, cx)
                     .tooltip({
@@ -327,6 +336,7 @@ impl HermesApp {
                     this.open_menu(point(ev.position.x - px(200.), ev.position.y + px(16.)), entries, cx);
                 }),
             ))
+            .when_some(pack_update, |d, b| d.child(b))
             .child(
                 // Split button: GPUI does not clip children to the parent's rounded corners, so each
                 // half rounds its own outer side (radius 8, design system: buttons).

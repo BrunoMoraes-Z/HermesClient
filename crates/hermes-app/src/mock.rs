@@ -368,6 +368,12 @@ fn mock_icon(name: &str) -> crate::model::ContentIconSource {
     }
 }
 
+/// A mod "installed" from Discover in mock mode.
+pub fn installed_mod(name: &str, author: &str) -> ModVm {
+    let author = (!author.is_empty()).then_some(author);
+    m(name, author, Some("latest"), ContentSource::Modrinth, ContentStatus::Verified, true, IconName::Puzzle, 0x3DBE7E)
+}
+
 pub fn mods() -> Vec<ModVm> {
     use ContentSource::*;
     use ContentStatus::*;
@@ -577,6 +583,75 @@ pub fn log_lines() -> Vec<(&'static str, &'static str, &'static str, &'static st
         ("12:41:22", "INFO", "Server thread", "Preparing level \"Mundo Cobblemon\""),
         ("12:41:25", "INFO", "Render thread", "Connecting to play.cobblebr.com.br, 25565"),
     ]
+}
+
+/// Versions of the "All the Mods 10" modpack (mock update dialog), newest first.
+pub fn pack_versions() -> Vec<hermes_platforms::ProjectVersion> {
+    use hermes_platforms::{Platform, ProjectVersion, ReleaseChannel};
+    let v = |id: &str, number: &str, ch: ReleaseChannel, date: &str, changelog: Option<&str>| ProjectVersion {
+        platform: Platform::CurseForge,
+        id: id.into(),
+        project_id: "925200".into(),
+        name: format!("All the Mods 10-{number}"),
+        version_number: number.into(),
+        channel: ch,
+        game_versions: vec!["1.21.1".into()],
+        loaders: vec!["neoforge".into()],
+        date: date.into(),
+        files: Vec::new(),
+        dependencies: Vec::new(),
+        changelog: changelog.map(Into::into),
+    };
+    vec![
+        v("6400003", "2.15-beta", ReleaseChannel::Beta, "2026-12-05T18:20:00Z", None),
+        v(
+            "6400002",
+            "2.14",
+            ReleaseChannel::Release,
+            "2026-11-28T12:00:00Z",
+            Some(
+                "## 2.14\n- Updated Create to 6.0.8 and Mekanism to 10.7.15\n- Added Sophisticated Storage in Motion\n- Removed Building Gadgets 2 (now part of the base pack)\n- Rebalanced Allthemodium tool tiers\n- Fixed a crash when opening the quest book on servers",
+            ),
+        ),
+        v("6400001", "2.13", ReleaseChannel::Release, "2026-11-02T09:30:00Z", None),
+        v("6400000", "2.12", ReleaseChannel::Release, "2026-10-10T09:30:00Z", None),
+    ]
+}
+
+/// The update shown on the "All the Mods 10" card and instance page.
+pub fn pack_update() -> crate::services::pack_updates::PackUpdateInfo {
+    let latest =
+        pack_versions().into_iter().find(|v| v.version_number == "2.14").unwrap_or_else(|| pack_versions().remove(0));
+    crate::services::pack_updates::PackUpdateInfo { current: Some("2.13".into()), latest }
+}
+
+/// Dry-run result of the mock update (2.13 → 2.14).
+pub fn pack_analysis() -> crate::services::pack_apply::Analysis {
+    crate::services::pack_apply::Analysis {
+        summary: hermes_instance::modpack::UpdateSummary {
+            mods_added: vec!["sophisticatedstorageinmotion-1.21.1-0.10.4.jar".into()],
+            mods_updated: vec![
+                "create-1.21.1-6.0.8.jar".into(),
+                "Mekanism-1.21.1-10.7.15.81.jar".into(),
+                "allthemodium-1.21.1-2.9.0.jar".into(),
+                "ftbquests-neoforge-2101.1.14.jar".into(),
+            ],
+            mods_removed: vec!["buildinggadgets2-1.3.8.jar".into()],
+            files_added: 3,
+            files_changed: 41,
+            files_removed: 2,
+            conflicts: vec!["config/jei/jei-client.ini".into(), "options.txt".into()],
+            kept_modified: Vec::new(),
+        },
+        loader_change: Some(crate::services::loader_change::GameLoaderChange {
+            game_version: "1.21.1".into(),
+            loader: LoaderKind::NeoForge,
+            loader_version: Some("21.1.180".into()),
+        }),
+        download_bytes: 187_400_000,
+        manual: 0,
+        reconstructed: false,
+    }
 }
 
 #[cfg(test)]
