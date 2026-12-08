@@ -113,7 +113,11 @@ impl IconPickerView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let mut tiles: Vec<Tile> = BUILTIN_ICONS
             .iter()
-            .map(|n| Tile { key: format!("builtin/{n}"), label: t(cx, &format!("icon-builtin-{n}")).to_string(), source: IconSource::Builtin })
+            .map(|n| Tile {
+                key: format!("builtin/{n}"),
+                label: t(cx, &format!("icon-builtin-{n}")).to_string(),
+                source: IconSource::Builtin,
+            })
             .collect();
         let services = Services::get(cx);
         if services.mock {
@@ -159,11 +163,13 @@ impl IconPickerView {
         self.error = None;
         let icons = Services::get(cx).icons.clone();
         let task = crate::rt::spawn_blocking(cx, move || -> Result<String, hermes_instance::InstanceError> {
-            let meta = std::fs::metadata(&path).map_err(|e| hermes_instance::InstanceError::Io { path: path.clone(), source: e })?;
+            let meta = std::fs::metadata(&path)
+                .map_err(|e| hermes_instance::InstanceError::Io { path: path.clone(), source: e })?;
             if meta.len() > hermes_instance::icons::MAX_ICON_FILE_BYTES as u64 {
                 return Err(hermes_instance::InstanceError::Image("too large".into()));
             }
-            let bytes = std::fs::read(&path).map_err(|e| hermes_instance::InstanceError::Io { path: path.clone(), source: e })?;
+            let bytes = std::fs::read(&path)
+                .map_err(|e| hermes_instance::InstanceError::Io { path: path.clone(), source: e })?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             icons.import_custom(&bytes, &name)
         });
@@ -242,7 +248,13 @@ impl IconPickerView {
         .into_any_element()
     }
 
-    fn section(&self, title_id: &str, src: IconSource, note: Option<AnyElement>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn section(
+        &self,
+        title_id: &str,
+        src: IconSource,
+        note: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let c = colors(cx);
         let q = self.search.read(cx).value().to_lowercase();
         let tiles: Vec<(usize, Tile)> = self
@@ -274,7 +286,9 @@ impl IconPickerView {
                         .when_some(note, |d, n| d.child(n)),
                 )
                 .child(div().flex().flex_wrap().gap(px(4.)).children(els))
-                .when(count == 0, |d| d.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "icon-picker-mine-empty"))))
+                .when(count == 0, |d| {
+                    d.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "icon-picker-mine-empty")))
+                })
                 .into_any_element(),
         )
     }
@@ -303,13 +317,20 @@ impl Render for IconPickerView {
             self.search.update(cx, |s, cx| s.set_placeholder(p, window, cx));
         }
         let sel = self.selected.clone();
-        let preview = |size: f32, radius: f32, cx: &App| icon_art(sel.as_deref(), sel.as_deref().unwrap_or("x"), size, radius, cx);
+        let preview = |size: f32, radius: f32, cx: &App| {
+            icon_art(sel.as_deref(), sel.as_deref().unwrap_or("x"), size, radius, cx)
+        };
         let tabs = segmented(
             "icon-picker-tabs",
-            [(Tab::All, "icon-picker-tab-all"), (Tab::Default, "icon-picker-tab-default"), (Tab::Packs, "icon-picker-tab-packs"), (Tab::Mine, "icon-picker-tab-mine")]
-                .iter()
-                .map(|(tab, id)| (t(cx, id), *tab == self.tab, true))
-                .collect(),
+            [
+                (Tab::All, "icon-picker-tab-all"),
+                (Tab::Default, "icon-picker-tab-default"),
+                (Tab::Packs, "icon-picker-tab-packs"),
+                (Tab::Mine, "icon-picker-tab-mine"),
+            ]
+            .iter()
+            .map(|(tab, id)| (t(cx, id), *tab == self.tab, true))
+            .collect(),
             false,
             cx,
             |this, i, _, cx| {
@@ -337,7 +358,8 @@ impl Render for IconPickerView {
             },
         )
         .into_any_element();
-        let packs_note = div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "icon-picker-packs-note")).into_any_element();
+        let packs_note =
+            div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "icon-picker-packs-note")).into_any_element();
         let mut sections = Vec::new();
         if matches!(self.tab, Tab::All | Tab::Packs) {
             sections.extend(self.section("icon-picker-section-packs", IconSource::Packs, Some(packs_note), cx));
@@ -370,10 +392,20 @@ impl Render for IconPickerView {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "icon-picker-title")))
-                            .when_some(self.subtitle.clone(), |d, s| d.child(div().text_size(px(12.)).text_color(c.muted).child(s))),
+                            .child(
+                                div()
+                                    .text_size(px(17.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t(cx, "icon-picker-title")),
+                            )
+                            .when_some(self.subtitle.clone(), |d, s| {
+                                d.child(div().text_size(px(12.)).text_color(c.muted).child(s))
+                            }),
                     )
-                    .child(icon_button("icon-picker-close", IconName::X, 30., false, cx).on_click(move |_, w, cx| on_close(w, cx))),
+                    .child(
+                        icon_button("icon-picker-close", IconName::X, 30., false, cx)
+                            .on_click(move |_, w, cx| on_close(w, cx)),
+                    ),
             )
             .child(
                 div()
@@ -414,27 +446,36 @@ impl Render for IconPickerView {
                                     .border_1()
                                     .border_dashed()
                                     .border_color(c.border_strong)
-                                    .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(c.accent).bg(c.accent_soft))
+                                    .drag_over::<ExternalPaths>(move |s, _, _, _| {
+                                        s.border_color(c.accent).bg(c.accent_soft)
+                                    })
                                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                                         if let Some(p) = paths.paths().first() {
                                             this.import_path(p.clone(), cx);
                                         }
                                     }))
                                     .child(icon(IconName::ImageUp, 22., c.accent))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).text_center().child(t(cx, "icon-picker-drop")))
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_center()
-                                            .text_color(c.muted)
-                                            .child(ta(cx, "icon-picker-formats", crate::args![("mb", 4_i64), ("size", 256_i64)])),
+                                            .child(t(cx, "icon-picker-drop")),
                                     )
+                                    .child(div().text_size(px(11.)).text_center().text_color(c.muted).child(ta(
+                                        cx,
+                                        "icon-picker-formats",
+                                        crate::args![("mb", 4_i64), ("size", 256_i64)],
+                                    )))
                                     .child(activatable(
                                         button(
                                             "icon-picker-choose",
                                             ButtonKind::Primary,
                                             Some(IconName::FolderOpen),
-                                            if self.busy { t(cx, "icon-picker-importing") } else { t(cx, "icon-picker-choose") },
+                                            if self.busy {
+                                                t(cx, "icon-picker-importing")
+                                            } else {
+                                                t(cx, "icon-picker-choose")
+                                            },
                                             true,
                                             cx,
                                         )
@@ -462,7 +503,11 @@ impl Render for IconPickerView {
                                     .pb(px(10.))
                                     .child(tabs)
                                     .child(div().flex_1())
-                                    .child(div().w(px(180.)).child(Input::new(&self.search).prefix(icon(IconName::Search, 14., c.muted)))),
+                                    .child(div().w(px(180.)).child(Input::new(&self.search).prefix(icon(
+                                        IconName::Search,
+                                        14.,
+                                        c.muted,
+                                    )))),
                             )
                             .child(
                                 div()
@@ -490,9 +535,16 @@ impl Render for IconPickerView {
                     .border_color(c.border)
                     .when(has_pack, |d| {
                         d.child(activatable(
-                            button("icon-picker-restore", ButtonKind::Ghost, Some(IconName::RotateCcw), t(cx, "icon-picker-restore"), true, cx)
-                                .border_1()
-                                .border_color(gpui_kit::transparent_black()),
+                            button(
+                                "icon-picker-restore",
+                                ButtonKind::Ghost,
+                                Some(IconName::RotateCcw),
+                                t(cx, "icon-picker-restore"),
+                                true,
+                                cx,
+                            )
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
                             cx,
                             |this, _, cx| {
                                 this.selected = this.pack_icon.clone();
@@ -507,9 +559,16 @@ impl Render for IconPickerView {
                             .on_click(move |_, w, cx| on_close2(w, cx)),
                     )
                     .child(activatable(
-                        button("icon-picker-apply", ButtonKind::Primary, Some(IconName::Check), t(cx, "icon-picker-apply"), false, cx)
-                            .border_1()
-                            .border_color(gpui_kit::transparent_black()),
+                        button(
+                            "icon-picker-apply",
+                            ButtonKind::Primary,
+                            Some(IconName::Check),
+                            t(cx, "icon-picker-apply"),
+                            false,
+                            cx,
+                        )
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black()),
                         cx,
                         |this, w, cx| {
                             let key = this.selected.clone();

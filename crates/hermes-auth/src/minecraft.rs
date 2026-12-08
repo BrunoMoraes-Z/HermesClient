@@ -191,10 +191,8 @@ pub(crate) async fn login_chain(
         expires_in: i64,
     }
     let body = json!({ "identityToken": format!("XBL3.0 x={uhs};{}", xsts.token.expose()) });
-    let mc: McLoginResponse = http
-        .post_json(&ep.mc("/authentication/login_with_xbox"), &body, &JSON_HEADERS)
-        .await
-        .map_err(|e| match e {
+    let mc: McLoginResponse =
+        http.post_json(&ep.mc("/authentication/login_with_xbox"), &body, &JSON_HEADERS).await.map_err(|e| match e {
             NetError::Status { status: 403, .. } => AuthError::AppNotApproved,
             other => mc_error(other),
         })?;
@@ -283,9 +281,7 @@ async fn send_profile_request(
         let message = serde_json::from_slice::<ServiceError>(&bytes).ok().and_then(|e| e.error_message);
         return Err(match (status, op) {
             (400, ProfileOp::Cape) => AuthError::CapeNotOwned,
-            (400, ProfileOp::Skin) => {
-                AuthError::InvalidSkin(SkinProblem::Rejected(message.unwrap_or_default()))
-            }
+            (400, ProfileOp::Skin) => AuthError::InvalidSkin(SkinProblem::Rejected(message.unwrap_or_default())),
             _ => mc_error(NetError::Status {
                 url: url.to_owned(),
                 status,
@@ -293,8 +289,7 @@ async fn send_profile_request(
             }),
         });
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|e| AuthError::Net(NetError::Decode { url: url.to_owned(), source: e }))
+    serde_json::from_slice(&bytes).map_err(|e| AuthError::Net(NetError::Decode { url: url.to_owned(), source: e }))
 }
 
 pub(crate) async fn upload_skin(

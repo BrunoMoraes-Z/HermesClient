@@ -35,7 +35,11 @@ pub enum PackError {
     #[error("invalid zip archive: {0}")]
     Zip(String),
     #[error("I/O error at {path}: {source}")]
-    Io { path: String, #[source] source: std::io::Error },
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("unsafe path in modpack: {path:?} ({reason})")]
     UnsafePath { path: String, reason: &'static str },
     #[error("modpack contains a symbolic link: {0:?}")]
@@ -128,7 +132,12 @@ impl PlannedDownload {
         let dest = join_rel(instance_root, &self.dest_rel);
         self.urls
             .iter()
-            .map(|u| DownloadSpec { url: u.clone(), dest: dest.clone(), hash: self.hashes.best_download_hash(), size: self.size })
+            .map(|u| DownloadSpec {
+                url: u.clone(),
+                dest: dest.clone(),
+                hash: self.hashes.best_download_hash(),
+                size: self.size,
+            })
             .collect()
     }
 }
@@ -319,7 +328,12 @@ impl<R: Read + Seek> SafeArchive<R> {
 
     /// Reads a whole entry, limited to `max` actual bytes.
     pub fn read_entry(&mut self, name: &str, max: u64) -> Result<Vec<u8>, PackError> {
-        let info = self.entries.get(name).filter(|e| !e.is_dir).cloned().ok_or(PackError::Zip(format!("entry {name} missing")))?;
+        let info = self
+            .entries
+            .get(name)
+            .filter(|e| !e.is_dir)
+            .cloned()
+            .ok_or(PackError::Zip(format!("entry {name} missing")))?;
         if info.size > max {
             return Err(PackError::TooLarge { limit: max });
         }
@@ -411,7 +425,11 @@ pub enum OpenedPack<R: Read + Seek> {
     CurseForge { pack: CurseForgePack, archive: SafeArchive<R> },
 }
 
-pub fn open_pack<R: Read + Seek>(reader: R, limits: PackLimits, mr_opts: &MrpackOptions) -> Result<OpenedPack<R>, PackError> {
+pub fn open_pack<R: Read + Seek>(
+    reader: R,
+    limits: PackLimits,
+    mr_opts: &MrpackOptions,
+) -> Result<OpenedPack<R>, PackError> {
     let mut archive = SafeArchive::open(reader, limits)?;
     match archive.detect_format()? {
         PackFormat::Modrinth => {
@@ -471,7 +489,11 @@ mod tests {
             z.finish().unwrap()
         };
         let d = tempfile::tempdir().unwrap();
-        let mut a = SafeArchive::open(mk(&[("mods/a.jar", b"a"), ("bin/modpack.jar", b"jar"), ("config/x.cfg", b"c")]), PackLimits::default()).unwrap();
+        let mut a = SafeArchive::open(
+            mk(&[("mods/a.jar", b"a"), ("bin/modpack.jar", b"jar"), ("config/x.cfg", b"c")]),
+            PackLimits::default(),
+        )
+        .unwrap();
         assert_eq!(a.extract_all(d.path()).unwrap(), 5);
         assert!(d.path().join("bin/modpack.jar").is_file() && d.path().join("config/x.cfg").is_file());
         assert!(SafeArchive::open(mk(&[("../evil", b"x")]), PackLimits::default()).is_err());

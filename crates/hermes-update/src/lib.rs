@@ -29,12 +29,12 @@ use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 
 pub use apply::{
-    INSTALLER_MARKER, InstallKind, OLD_EXE_SUFFIX, PORTABLE_MARKER, apply, detect_install_kind,
-    finish_previous_update, swap_executable,
+    INSTALLER_MARKER, InstallKind, OLD_EXE_SUFFIX, PORTABLE_MARKER, apply, detect_install_kind, finish_previous_update,
+    swap_executable,
 };
 pub use manifest::{
-    Asset, MANIFEST_FILE, MANIFEST_SCHEMA, MAX_ASSET_SIZE, Manifest, PlatformAssets,
-    SIGNATURE_FILE, UpdateInfo, current_platform,
+    Asset, MANIFEST_FILE, MANIFEST_SCHEMA, MAX_ASSET_SIZE, Manifest, PlatformAssets, SIGNATURE_FILE, UpdateInfo,
+    current_platform,
 };
 pub use minisign::{PublicKey, SecretKey, SignatureBox, SignatureError};
 pub use semver;
@@ -52,9 +52,7 @@ const PENDING_FILE: &str = "pending.json";
 /// Public key embedded at build time: `HERMES_UPDATE_PUBKEY` (build environment) if set, else
 /// `keys/release.pub`. `None` when no key is configured: updates are then disabled.
 pub fn embedded_public_key() -> Option<PublicKey> {
-    let text = option_env!("HERMES_UPDATE_PUBKEY")
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(EMBEDDED_PUBLIC_KEY);
+    let text = option_env!("HERMES_UPDATE_PUBKEY").filter(|s| !s.trim().is_empty()).unwrap_or(EMBEDDED_PUBLIC_KEY);
     PublicKey::parse(text).ok()
 }
 
@@ -100,10 +98,7 @@ pub enum UpdateError {
 
 impl UpdateError {
     pub(crate) fn io(path: &Path, source: std::io::Error) -> Self {
-        UpdateError::Io {
-            path: path.display().to_string(),
-            source,
-        }
+        UpdateError::Io { path: path.display().to_string(), source }
     }
 }
 
@@ -119,9 +114,9 @@ impl Localize for UpdateError {
             UpdateError::ManifestExpired => Message::new("update-manifest-expired"),
             UpdateError::ChannelMismatch => Message::new("update-channel-mismatch"),
             UpdateError::NoRelease => Message::new("update-no-release"),
-            UpdateError::Downgrade { current, offered } => Message::new("update-downgrade")
-                .arg("current", current.as_str())
-                .arg("offered", offered.as_str()),
+            UpdateError::Downgrade { current, offered } => {
+                Message::new("update-downgrade").arg("current", current.as_str()).arg("offered", offered.as_str())
+            }
             UpdateError::NoPackage => Message::new("update-no-package"),
             UpdateError::NotManaged => Message::new("update-not-managed"),
             UpdateError::Unsupported => Message::new("update-unsupported"),
@@ -251,11 +246,7 @@ struct GhAsset {
 impl Updater {
     pub fn new(http: HttpClient, cfg: UpdaterConfig) -> Self {
         let downloader = Downloader::new(http.clone(), 1);
-        Self {
-            http,
-            downloader,
-            cfg,
-        }
+        Self { http, downloader, cfg }
     }
 
     pub fn config(&self) -> &UpdaterConfig {
@@ -283,11 +274,7 @@ impl Updater {
         }
         // Verify before parsing: unsigned bytes never reach the JSON parser.
         self.cfg.public_key.verify(&bytes, &sig)?;
-        Manifest::from_slice(&bytes)?.validate(
-            self.cfg.channel,
-            &self.cfg.platform,
-            OffsetDateTime::now_utc(),
-        )
+        Manifest::from_slice(&bytes)?.validate(self.cfg.channel, &self.cfg.platform, OffsetDateTime::now_utc())
     }
 
     /// Manifest/signature URLs of the newest non-draft release (pre-releases included) that
@@ -295,22 +282,14 @@ impl Updater {
     async fn newest_release_manifest(&self) -> Result<(String, String)> {
         let releases: Vec<GhRelease> = self
             .http
-            .get_json_with_headers(
-                &self.cfg.endpoints.releases_api,
-                &[("Accept", "application/vnd.github+json")],
-            )
+            .get_json_with_headers(&self.cfg.endpoints.releases_api, &[("Accept", "application/vnd.github+json")])
             .await?;
         let mut best: Option<(Version, String, String)> = None;
         for r in releases.into_iter().filter(|r| !r.draft) {
             let Ok(v) = Version::parse(r.tag_name.trim_start_matches('v')) else {
                 continue;
             };
-            let url = |name: &str| {
-                r.assets
-                    .iter()
-                    .find(|a| a.name == name)
-                    .map(|a| a.browser_download_url.clone())
-            };
+            let url = |name: &str| r.assets.iter().find(|a| a.name == name).map(|a| a.browser_download_url.clone());
             let (Some(m), Some(s)) = (url(MANIFEST_FILE), url(SIGNATURE_FILE)) else {
                 continue;
             };
@@ -330,9 +309,7 @@ impl Updater {
         if info.version > self.cfg.current_version {
             Ok(CheckOutcome::Available(info))
         } else {
-            Ok(CheckOutcome::UpToDate {
-                latest: info.version,
-            })
+            Ok(CheckOutcome::UpToDate { latest: info.version })
         }
     }
 
@@ -375,13 +352,10 @@ impl Updater {
         let total = asset.size;
         on_progress(0, total);
         let mut cb = |done: u64| on_progress(done, total);
-        self.downloader
-            .download_one(&spec, cancel, &mut cb)
-            .await
-            .map_err(|e| match e {
-                NetError::Cancelled => UpdateError::Cancelled,
-                e => UpdateError::Net(e),
-            })?;
+        self.downloader.download_one(&spec, cancel, &mut cb).await.map_err(|e| match e {
+            NetError::Cancelled => UpdateError::Cancelled,
+            e => UpdateError::Net(e),
+        })?;
         let staged = StagedUpdate {
             version: info.version.to_string(),
             kind,
@@ -390,8 +364,7 @@ impl Updater {
             sha256: asset.sha256.clone(),
         };
         let pending = dir.join(PENDING_FILE);
-        let json = serde_json::to_vec_pretty(&staged)
-            .map_err(|e| UpdateError::InvalidManifest(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(&staged).map_err(|e| UpdateError::InvalidManifest(e.to_string()))?;
         std::fs::write(&pending, json).map_err(|e| UpdateError::io(&pending, e))?;
         Ok(staged)
     }
@@ -400,9 +373,7 @@ impl Updater {
     pub fn staged(&self) -> Option<StagedUpdate> {
         let text = std::fs::read(self.cfg.staging_dir.join(PENDING_FILE)).ok()?;
         let staged: StagedUpdate = serde_json::from_slice(&text).ok()?;
-        let newer = staged
-            .version()
-            .is_some_and(|v| v > self.cfg.current_version);
+        let newer = staged.version().is_some_and(|v| v > self.cfg.current_version);
         // Only files we put in the staging directory are ever executed.
         let inside = staged.file.parent() == Some(self.cfg.staging_dir.as_path());
         (newer && inside && staged.file.is_file()).then_some(staged)
@@ -423,11 +394,7 @@ impl Updater {
             if Some(p.as_path()) == keep || (keep.is_some() && e.file_name() == PENDING_FILE) {
                 continue;
             }
-            let r = if p.is_dir() {
-                std::fs::remove_dir_all(&p)
-            } else {
-                std::fs::remove_file(&p)
-            };
+            let r = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
             if let Err(err) = r {
                 tracing::debug!("could not remove {}: {err}", p.display());
             }

@@ -17,7 +17,13 @@ pub type MenuAction = Rc<dyn Fn(&mut HermesApp, &mut Window, &mut Context<Hermes
 
 #[derive(Clone)]
 pub enum MenuEntry {
-    Item { icon: Option<IconName>, label: SharedString, danger: bool, disabled: bool, action: MenuAction },
+    Item {
+        icon: Option<IconName>,
+        label: SharedString,
+        danger: bool,
+        disabled: bool,
+        action: MenuAction,
+    },
     /// Non-interactive caption.
     Header(SharedString),
     Separator,
@@ -29,7 +35,13 @@ impl MenuEntry {
         label: impl Into<SharedString>,
         action: impl Fn(&mut HermesApp, &mut Window, &mut Context<HermesApp>) + 'static,
     ) -> Self {
-        MenuEntry::Item { icon: Some(icon), label: label.into(), danger: false, disabled: false, action: Rc::new(action) }
+        MenuEntry::Item {
+            icon: Some(icon),
+            label: label.into(),
+            danger: false,
+            disabled: false,
+            action: Rc::new(action),
+        }
     }
 
     pub fn danger(mut self) -> Self {
@@ -117,14 +129,20 @@ impl HermesApp {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    cx.notify();
-                }))
-                .on_mouse_down(gpui_kit::MouseButton::Right, cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    cx.notify();
-                }))
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                )
                 .child(deferred(
                     div()
                         .id("menu")

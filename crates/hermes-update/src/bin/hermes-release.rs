@@ -18,9 +18,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use hermes_core::UpdateChannel;
-use hermes_update::{
-    Asset, MANIFEST_SCHEMA, Manifest, PlatformAssets, PublicKey, SecretKey, SignatureBox,
-};
+use hermes_update::{Asset, MANIFEST_SCHEMA, Manifest, PlatformAssets, PublicKey, SecretKey, SignatureBox};
 use sha2::Digest as _;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -53,24 +51,15 @@ impl Args {
     }
 
     fn get(&self, name: &str) -> Option<&str> {
-        self.flags
-            .iter()
-            .rev()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
+        self.flags.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
 
     fn all(&self, name: &str) -> Vec<&str> {
-        self.flags
-            .iter()
-            .filter(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-            .collect()
+        self.flags.iter().filter(|(k, _)| k == name).map(|(_, v)| v.as_str()).collect()
     }
 
     fn req(&self, name: &str) -> Res<&str> {
-        self.get(name)
-            .ok_or_else(|| format!("missing --{name}").into())
+        self.get(name).ok_or_else(|| format!("missing --{name}").into())
     }
 
     fn has(&self, name: &str) -> bool {
@@ -115,23 +104,13 @@ fn keygen(a: &Args) -> Res {
     let sk_path = dir.join("hermes-update.key");
     let pk_path = dir.join("hermes-update.pub");
     if sk_path.exists() || pk_path.exists() {
-        return Err(format!(
-            "{} already contains a key; refusing to overwrite it",
-            dir.display()
-        )
-        .into());
+        return Err(format!("{} already contains a key; refusing to overwrite it", dir.display()).into());
     }
     let sk = SecretKey::generate()?;
     std::fs::write(&sk_path, sk.to_file_string())?;
     std::fs::write(&pk_path, sk.public_key().to_file_string())?;
-    println!(
-        "secret key: {} (store it in the HERMES_UPDATE_SIGNING_KEY secret; never commit it)",
-        sk_path.display()
-    );
-    println!(
-        "public key: {} (copy it to crates/hermes-update/keys/release.pub)",
-        pk_path.display()
-    );
+    println!("secret key: {} (store it in the HERMES_UPDATE_SIGNING_KEY secret; never commit it)", sk_path.display());
+    println!("public key: {} (copy it to crates/hermes-update/keys/release.pub)", pk_path.display());
     println!("key id:     {}", sk.public_key().key_id());
     Ok(())
 }
@@ -158,24 +137,13 @@ fn manifest(a: &Args) -> Res {
     let mut platforms: BTreeMap<String, PlatformAssets> = BTreeMap::new();
     for spec in a.all("asset") {
         let mut parts = spec.splitn(3, ':');
-        let (Some(platform), Some(kind), Some(file)) = (parts.next(), parts.next(), parts.next())
-        else {
-            return Err(format!(
-                "--asset expects <platform>:<installer|portable>:<file>, got {spec}"
-            )
-            .into());
+        let (Some(platform), Some(kind), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(format!("--asset expects <platform>:<installer|portable>:<file>, got {spec}").into());
         };
         let path = Path::new(file);
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("asset file name")?;
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or("asset file name")?;
         let (size, sha256) = sha256_file(path)?;
-        let asset = Asset {
-            url: format!("{base}/{name}"),
-            size,
-            sha256,
-        };
+        let asset = Asset { url: format!("{base}/{name}"), size, sha256 };
         let entry = platforms.entry(platform.to_owned()).or_default();
         match kind {
             "installer" => entry.installer = Some(asset),
@@ -223,26 +191,19 @@ fn load_secret(a: &Args) -> Res<SecretKey> {
 fn sign(a: &Args) -> Res {
     let sk = load_secret(a)?;
     if let Some(expected) = a.get("expect-pubkey") {
-        let expected = PublicKey::parse(&std::fs::read_to_string(expected)?).map_err(|_| {
-            format!("{expected} does not contain a public key (configure it first)")
-        })?;
+        let expected = PublicKey::parse(&std::fs::read_to_string(expected)?)
+            .map_err(|_| format!("{expected} does not contain a public key (configure it first)"))?;
         if expected != sk.public_key() {
             return Err("the signing key does not match the expected public key".into());
         }
     }
     let input = a.req("in")?;
     let data = std::fs::read(input)?;
-    let file_name = Path::new(input)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let file_name = Path::new(input).file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let ts = OffsetDateTime::now_utc().unix_timestamp();
     let sig = sk.sign(&data, &format!("timestamp:{ts}\tfile:{file_name}\thashed"));
     sk.public_key().verify(&data, &sig)?;
-    let out = a
-        .get("out")
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{input}.minisig"));
+    let out = a.get("out").map(str::to_owned).unwrap_or_else(|| format!("{input}.minisig"));
     std::fs::write(&out, sig.to_file_string())?;
     println!("wrote {out} (key id {})", sk.public_key().key_id());
     Ok(())
@@ -251,16 +212,9 @@ fn sign(a: &Args) -> Res {
 fn verify(a: &Args) -> Res {
     let pk = PublicKey::parse(&std::fs::read_to_string(a.req("pubkey")?)?)?;
     let input = a.req("in")?;
-    let sig_path = a
-        .get("sig")
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{input}.minisig"));
+    let sig_path = a.get("sig").map(str::to_owned).unwrap_or_else(|| format!("{input}.minisig"));
     let sig = SignatureBox::parse(&std::fs::read_to_string(&sig_path)?)?;
     pk.verify(&std::fs::read(input)?, &sig)?;
-    println!(
-        "signature OK (key id {}); trusted comment: {}",
-        pk.key_id(),
-        sig.trusted_comment()
-    );
+    println!("signature OK (key id {}); trusted comment: {}", pk.key_id(), sig.trusted_comment());
     Ok(())
 }

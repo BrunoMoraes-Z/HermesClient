@@ -108,8 +108,8 @@ impl Default for ScanLimits {
 }
 
 const EXEC_EXT: &[&str] = &[
-    "exe", "dll", "so", "dylib", "jnilib", "bat", "cmd", "ps1", "psm1", "vbs", "js", "jse", "wsf", "msi", "scr",
-    "com", "cpl", "sh", "jar", "class", "lnk", "hta", "app",
+    "exe", "dll", "so", "dylib", "jnilib", "bat", "cmd", "ps1", "psm1", "vbs", "js", "jse", "wsf", "msi", "scr", "com",
+    "cpl", "sh", "jar", "class", "lnk", "hta", "app",
 ];
 const FONT_EXT: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2"];
 

@@ -29,7 +29,6 @@ pub fn os_err(op: &'static str, e: windows::core::Error) -> SandboxError {
     SandboxError::Os { op, code: e.code().0 as u32, message: e.message() }
 }
 
-
 /// Wraps a freshly created, not-yet-owned HANDLE in an `OwnedHandle`.
 ///
 /// # Safety

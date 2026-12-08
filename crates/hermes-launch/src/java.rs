@@ -14,8 +14,8 @@ use std::sync::Arc;
 use hermes_core::ProgressSink;
 use hermes_core::instance::{JavaMode, JavaSettings};
 use hermes_java::{
-    Arch, DiscoverOptions, OsKind, PROBE_TIMEOUT, RuntimeInstaller, RuntimeRequest, SelectPrefs, VmKind, detect_installs,
-    launch_binary_for, list_managed, locate_java_home, probe_binary_for, probe_java, select_for,
+    Arch, DiscoverOptions, OsKind, PROBE_TIMEOUT, RuntimeInstaller, RuntimeRequest, SelectPrefs, VmKind,
+    detect_installs, launch_binary_for, list_managed, locate_java_home, probe_binary_for, probe_java, select_for,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -125,7 +125,8 @@ pub(crate) async fn select_java(
         JavaMode::Managed => managed(ctx, required, component, progress, cancel).await?,
         JavaMode::Auto => {
             let java_dir = ctx.dirs.java();
-            let installs = detect_installs(&DiscoverOptions::from_env(&java_dir), &java_dir.join("detected.json")).await;
+            let installs =
+                detect_installs(&DiscoverOptions::from_env(&java_dir), &java_dir.join("detected.json")).await;
             let prefs = SelectPrefs { java8_only, ..SelectPrefs::default() };
             match select_for(required, &installs, &prefs) {
                 Some(j) => SelectedJava {
@@ -144,7 +145,13 @@ pub(crate) async fn select_java(
             };
             let probe = probe_java(&probe_binary_for(&path), PROBE_TIMEOUT).await?;
             let vm = VmKind::from_vm_name(&probe.vm_name);
-            SelectedJava { path: launch_binary_for(&path), home: probe.home.clone(), major: probe.major, vm, managed: false }
+            SelectedJava {
+                path: launch_binary_for(&path),
+                home: probe.home.clone(),
+                major: probe.major,
+                vm,
+                managed: false,
+            }
         }
     };
     if selected.major < required || (java8_only && selected.major != 8) {

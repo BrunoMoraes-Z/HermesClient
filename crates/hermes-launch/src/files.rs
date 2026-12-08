@@ -110,7 +110,10 @@ pub(crate) async fn ensure_game_files(
         }),
         None if client_jar.is_file() => {}
         None => {
-            return Err(LaunchError::InvalidVersion { version: merged.id.clone(), detail: "no client download".into() });
+            return Err(LaunchError::InvalidVersion {
+                version: merged.id.clone(),
+                detail: "no client download".into(),
+            });
         }
     }
 
@@ -155,7 +158,9 @@ pub(crate) async fn ensure_game_files(
         _ => None,
     };
     crate::check_cancelled(cancel)?;
-    crate::send_boxed(ctx.downloader.download_all(specs, progress.clone(), cancel)).await.map_err(|e| LaunchError::from(e).normalize())?;
+    crate::send_boxed(ctx.downloader.download_all(specs, progress.clone(), cancel))
+        .await
+        .map_err(|e| LaunchError::from(e).normalize())?;
 
     for (rel, dest, name) in to_pin {
         let d = dest.clone();
@@ -181,7 +186,9 @@ pub(crate) async fn ensure_game_files(
     };
     tracing::debug!(missing = specs.len(), total = index.objects.len(), "asset objects");
     crate::check_cancelled(cancel)?;
-    crate::send_boxed(ctx.downloader.download_all(specs, progress.clone(), cancel)).await.map_err(|e| LaunchError::from(e).normalize())?;
+    crate::send_boxed(ctx.downloader.download_all(specs, progress.clone(), cancel))
+        .await
+        .map_err(|e| LaunchError::from(e).normalize())?;
 
     let layout = index.layout();
     let game_assets = match layout {
@@ -212,7 +219,12 @@ fn missing_objects(index: &AssetIndex, objects_dir: &Path) -> Vec<DownloadSpec> 
         .filter_map(|o| {
             let dest = objects_dir.join(o.object_path());
             let ok = std::fs::metadata(&dest).is_ok_and(|m| m.len() == o.size);
-            (!ok).then(|| DownloadSpec { url: o.url(), dest, hash: Some(Hash::Sha1(o.hash.clone())), size: Some(o.size) })
+            (!ok).then(|| DownloadSpec {
+                url: o.url(),
+                dest,
+                hash: Some(Hash::Sha1(o.hash.clone())),
+                size: Some(o.size),
+            })
         })
         .collect()
 }

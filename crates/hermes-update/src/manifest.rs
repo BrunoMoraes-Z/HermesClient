@@ -103,16 +103,13 @@ impl Manifest {
             return Err(UpdateError::ChannelMismatch);
         }
         if let Some(exp) = &self.expires {
-            let exp =
-                OffsetDateTime::parse(exp, &Rfc3339).map_err(|_| bad("expires is not RFC 3339"))?;
+            let exp = OffsetDateTime::parse(exp, &Rfc3339).map_err(|_| bad("expires is not RFC 3339"))?;
             if exp <= now {
                 return Err(UpdateError::ManifestExpired);
             }
         }
         let pub_date = match &self.pub_date {
-            Some(d) => Some(
-                OffsetDateTime::parse(d, &Rfc3339).map_err(|_| bad("pub_date is not RFC 3339"))?,
-            ),
+            Some(d) => Some(OffsetDateTime::parse(d, &Rfc3339).map_err(|_| bad("pub_date is not RFC 3339"))?),
             None => None,
         };
         if self.notes.chars().count() > MAX_NOTES_CHARS {
@@ -142,19 +139,10 @@ impl Asset {
     fn check(&self) -> Result<(), UpdateError> {
         check_url(&self.url)?;
         if self.size == 0 || self.size > MAX_ASSET_SIZE {
-            return Err(UpdateError::InvalidManifest(
-                "asset size out of range".into(),
-            ));
+            return Err(UpdateError::InvalidManifest("asset size out of range".into()));
         }
-        if self.sha256.len() != 64
-            || !self
-                .sha256
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            return Err(UpdateError::InvalidManifest(
-                "sha256 must be 64 lowercase hex digits".into(),
-            ));
+        if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(UpdateError::InvalidManifest("sha256 must be 64 lowercase hex digits".into()));
         }
         Ok(())
     }
@@ -162,15 +150,12 @@ impl Asset {
 
 /// HTTPS only; plain HTTP is accepted for loopback hosts (local test servers).
 pub(crate) fn check_url(raw: &str) -> Result<(), UpdateError> {
-    let u = url::Url::parse(raw)
-        .map_err(|_| UpdateError::InvalidManifest(format!("invalid URL {raw}")))?;
+    let u = url::Url::parse(raw).map_err(|_| UpdateError::InvalidManifest(format!("invalid URL {raw}")))?;
     let loopback = matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     match u.scheme() {
         "https" => Ok(()),
         "http" if loopback => Ok(()),
-        _ => Err(UpdateError::InvalidManifest(format!(
-            "URL must use https: {raw}"
-        ))),
+        _ => Err(UpdateError::InvalidManifest(format!("URL must use https: {raw}"))),
     }
 }
 
@@ -179,22 +164,12 @@ mod tests {
     use super::*;
 
     fn asset() -> Asset {
-        Asset {
-            url: "https://example.org/a.exe".into(),
-            size: 10,
-            sha256: "a".repeat(64),
-        }
+        Asset { url: "https://example.org/a.exe".into(), size: 10, sha256: "a".repeat(64) }
     }
 
     fn manifest(version: &str, channel: UpdateChannel) -> Manifest {
         let mut platforms = BTreeMap::new();
-        platforms.insert(
-            "windows-x86_64".into(),
-            PlatformAssets {
-                installer: Some(asset()),
-                portable: None,
-            },
-        );
+        platforms.insert("windows-x86_64".into(), PlatformAssets { installer: Some(asset()), portable: None });
         Manifest {
             schema: 1,
             version: version.into(),
@@ -213,14 +188,12 @@ mod tests {
 
     #[test]
     fn valid_manifest_keeps_platform_assets() {
-        let info = manifest("0.2.0", UpdateChannel::Stable)
-            .validate(UpdateChannel::Stable, "windows-x86_64", now())
-            .unwrap();
+        let info =
+            manifest("0.2.0", UpdateChannel::Stable).validate(UpdateChannel::Stable, "windows-x86_64", now()).unwrap();
         assert_eq!(info.version, Version::new(0, 2, 0));
         assert!(info.assets.unwrap().installer.is_some());
-        let info = manifest("0.2.0", UpdateChannel::Stable)
-            .validate(UpdateChannel::Stable, "linux-x86_64", now())
-            .unwrap();
+        let info =
+            manifest("0.2.0", UpdateChannel::Stable).validate(UpdateChannel::Stable, "linux-x86_64", now()).unwrap();
         assert!(info.assets.is_none());
     }
 
@@ -228,58 +201,31 @@ mod tests {
     fn channel_rules() {
         // Pre-release on the stable channel: refused.
         let m = manifest("0.3.0-beta.1", UpdateChannel::Prerelease);
-        assert!(matches!(
-            m.clone().validate(UpdateChannel::Stable, "x", now()),
-            Err(UpdateError::ChannelMismatch)
-        ));
+        assert!(matches!(m.clone().validate(UpdateChannel::Stable, "x", now()), Err(UpdateError::ChannelMismatch)));
         assert!(m.validate(UpdateChannel::Prerelease, "x", now()).is_ok());
         // Inconsistent manifest (stable label on a pre-release version).
         let m = manifest("0.3.0-beta.1", UpdateChannel::Stable);
-        assert!(matches!(
-            m.validate(UpdateChannel::Prerelease, "x", now()),
-            Err(UpdateError::InvalidManifest(_))
-        ));
+        assert!(matches!(m.validate(UpdateChannel::Prerelease, "x", now()), Err(UpdateError::InvalidManifest(_))));
     }
 
     #[test]
     fn expiry_schema_and_assets_are_checked() {
         let mut m = manifest("0.2.0", UpdateChannel::Stable);
         m.expires = Some("2026-12-06T00:00:00Z".into());
-        assert!(matches!(
-            m.validate(UpdateChannel::Stable, "x", now()),
-            Err(UpdateError::ManifestExpired)
-        ));
+        assert!(matches!(m.validate(UpdateChannel::Stable, "x", now()), Err(UpdateError::ManifestExpired)));
 
         let mut m = manifest("0.2.0", UpdateChannel::Stable);
         m.schema = 2;
-        assert!(matches!(
-            m.validate(UpdateChannel::Stable, "x", now()),
-            Err(UpdateError::UnsupportedManifest(2))
-        ));
+        assert!(matches!(m.validate(UpdateChannel::Stable, "x", now()), Err(UpdateError::UnsupportedManifest(2))));
 
         for bad in [
-            Asset {
-                url: "http://example.org/a.exe".into(),
-                ..asset()
-            },
-            Asset {
-                sha256: "A".repeat(64),
-                ..asset()
-            },
+            Asset { url: "http://example.org/a.exe".into(), ..asset() },
+            Asset { sha256: "A".repeat(64), ..asset() },
             Asset { size: 0, ..asset() },
-            Asset {
-                size: MAX_ASSET_SIZE + 1,
-                ..asset()
-            },
+            Asset { size: MAX_ASSET_SIZE + 1, ..asset() },
         ] {
             let mut m = manifest("0.2.0", UpdateChannel::Stable);
-            m.platforms.insert(
-                "w".into(),
-                PlatformAssets {
-                    installer: None,
-                    portable: Some(bad),
-                },
-            );
+            m.platforms.insert("w".into(), PlatformAssets { installer: None, portable: Some(bad) });
             assert!(m.validate(UpdateChannel::Stable, "w", now()).is_err());
         }
         assert!(check_url("http://127.0.0.1:8080/x").is_ok());
@@ -288,8 +234,7 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_ignored() {
-        let json =
-            br#"{"schema":1,"version":"1.0.0","channel":"stable","platforms":{},"future":true}"#;
+        let json = br#"{"schema":1,"version":"1.0.0","channel":"stable","platforms":{},"future":true}"#;
         let m = Manifest::from_slice(json).unwrap();
         assert_eq!(m.version, "1.0.0");
     }

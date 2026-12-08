@@ -439,8 +439,13 @@ mod tests {
     /// A Java on `JAVA_HOME` or `PATH`, if any (the agent test is skipped without one).
     fn java() -> Option<PathBuf> {
         let exe = if cfg!(windows) { "java.exe" } else { "java" };
-        let candidates = std::env::var_os("JAVA_HOME").map(|h| PathBuf::from(h).join("bin").join(exe)).into_iter().chain([PathBuf::from(exe)]);
-        candidates.into_iter().find(|j| std::process::Command::new(j).arg("-version").output().is_ok_and(|o| o.status.success()))
+        let candidates = std::env::var_os("JAVA_HOME")
+            .map(|h| PathBuf::from(h).join("bin").join(exe))
+            .into_iter()
+            .chain([PathBuf::from(exe)]);
+        candidates
+            .into_iter()
+            .find(|j| std::process::Command::new(j).arg("-version").output().is_ok_and(|o| o.status.success()))
     }
 
     /// The real agent serves the launcher-provided files without any network request (the

@@ -111,7 +111,8 @@ pub(crate) fn read_entry_from(
     name: &str,
     limit: u64,
 ) -> Result<Option<Vec<u8>>> {
-    let invalid = |e: &dyn std::fmt::Display| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() };
+    let invalid =
+        |e: &dyn std::fmt::Display| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() };
     let mut entry = match archive.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
@@ -157,10 +158,17 @@ pub fn build_patched_jar(base: &Path, mods: &[PathBuf], out_dir: &Path) -> Resul
                 continue;
             }
             let Some(name) = normalize_entry_name(&raw) else {
-                return Err(LegacyError::InvalidArchive { path: path.to_path_buf(), detail: format!("unsafe entry name {raw:?}") });
+                return Err(LegacyError::InvalidArchive {
+                    path: path.to_path_buf(),
+                    detail: format!("unsafe entry name {raw:?}"),
+                });
             };
             if entry.size() > MAX_ENTRY_BYTES {
-                return Err(LegacyError::TooLarge { path: path.to_path_buf(), what: "entry size", limit: MAX_ENTRY_BYTES });
+                return Err(LegacyError::TooLarge {
+                    path: path.to_path_buf(),
+                    what: "entry size",
+                    limit: MAX_ENTRY_BYTES,
+                });
             }
             if is_signature_or_manifest(&name) {
                 continue;
@@ -175,14 +183,16 @@ pub fn build_patched_jar(base: &Path, mods: &[PathBuf], out_dir: &Path) -> Resul
         return Err(LegacyError::TooLarge { path: out.clone(), what: "entry count", limit: MAX_ENTRIES as u64 });
     }
 
-    let tmp = tempfile::Builder::new().prefix(".jarmod-").suffix(".part").tempfile_in(out_dir).map_err(io_err(out_dir))?;
+    let tmp =
+        tempfile::Builder::new().prefix(".jarmod-").suffix(".part").tempfile_in(out_dir).map_err(io_err(out_dir))?;
     {
         let file = tmp.as_file().try_clone().map_err(io_err(tmp.path()))?;
         let mut writer = zip::ZipWriter::new(std::io::BufWriter::new(file));
-        let invalid = |p: &Path, e: &dyn std::fmt::Display| LegacyError::InvalidArchive { path: p.to_owned(), detail: e.to_string() };
-        writer
-            .start_file(MANIFEST, SimpleFileOptions::default())
-            .map_err(|e| invalid(&out, &e))?;
+        let invalid = |p: &Path, e: &dyn std::fmt::Display| LegacyError::InvalidArchive {
+            path: p.to_owned(),
+            detail: e.to_string(),
+        };
+        writer.start_file(MANIFEST, SimpleFileOptions::default()).map_err(|e| invalid(&out, &e))?;
         writer
             .write_all(b"Manifest-Version: 1.0\r\nCreated-By: Hermes Client (jar mods)\r\n\r\n")
             .map_err(io_err(tmp.path()))?;
@@ -194,12 +204,8 @@ pub fn build_patched_jar(base: &Path, mods: &[PathBuf], out_dir: &Path) -> Resul
             if total > MAX_TOTAL_BYTES {
                 return Err(LegacyError::TooLarge { path: out.clone(), what: "total size", limit: MAX_TOTAL_BYTES });
             }
-            if entry.name() == name {
-                writer.raw_copy_file(entry)
-            } else {
-                writer.raw_copy_file_rename(entry, name)
-            }
-            .map_err(|e| invalid(inputs[i], &e))?;
+            if entry.name() == name { writer.raw_copy_file(entry) } else { writer.raw_copy_file_rename(entry, name) }
+                .map_err(|e| invalid(inputs[i], &e))?;
         }
         writer.finish().map_err(|e| invalid(&out, &e))?.flush().map_err(io_err(tmp.path()))?;
     }
@@ -218,7 +224,10 @@ fn remove_stale(out_dir: &Path, keep: &Path) {
         let is_cache = name
             .strip_suffix(".jar")
             .is_some_and(|stem| stem.len() == 40 && stem.bytes().all(|b| b.is_ascii_hexdigit()));
-        if is_cache && p != keep && let Err(err) = std::fs::remove_file(&p) {
+        if is_cache
+            && p != keep
+            && let Err(err) = std::fs::remove_file(&p)
+        {
             tracing::debug!(file = %p.display(), error = %err, "stale patched jar not removed");
         }
     }
@@ -261,7 +270,13 @@ pub(crate) mod tests {
         for bad in ["", "/abs", "../x", "a/../b", "C:/x", "a//b", "./a", "a\0b"] {
             assert!(normalize_entry_name(bad).is_none(), "{bad}");
         }
-        for sig in ["META-INF/MOJANG_C.SF", "META-INF/mojang_c.dsa", "META-INF/X.RSA", "META-INF/SIG-A", "META-INF/MANIFEST.MF"] {
+        for sig in [
+            "META-INF/MOJANG_C.SF",
+            "META-INF/mojang_c.dsa",
+            "META-INF/X.RSA",
+            "META-INF/SIG-A",
+            "META-INF/MANIFEST.MF",
+        ] {
             assert!(is_signature_or_manifest(sig), "{sig}");
         }
         assert!(!is_signature_or_manifest("META-INF/services/x"));

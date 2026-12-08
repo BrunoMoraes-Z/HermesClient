@@ -57,12 +57,11 @@ use tokio_util::sync::CancellationToken;
 
 pub use error::{ForgeError, Result};
 pub use processors::{
-    ProcessorInvocation, ProcessorOutput, ProcessorRunner, SandboxedProcessorRunner,
-    installer_sandbox_id,
+    ProcessorInvocation, ProcessorOutput, ProcessorRunner, SandboxedProcessorRunner, installer_sandbox_id,
 };
 pub use profile::{
-    InstallProfile, LegacyInstall, LegacyLibrary, LegacyProfile, MAX_SUPPORTED_SPEC, ModernProfile,
-    Processor, SidedData,
+    InstallProfile, LegacyInstall, LegacyLibrary, LegacyProfile, MAX_SUPPORTED_SPEC, ModernProfile, Processor,
+    SidedData,
 };
 
 use archive::{Extracted, UntrustedZip, file_sha1, join_relative};
@@ -120,56 +119,31 @@ pub fn installer_artifact(
     let (flavor, group, artifact, base) = match kind {
         LoaderKind::Forge => {
             if is_jar_mod_era(game) {
-                return Err(ForgeError::LegacyJarMod {
-                    game: game.to_owned(),
-                });
+                return Err(ForgeError::LegacyJarMod { game: game.to_owned() });
             }
-            (
-                ForgeFlavor::Forge,
-                "net.minecraftforge",
-                "forge",
-                &endpoints.forge_maven,
-            )
+            (ForgeFlavor::Forge, "net.minecraftforge", "forge", &endpoints.forge_maven)
         }
-        LoaderKind::NeoForge if neoforge_prefix(game).is_some() && !is_before_1_20(game) => (
-            ForgeFlavor::NeoForge,
-            "net.neoforged",
-            "neoforge",
-            &endpoints.neoforge_maven,
-        ),
-        LoaderKind::NeoForge if game == "1.20.1" => (
-            ForgeFlavor::NeoForgeLegacy,
-            "net.neoforged",
-            "forge",
-            &endpoints.neoforge_maven,
-        ),
+        LoaderKind::NeoForge if neoforge_prefix(game).is_some() && !is_before_1_20(game) => {
+            (ForgeFlavor::NeoForge, "net.neoforged", "neoforge", &endpoints.neoforge_maven)
+        }
+        LoaderKind::NeoForge if game == "1.20.1" => {
+            (ForgeFlavor::NeoForgeLegacy, "net.neoforged", "forge", &endpoints.neoforge_maven)
+        }
         LoaderKind::NeoForge => {
-            return Err(ForgeError::UnsupportedGameVersion {
-                kind,
-                game: game.to_owned(),
-            });
+            return Err(ForgeError::UnsupportedGameVersion { kind, game: game.to_owned() });
         }
         other => return Err(ForgeError::NotForgeLike(other)),
     };
     let maven_version = forge_like_maven_version(kind, game, loader);
     let coord = format!("{group}:{artifact}:{maven_version}:installer");
     let parsed = MavenCoord::parse(&coord)?;
-    Ok(InstallerArtifact {
-        flavor,
-        url: format!("{}{}", with_slash(base), parsed.path()),
-        maven_version,
-        coord,
-    })
+    Ok(InstallerArtifact { flavor, url: format!("{}{}", with_slash(base), parsed.path()), maven_version, coord })
 }
 
 /// `1.x` with `x < 20` (NeoForge starts at 1.20.1).
 fn is_before_1_20(game: &str) -> bool {
     let mut parts = game.split('.');
-    parts.next() == Some("1")
-        && parts
-            .next()
-            .and_then(|m| m.parse::<u32>().ok())
-            .is_some_and(|m| m < 20)
+    parts.next() == Some("1") && parts.next().and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m < 20)
 }
 
 /// Forge ≤ 1.5.2 was distributed as a jar mod (no installer).
@@ -261,13 +235,7 @@ pub struct ForgeInstaller {
 impl ForgeInstaller {
     /// `runner`: normally [`SandboxedProcessorRunner::default()`].
     pub fn new(http: HttpClient, dirs: DataDirs, runner: Arc<dyn ProcessorRunner>) -> Self {
-        Self {
-            downloader: Downloader::new(http.clone(), 8),
-            http,
-            dirs,
-            endpoints: ForgeEndpoints::default(),
-            runner,
-        }
+        Self { downloader: Downloader::new(http.clone(), 8), http, dirs, endpoints: ForgeEndpoints::default(), runner }
     }
 
     pub fn with_endpoints(mut self, endpoints: ForgeEndpoints) -> Self {
@@ -281,15 +249,9 @@ impl ForgeInstaller {
     }
 
     /// Previously completed installation, if its profile and every recorded file are intact.
-    pub async fn cached(
-        &self,
-        kind: LoaderKind,
-        game: &str,
-        loader: &str,
-    ) -> Result<Option<InstalledLoader>> {
+    pub async fn cached(&self, kind: LoaderKind, game: &str, loader: &str) -> Result<Option<InstalledLoader>> {
         let artifact = installer_artifact(kind, game, loader, &self.endpoints)?;
-        let profile_path =
-            installed_profile_path(&self.dirs.meta(), kind, game, &artifact.maven_version)?;
+        let profile_path = installed_profile_path(&self.dirs.meta(), kind, game, &artifact.maven_version)?;
         Ok(self.load_cached(kind, game, &profile_path).await)
     }
 
@@ -302,17 +264,13 @@ impl ForgeInstaller {
     ) -> Result<InstalledLoader> {
         let game = req.game_version.as_str();
         let artifact = installer_artifact(req.kind, game, &req.loader_version, &self.endpoints)?;
-        let profile_path =
-            installed_profile_path(&self.dirs.meta(), req.kind, game, &artifact.maven_version)?;
+        let profile_path = installed_profile_path(&self.dirs.meta(), req.kind, game, &artifact.maven_version)?;
         if let Some(cached) = self.load_cached(req.kind, game, &profile_path).await {
             tracing::info!(loader = %req.kind, version = %artifact.maven_version, "loader already installed; skipping");
             return Ok(cached);
         }
         progress.stage(Stage::InstallingLoader);
-        progress.log(
-            LogLevel::Info,
-            &format!("installing {} {}", req.kind, artifact.maven_version),
-        );
+        progress.log(LogLevel::Info, &format!("installing {} {}", req.kind, artifact.maven_version));
 
         let source = source_dir(req.kind);
         let base = self.dirs.meta().join(source);
@@ -327,11 +285,7 @@ impl ForgeInstaller {
 
         let libraries = self.dirs.libraries();
         let staged = {
-            let (installer, libraries, work) = (
-                installer_path.clone(),
-                libraries.clone(),
-                work.path().to_owned(),
-            );
+            let (installer, libraries, work) = (installer_path.clone(), libraries.clone(), work.path().to_owned());
             blocking(move || stage_installer(&installer, &libraries, &work)).await?
         };
         if cancel.is_cancelled() {
@@ -348,13 +302,9 @@ impl ForgeInstaller {
         };
         let (version, files) = match staged.profile {
             InstallProfile::Modern(profile) => {
-                self.finish_modern(&ctx, &profile, staged.version, staged.bundled, &progress)
-                    .await?
+                self.finish_modern(&ctx, &profile, staged.version, staged.bundled, &progress).await?
             }
-            InstallProfile::Legacy(profile) => {
-                self.finish_legacy(&ctx, &profile, staged.bundled, &progress)
-                    .await?
-            }
+            InstallProfile::Legacy(profile) => self.finish_legacy(&ctx, &profile, staged.bundled, &progress).await?,
         };
 
         let manifest = FilesManifest {
@@ -369,10 +319,7 @@ impl ForgeInstaller {
         if let Err(e) = work.close() {
             tracing::warn!(error = %e, "could not remove the installer work directory");
         }
-        progress.log(
-            LogLevel::Info,
-            &format!("installed {} {}", req.kind, artifact.maven_version),
-        );
+        progress.log(LogLevel::Info, &format!("installed {} {}", req.kind, artifact.maven_version));
         Ok(InstalledLoader {
             kind: req.kind,
             flavor: artifact.flavor,
@@ -387,12 +334,7 @@ impl ForgeInstaller {
 
     // ------------------------------------------------------------------ cache
 
-    async fn load_cached(
-        &self,
-        kind: LoaderKind,
-        game: &str,
-        profile_path: &Path,
-    ) -> Option<InstalledLoader> {
+    async fn load_cached(&self, kind: LoaderKind, game: &str, profile_path: &Path) -> Option<InstalledLoader> {
         let profile = tokio::fs::read(profile_path).await.ok()?;
         let manifest = tokio::fs::read(manifest_path(profile_path)).await.ok()?;
         let version = VersionJson::parse(&profile).ok()?;
@@ -444,27 +386,14 @@ impl ForgeInstaller {
         cancel: &CancellationToken,
     ) -> Result<(PathBuf, InstallerArtifact)> {
         let mut candidates = vec![artifact.clone()];
-        if artifact.flavor == ForgeFlavor::Forge
-            && !artifact
-                .maven_version
-                .ends_with(&format!("-{}", req.game_version))
+        if artifact.flavor == ForgeFlavor::Forge && !artifact.maven_version.ends_with(&format!("-{}", req.game_version))
         {
             let suffixed = format!("{}-{}", artifact.maven_version, req.game_version);
-            candidates.push(installer_artifact(
-                req.kind,
-                &req.game_version,
-                &suffixed,
-                &self.endpoints,
-            )?);
+            candidates.push(installer_artifact(req.kind, &req.game_version, &suffixed, &self.endpoints)?);
         }
         for candidate in candidates {
             let coord = MavenCoord::parse(&candidate.coord)?;
-            let file_name = coord
-                .path()
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .to_owned();
+            let file_name = coord.path().rsplit('/').next().unwrap_or_default().to_owned();
             let dest = join_relative(&base.join("installers"), &file_name)?;
             let hash = match self.published_hash(&candidate.url, true).await {
                 Ok(h) => h,
@@ -474,12 +403,7 @@ impl ForgeInstaller {
             if hash.is_none() {
                 tracing::warn!(url = %candidate.url, "installer has no published checksum");
             }
-            let spec = DownloadSpec {
-                url: candidate.url.clone(),
-                dest: dest.clone(),
-                hash,
-                size: None,
-            };
+            let spec = DownloadSpec { url: candidate.url.clone(), dest: dest.clone(), hash, size: None };
             match self.downloader.download(&spec, cancel).await {
                 Ok(()) => return Ok((dest, candidate)),
                 Err(NetError::Status { status: 404, .. }) => continue,
@@ -487,19 +411,12 @@ impl ForgeInstaller {
                 Err(e) => return Err(e.into()),
             }
         }
-        Err(ForgeError::InstallerNotFound {
-            kind: req.kind,
-            version: artifact.maven_version,
-        })
+        Err(ForgeError::InstallerNotFound { kind: req.kind, version: artifact.maven_version })
     }
 
     /// `<url>.sha256` (if `prefer_sha256`) or `<url>.sha1`, as published by the Maven
     /// repository. `Ok(None)` when neither exists.
-    async fn published_hash(
-        &self,
-        url: &str,
-        prefer_sha256: bool,
-    ) -> std::result::Result<Option<Hash>, NetError> {
+    async fn published_hash(&self, url: &str, prefer_sha256: bool) -> std::result::Result<Option<Hash>, NetError> {
         let mut kinds: Vec<(&str, usize)> = Vec::new();
         if prefer_sha256 {
             kinds.push(("sha256", 64));
@@ -512,11 +429,7 @@ impl ForgeInstaller {
                     let token = text.split_whitespace().next().unwrap_or("");
                     if token.len() == len && token.bytes().all(|b| b.is_ascii_hexdigit()) {
                         let hex = token.to_ascii_lowercase();
-                        return Ok(Some(if len == 64 {
-                            Hash::Sha256(hex)
-                        } else {
-                            Hash::Sha1(hex)
-                        }));
+                        return Ok(Some(if len == 64 { Hash::Sha256(hex) } else { Hash::Sha1(hex) }));
                     }
                     tracing::warn!(url, ext, "malformed published checksum ignored");
                 }
@@ -541,22 +454,17 @@ impl ForgeInstaller {
         if profile.minecraft != req.game_version {
             return Err(ForgeError::invalid(
                 "install_profile.json",
-                format!(
-                    "installer targets Minecraft {}, expected {}",
-                    profile.minecraft, req.game_version
-                ),
+                format!("installer targets Minecraft {}, expected {}", profile.minecraft, req.game_version),
             ));
         }
-        let mut version =
-            version.ok_or_else(|| ForgeError::invalid("version.json", "missing from installer"))?;
+        let mut version = version.ok_or_else(|| ForgeError::invalid("version.json", "missing from installer"))?;
         let rules = RuleContext::current();
 
         // 1. Libraries of the install profile (processor tools) and of the version JSON.
         let mut specs = Vec::new();
         let mut local: Vec<(String, PathBuf, Option<String>)> = Vec::new();
         let mut seen = BTreeSet::new();
-        let version_libs: BTreeSet<String> =
-            version.libraries.iter().map(|l| l.name.clone()).collect();
+        let version_libs: BTreeSet<String> = version.libraries.iter().map(|l| l.name.clone()).collect();
         let mut runtime_paths: BTreeSet<PathBuf> = BTreeSet::new();
         for (lib, runtime) in profile
             .libraries
@@ -582,8 +490,7 @@ impl ForgeInstaller {
             }
         }
         progress.stage(Stage::DownloadingLibraries);
-        self.download_all(specs, progress.clone(), ctx.cancel)
-            .await?;
+        self.download_all(specs, progress.clone(), ctx.cancel).await?;
 
         // 2. Vanilla client jar.
         self.ensure_minecraft_jar(req, ctx.cancel).await?;
@@ -592,12 +499,8 @@ impl ForgeInstaller {
         progress.stage(Stage::InstallingLoader);
         let data = build_data(profile, ctx)?;
         let mut produced: BTreeSet<PathBuf> = BTreeSet::new();
-        let client: Vec<(usize, &Processor)> = profile
-            .processors
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.runs_on_client())
-            .collect();
+        let client: Vec<(usize, &Processor)> =
+            profile.processors.iter().enumerate().filter(|(_, p)| p.runs_on_client()).collect();
         let total = u32::try_from(client.len()).unwrap_or(u32::MAX);
         for (n, (index, processor)) in client.into_iter().enumerate() {
             if ctx.cancel.is_cancelled() {
@@ -708,10 +611,7 @@ impl ForgeInstaller {
         let mut candidates: Vec<PathBuf> = outputs.iter().map(|(p, _)| p.clone()).collect();
         for a in &args {
             let p = Path::new(a);
-            if p.is_absolute()
-                && (p.starts_with(libraries) || p.starts_with(ctx.work))
-                && !p.exists()
-            {
+            if p.is_absolute() && (p.starts_with(libraries) || p.starts_with(ctx.work)) && !p.exists() {
                 candidates.push(p.to_owned());
             }
         }
@@ -741,10 +641,7 @@ impl ForgeInstaller {
             read_only,
             read_write: read_write.into_iter().collect(),
         };
-        ctx.progress.log(
-            LogLevel::Info,
-            &format!("running processor {}", processor.jar),
-        );
+        ctx.progress.log(LogLevel::Info, &format!("running processor {}", processor.jar));
         let started = std::time::Instant::now();
         let output = self.runner.run(&invocation, ctx.cancel).await?;
         tracing::info!(processor = %processor.jar, index, code = output.exit_code, elapsed = ?started.elapsed(), "processor finished");
@@ -784,19 +681,16 @@ impl ForgeInstaller {
             Some(s) => substitute(s, data, ctx.libraries)?,
             None => "client".to_owned(),
         };
-        let output = processor.arg_after("--output").ok_or_else(|| {
-            ForgeError::invalid(&processor.jar, "DOWNLOAD_MOJMAPS without --output")
-        })?;
+        let output = processor
+            .arg_after("--output")
+            .ok_or_else(|| ForgeError::invalid(&processor.jar, "DOWNLOAD_MOJMAPS without --output"))?;
         let output = PathBuf::from(substitute(output, data, ctx.libraries)?);
         if !(output.starts_with(ctx.libraries) || output.starts_with(ctx.work)) {
             return Err(ForgeError::UnsafePath(path_string(&output)));
         }
         let key = format!("{side}_mappings");
         let download = ctx.req.vanilla.downloads.get(&key).ok_or_else(|| {
-            ForgeError::invalid(
-                format!("version JSON {}", ctx.req.vanilla.id),
-                format!("no {key} download"),
-            )
+            ForgeError::invalid(format!("version JSON {}", ctx.req.vanilla.id), format!("no {key} download"))
         })?;
         let spec = DownloadSpec {
             url: download.url.clone(),
@@ -804,14 +698,8 @@ impl ForgeInstaller {
             hash: download.sha1.clone().map(Hash::Sha1),
             size: download.size,
         };
-        ctx.progress.log(
-            LogLevel::Info,
-            "downloading official mappings (DOWNLOAD_MOJMAPS)",
-        );
-        self.downloader
-            .download(&spec, ctx.cancel)
-            .await
-            .map_err(net_err)?;
+        ctx.progress.log(LogLevel::Info, "downloading official mappings (DOWNLOAD_MOJMAPS)");
+        self.downloader.download(&spec, ctx.cancel).await.map_err(net_err)?;
         Ok(output)
     }
 
@@ -830,20 +718,12 @@ impl ForgeInstaller {
         {
             return Err(ForgeError::invalid(
                 "install_profile.json",
-                format!(
-                    "installer targets Minecraft {mc}, expected {}",
-                    req.game_version
-                ),
+                format!("installer targets Minecraft {mc}, expected {}", req.game_version),
             ));
         }
         let mut version = profile.version_info.clone();
         let legacy = profile.legacy_libraries();
-        let vanilla_names: BTreeSet<&str> = req
-            .vanilla
-            .libraries
-            .iter()
-            .map(|l| l.name.as_str())
-            .collect();
+        let vanilla_names: BTreeSet<&str> = req.vanilla.libraries.iter().map(|l| l.name.as_str()).collect();
         let universal = MavenCoord::parse(&profile.install.path)?;
 
         let mut kept: Vec<Library> = Vec::new();
@@ -852,10 +732,7 @@ impl ForgeInstaller {
         for (bundled_path, _) in &bundled {
             wanted.insert(bundled_path.clone(), FileOrigin::Bundled);
         }
-        for (i, mut lib) in std::mem::take(&mut version.libraries)
-            .into_iter()
-            .enumerate()
-        {
+        for (i, mut lib) in std::mem::take(&mut version.libraries).into_iter().enumerate() {
             let extra = legacy.get(i).filter(|l| l.name == lib.name);
             if lib.natives.is_some() {
                 // Classic natives: same entries as vanilla; resolved by the launch pipeline.
@@ -873,9 +750,8 @@ impl ForgeInstaller {
                 && coord.artifact == universal.artifact
                 && coord.version == universal.version
             {
-                let (_, x) = bundled
-                    .first()
-                    .ok_or_else(|| ForgeError::invalid("installer", "missing universal jar"))?;
+                let (_, x) =
+                    bundled.first().ok_or_else(|| ForgeError::invalid("installer", "missing universal jar"))?;
                 lib.url = None;
                 lib.downloads = Some(LibraryDownloads {
                     artifact: Some(Artifact {
@@ -932,23 +808,12 @@ impl ForgeInstaller {
         }
 
         progress.stage(Stage::DownloadingLibraries);
-        let multi: Vec<(PathBuf, Vec<String>)> = specs
-            .iter()
-            .filter(|(_, c)| c.len() > 1)
-            .map(|(s, c)| (s.dest.clone(), c.clone()))
-            .collect();
-        self.download_all(
-            specs.into_iter().map(|(s, _)| s).collect(),
-            progress.clone(),
-            ctx.cancel,
-        )
-        .await?;
+        let multi: Vec<(PathBuf, Vec<String>)> =
+            specs.iter().filter(|(_, c)| c.len() > 1).map(|(s, c)| (s.dest.clone(), c.clone())).collect();
+        self.download_all(specs.into_iter().map(|(s, _)| s).collect(), progress.clone(), ctx.cancel).await?;
         for (path, accepted) in multi {
             let p = path.clone();
-            let actual = blocking(move || file_sha1(&p))
-                .await?
-                .map(|(h, _)| h)
-                .unwrap_or_default();
+            let actual = blocking(move || file_sha1(&p)).await?.map(|(h, _)| h).unwrap_or_default();
             if !accepted.iter().any(|a| a.eq_ignore_ascii_case(&actual)) {
                 let _ = tokio::fs::remove_file(&path).await;
                 return Err(ForgeError::HashMismatch {
@@ -970,9 +835,7 @@ impl ForgeInstaller {
             Some(u) => {
                 let u = with_slash(u);
                 let lower = u.to_ascii_lowercase();
-                if lower.contains("files.minecraftforge.net/maven/")
-                    || lower.contains("maven.minecraftforge.net/")
-                {
+                if lower.contains("files.minecraftforge.net/maven/") || lower.contains("maven.minecraftforge.net/") {
                     with_slash(&self.endpoints.forge_maven)
                 } else {
                     u
@@ -997,12 +860,7 @@ impl ForgeInstaller {
             None if dest.is_file() => None,
             None => self.published_hash(&url, false).await.map_err(net_err)?,
         };
-        Ok(DownloadSpec {
-            url,
-            dest,
-            hash,
-            size,
-        })
+        Ok(DownloadSpec { url, dest, hash, size })
     }
 
     async fn download_all(
@@ -1012,10 +870,7 @@ impl ForgeInstaller {
         cancel: &CancellationToken,
     ) -> Result<()> {
         // Without a hash the downloader cannot tell an existing file is complete; keep it.
-        let specs: Vec<DownloadSpec> = specs
-            .into_iter()
-            .filter(|s| s.hash.is_some() || !s.dest.is_file())
-            .collect();
+        let specs: Vec<DownloadSpec> = specs.into_iter().filter(|s| s.hash.is_some() || !s.dest.is_file()).collect();
         if specs.is_empty() {
             return Ok(());
         }
@@ -1057,11 +912,7 @@ impl ForgeInstaller {
         }
     }
 
-    async fn ensure_minecraft_jar(
-        &self,
-        req: &ForgeInstallRequest,
-        cancel: &CancellationToken,
-    ) -> Result<()> {
+    async fn ensure_minecraft_jar(&self, req: &ForgeInstallRequest, cancel: &CancellationToken) -> Result<()> {
         match req.vanilla.client_download() {
             Some(d) => {
                 let spec = DownloadSpec {
@@ -1073,10 +924,7 @@ impl ForgeInstaller {
                 if spec.hash.is_none() && spec.dest.is_file() {
                     return Ok(());
                 }
-                self.downloader
-                    .download(&spec, cancel)
-                    .await
-                    .map_err(net_err)
+                self.downloader.download(&spec, cancel).await.map_err(net_err)
             }
             None if req.minecraft_jar.is_file() => Ok(()),
             None => Err(ForgeError::invalid(
@@ -1086,10 +934,7 @@ impl ForgeInstaller {
         }
     }
 
-    async fn describe_files(
-        &self,
-        wanted: BTreeMap<PathBuf, FileOrigin>,
-    ) -> Result<Vec<ProducedFile>> {
+    async fn describe_files(&self, wanted: BTreeMap<PathBuf, FileOrigin>) -> Result<Vec<ProducedFile>> {
         let root = self.dirs.root.clone();
         blocking(move || {
             let mut out = Vec::with_capacity(wanted.len());
@@ -1097,20 +942,13 @@ impl ForgeInstaller {
                 let Some((sha1, size)) = file_sha1(&path)? else {
                     return Err(ForgeError::MissingLibrary(path_string(&path)));
                 };
-                let rel = path
-                    .strip_prefix(&root)
-                    .map_err(|_| ForgeError::UnsafePath(path_string(&path)))?;
+                let rel = path.strip_prefix(&root).map_err(|_| ForgeError::UnsafePath(path_string(&path)))?;
                 let rel = rel
                     .components()
                     .map(|c| c.as_os_str().to_string_lossy().into_owned())
                     .collect::<Vec<_>>()
                     .join("/");
-                out.push(ProducedFile {
-                    path: rel,
-                    sha1,
-                    size,
-                    origin,
-                });
+                out.push(ProducedFile { path: rel, sha1, size, origin });
             }
             Ok(out)
         })
@@ -1162,10 +1000,7 @@ fn stage_installer(installer: &Path, libraries: &Path, work: &Path) -> Result<St
                 if let Some(rel) = value.strip_prefix('/') {
                     let dest = join_relative(work, rel)?;
                     if zip.extract(rel, &dest)?.is_none() {
-                        return Err(ForgeError::invalid(
-                            "installer",
-                            format!("missing data file {value}"),
-                        ));
+                        return Err(ForgeError::invalid("installer", format!("missing data file {value}")));
                     }
                 }
             }
@@ -1174,19 +1009,15 @@ fn stage_installer(installer: &Path, libraries: &Path, work: &Path) -> Result<St
         InstallProfile::Legacy(p) => {
             let coord = MavenCoord::parse(&p.install.path)?;
             let dest = join_relative(libraries, &coord.path())?;
-            let x = zip.extract(&p.install.file_path, &dest)?.ok_or_else(|| {
-                ForgeError::invalid("installer", format!("missing {}", p.install.file_path))
-            })?;
+            let x = zip
+                .extract(&p.install.file_path, &dest)?
+                .ok_or_else(|| ForgeError::invalid("installer", format!("missing {}", p.install.file_path)))?;
             bundled.push((dest, x));
             None
         }
     };
     tracing::debug!(installer = %zip.path().display(), bundled = bundled.len(), "installer staged");
-    Ok(Staged {
-        profile,
-        version,
-        bundled,
-    })
+    Ok(Staged { profile, version, bundled })
 }
 
 /// `{KEY}` values for processors: client `data` entries plus the built-ins.
@@ -1197,11 +1028,7 @@ fn build_data(profile: &ModernProfile, ctx: &Ctx<'_>) -> Result<BTreeMap<String,
             data.insert(key.clone(), resolve_data_value(v, ctx.libraries, ctx.work)?);
         }
     }
-    let root = ctx
-        .libraries
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| ctx.libraries.to_owned());
+    let root = ctx.libraries.parent().map(Path::to_path_buf).unwrap_or_else(|| ctx.libraries.to_owned());
     for (k, v) in [
         ("SIDE", "client".to_owned()),
         ("MINECRAFT_JAR", path_string(&ctx.req.minecraft_jar)),
@@ -1260,11 +1087,7 @@ async fn outputs_match(outputs: &[(PathBuf, String)]) -> Result<bool> {
 }
 
 fn source_dir(kind: LoaderKind) -> &'static str {
-    if kind == LoaderKind::NeoForge {
-        "neoforge"
-    } else {
-        "forge"
-    }
+    if kind == LoaderKind::NeoForge { "neoforge" } else { "forge" }
 }
 
 fn manifest_path(profile_path: &Path) -> PathBuf {
@@ -1272,11 +1095,7 @@ fn manifest_path(profile_path: &Path) -> PathBuf {
 }
 
 fn with_slash(base: &str) -> String {
-    if base.ends_with('/') {
-        base.to_owned()
-    } else {
-        format!("{base}/")
-    }
+    if base.ends_with('/') { base.to_owned() } else { format!("{base}/") }
 }
 
 fn net_err(e: NetError) -> ForgeError {
@@ -1287,18 +1106,14 @@ fn net_err(e: NetError) -> ForgeError {
 }
 
 async fn create_dir_all(path: &Path) -> Result<()> {
-    tokio::fs::create_dir_all(path)
-        .await
-        .map_err(|e| ForgeError::io(path, e))
+    tokio::fs::create_dir_all(path).await.map_err(|e| ForgeError::io(path, e))
 }
 
 async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|e| ForgeError::io(path, std::io::Error::other(e)))?;
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| ForgeError::io(path, std::io::Error::other(e)))?;
     let owned = path.to_owned();
     blocking(move || {
-        hermes_store::write_atomic(&owned, &bytes)
-            .map_err(|e| ForgeError::io(&owned, std::io::Error::other(e)))
+        hermes_store::write_atomic(&owned, &bytes).map_err(|e| ForgeError::io(&owned, std::io::Error::other(e)))
     })
     .await
 }
@@ -1308,7 +1123,5 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| ForgeError::io(PathBuf::new(), std::io::Error::other(e)))?
+    tokio::task::spawn_blocking(f).await.map_err(|e| ForgeError::io(PathBuf::new(), std::io::Error::other(e)))?
 }

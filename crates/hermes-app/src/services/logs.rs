@@ -56,7 +56,12 @@ impl LogLine {
     }
 
     /// A launcher line whose text is a Fluent message (`text` keeps the id for search/copy).
-    pub fn localized(time: impl Into<String>, kind: LogKind, thread: impl Into<String>, message: hermes_core::Message) -> Self {
+    pub fn localized(
+        time: impl Into<String>,
+        kind: LogKind,
+        thread: impl Into<String>,
+        message: hermes_core::Message,
+    ) -> Self {
         Self { time: time.into(), kind, thread: thread.into(), text: message.id.clone(), message: Some(message) }
     }
 
@@ -175,7 +180,8 @@ mod tests {
     fn lists_and_reads_logs() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("logs")).unwrap();
-        std::fs::write(d.path().join("logs/latest.log"), "[10:00:00] [main/INFO]: a\n[10:00:01] [main/ERROR]: b\n").unwrap();
+        std::fs::write(d.path().join("logs/latest.log"), "[10:00:00] [main/INFO]: a\n[10:00:01] [main/ERROR]: b\n")
+            .unwrap();
         std::fs::write(d.path().join("logs/2026-12-01-1.log.gz"), b"x").unwrap();
         std::fs::write(d.path().join("logs/notes.txt"), b"x").unwrap();
         let files = list_log_files(d.path());

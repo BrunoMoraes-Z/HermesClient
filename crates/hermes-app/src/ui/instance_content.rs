@@ -6,14 +6,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Disableable as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, px,
 };
 use hermes_core::jobs::JobKind;
 use hermes_core::{LoaderKind, Message};
@@ -269,30 +270,35 @@ impl HermesApp {
             return self.render_jar_mods(inst, kind_tabs, locked, window, cx);
         }
 
-        let filter_chip =
-            |i: usize, f: ModFilter, label: SharedString, glyph: Option<IconName>, fg: Hsla, bg: Hsla, cx: &mut Context<Self>| {
-                let active = self.mod_filter == f;
-                div()
-                    .id(("mod-filter", i))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .h(px(26.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .bg(if active && f == ModFilter::All { c.surface3 } else { bg })
-                    .border_1()
-                    .border_color(if active { fg } else { gpui_kit::transparent_black() })
-                    .text_size(px(12.))
-                    .text_color(fg)
-                    .when_some(glyph, |d, g| d.child(icon(g, 13., fg)))
-                    .child(label)
-                    .on_click(click(cx, move |this, _, cx| {
-                        this.mod_filter = f;
-                        cx.notify();
-                    }))
-            };
+        let filter_chip = |i: usize,
+                           f: ModFilter,
+                           label: SharedString,
+                           glyph: Option<IconName>,
+                           fg: Hsla,
+                           bg: Hsla,
+                           cx: &mut Context<Self>| {
+            let active = self.mod_filter == f;
+            div()
+                .id(("mod-filter", i))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(px(26.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .bg(if active && f == ModFilter::All { c.surface3 } else { bg })
+                .border_1()
+                .border_color(if active { fg } else { gpui_kit::transparent_black() })
+                .text_size(px(12.))
+                .text_color(fg)
+                .when_some(glyph, |d, g| d.child(icon(g, 13., fg)))
+                .child(label)
+                .on_click(click(cx, move |this, _, cx| {
+                    this.mod_filter = f;
+                    cx.notify();
+                }))
+        };
 
         let rows: Vec<AnyElement> = mods
             .iter()
@@ -356,23 +362,42 @@ impl HermesApp {
                     .children(kind_tabs)
                     .child(div().flex_1())
                     .child(
-                        button("content-add-file", ButtonKind::Secondary, Some(IconName::FilePlus), t(cx, "content-add-file"), false, cx)
-                            .when(!locked, |b| b.on_click(click(cx, move |this, _, cx| this.add_content_files(&iid, cx)))),
+                        button(
+                            "content-add-file",
+                            ButtonKind::Secondary,
+                            Some(IconName::FilePlus),
+                            t(cx, "content-add-file"),
+                            false,
+                            cx,
+                        )
+                        .when(!locked, |b| b.on_click(click(cx, move |this, _, cx| this.add_content_files(&iid, cx)))),
                     )
                     .child(div().w(px(6.)))
-                    .child(button("content-browse", ButtonKind::Primary, Some(IconName::Plus), t(cx, "content-browse"), false, cx).on_click(
-                        click(cx, move |this, _, cx| {
+                    .child(
+                        button(
+                            "content-browse",
+                            ButtonKind::Primary,
+                            Some(IconName::Plus),
+                            t(cx, "content-browse"),
+                            false,
+                            cx,
+                        )
+                        .on_click(click(cx, move |this, _, cx| {
                             this.discover_for = Some(iid3.clone());
                             crate::ui::discover::open_for_instance(this, &iid3, cx)
-                        }),
-                    )),
+                        })),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(280.)).child(Input::new(&filter_input).prefix(icon(IconName::Search, 15., c.muted))))
+                    .child(div().w(px(280.)).child(Input::new(&filter_input).prefix(icon(
+                        IconName::Search,
+                        15.,
+                        c.muted,
+                    ))))
                     .child(filter_chip(0, ModFilter::All, t(cx, "content-filter-all"), None, c.text, c.surface2, cx))
                     .child(filter_chip(
                         1,
@@ -403,17 +428,37 @@ impl HermesApp {
                     ))
                     .child(div().flex_1())
                     .child(
-                        button("content-check-updates", ButtonKind::Ghost, Some(IconName::RefreshCw), t(cx, "content-check-updates"), false, cx)
-                            .on_click(click(cx, move |this, _, cx| this.check_content_updates(&iid2, cx))),
+                        button(
+                            "content-check-updates",
+                            ButtonKind::Ghost,
+                            Some(IconName::RefreshCw),
+                            t(cx, "content-check-updates"),
+                            false,
+                            cx,
+                        )
+                        .on_click(click(cx, move |this, _, cx| this.check_content_updates(&iid2, cx))),
                     )
                     .child(
-                        button("content-update-all", ButtonKind::Secondary, Some(IconName::Download), t(cx, "content-update-all"), false, cx)
-                            .when(!locked && updates > 0, |b| {
-                                b.on_click(click(cx, |this, _, cx| {
-                                    let all: Vec<usize> = this.current_mods(cx).iter().enumerate().filter(|(_, m)| m.update.is_some()).map(|(i, _)| i).collect();
-                                    this.update_mods(&all, cx);
-                                }))
-                            }),
+                        button(
+                            "content-update-all",
+                            ButtonKind::Secondary,
+                            Some(IconName::Download),
+                            t(cx, "content-update-all"),
+                            false,
+                            cx,
+                        )
+                        .when(!locked && updates > 0, |b| {
+                            b.on_click(click(cx, |this, _, cx| {
+                                let all: Vec<usize> = this
+                                    .current_mods(cx)
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, m)| m.update.is_some())
+                                    .map(|(i, _)| i)
+                                    .collect();
+                                this.update_mods(&all, cx);
+                            }))
+                        }),
                     ),
             )
             .child(body)
@@ -452,7 +497,8 @@ impl HermesApp {
             ContentSource::CurseForge => (IconName::Flame, "CurseForge"),
             ContentSource::Local => (IconName::HardDrive, "Local"),
         };
-        let src_label: SharedString = if m.source == ContentSource::Local { t(cx, "content-source-local") } else { src_label.into() };
+        let src_label: SharedString =
+            if m.source == ContentSource::Local { t(cx, "content-source-local") } else { src_label.into() };
         let status: AnyElement = if !m.enabled {
             tag(t(cx, "content-status-disabled"), None, c.subtle, c.surface2).into_any_element()
         } else {
@@ -467,10 +513,12 @@ impl HermesApp {
                     .child(t(cx, "content-status-verified"))
                     .into_any_element(),
                 ContentStatus::UpdateAvailable => {
-                    tag(t(cx, "content-status-update"), Some(IconName::CircleArrowUp), c.warning, c.warning_soft).into_any_element()
+                    tag(t(cx, "content-status-update"), Some(IconName::CircleArrowUp), c.warning, c.warning_soft)
+                        .into_any_element()
                 }
                 ContentStatus::Unverified => {
-                    tag(t(cx, "content-status-unverified"), Some(IconName::ShieldX), c.danger, c.danger_soft).into_any_element()
+                    tag(t(cx, "content-status-unverified"), Some(IconName::ShieldX), c.danger, c.danger_soft)
+                        .into_any_element()
                 }
                 ContentStatus::Pending => div()
                     .flex()
@@ -500,8 +548,8 @@ impl HermesApp {
             .border_color(c.border)
             .when(selected, |d| d.bg(c.accent_soft))
             .when(!selected, |d| d.hover(move |s| s.bg(c.surface2)))
-            .child(
-                div().w(px(COL_CHECK)).child(Checkbox::new(("mod-check", index)).checked(selected).on_click(move |checked, _, cx| {
+            .child(div().w(px(COL_CHECK)).child(Checkbox::new(("mod-check", index)).checked(selected).on_click(
+                move |checked, _, cx| {
                     let checked = *checked;
                     entity.update(cx, |this, cx| {
                         if checked {
@@ -511,16 +559,14 @@ impl HermesApp {
                         }
                         cx.notify();
                     })
-                })),
-            )
-            .child(
-                div().w(px(COL_TOGGLE)).child(
-                    Switch::new(("mod-toggle", index)).checked(m.enabled).disabled(locked).on_click(move |on, _, cx| {
-                        let on = *on;
-                        entity2.update(cx, |this, cx| this.set_mods_enabled(&[index], on, cx))
-                    }),
-                ),
-            )
+                },
+            )))
+            .child(div().w(px(COL_TOGGLE)).child(
+                Switch::new(("mod-toggle", index)).checked(m.enabled).disabled(locked).on_click(move |on, _, cx| {
+                    let on = *on;
+                    entity2.update(cx, |this, cx| this.set_mods_enabled(&[index], on, cx))
+                }),
+            ))
             .child(
                 div()
                     .flex()
@@ -575,14 +621,18 @@ impl HermesApp {
                     .flex()
                     .justify_end()
                     .gap(px(2.))
-                    .child(icon_button(("mod-folder", index), IconName::FolderSearch, 28., false, cx).on_click(move |_, _, cx| {
-                        if let Some(p) = &path {
-                            cx.reveal_path(p);
-                        }
-                    }))
+                    .child(icon_button(("mod-folder", index), IconName::FolderSearch, 28., false, cx).on_click(
+                        move |_, _, cx| {
+                            if let Some(p) = &path {
+                                cx.reveal_path(p);
+                            }
+                        },
+                    ))
                     .child(
                         icon_button(("mod-remove", index), IconName::Trash, 28., false, cx)
-                            .when(!locked && path2.is_some(), |b| b.on_click(click(cx, move |this, _, cx| this.remove_mods(&[index], cx)))),
+                            .when(!locked && path2.is_some(), |b| {
+                                b.on_click(click(cx, move |this, _, cx| this.remove_mods(&[index], cx)))
+                            }),
                     ),
             )
             .into_any_element()
@@ -642,7 +692,11 @@ impl HermesApp {
                                 .border_r_1()
                                 .border_color(c.border_strong)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(ta(cx, "batch-selected", crate::args![("count", self.selected_mods.len() as i64)])),
+                                .child(ta(
+                                    cx,
+                                    "batch-selected",
+                                    crate::args![("count", self.selected_mods.len() as i64)],
+                                )),
                         )
                         .child(action("batch-update", IconName::Download, t(cx, "batch-update"), cx))
                         .child(if any_disabled {
@@ -691,7 +745,12 @@ impl HermesApp {
             }
             return;
         };
-        let paths: Vec<PathBuf> = indexes.iter().filter_map(|i| mods.get(*i)).filter(|m| m.enabled != on).filter_map(|m| m.path.clone()).collect();
+        let paths: Vec<PathBuf> = indexes
+            .iter()
+            .filter_map(|i| mods.get(*i))
+            .filter(|m| m.enabled != on)
+            .filter_map(|m| m.path.clone())
+            .collect();
         let task = crate::rt::spawn_blocking(cx, move || {
             for p in paths {
                 svc::set_enabled(&dir, &p, on)?;
@@ -753,7 +812,12 @@ impl HermesApp {
                             }),
                         };
                         AppModels::get(cx).toasts.update(cx, |t, cx| {
-                            t.push(ToastKind::Info, Message::new("toast-content-removed").arg("count", count as u64), Some(undo), cx)
+                            t.push(
+                                ToastKind::Info,
+                                Message::new("toast-content-removed").arg("count", count as u64),
+                                Some(undo),
+                                cx,
+                            )
                         });
                     }
                     Ok(Err(e)) => {
@@ -783,8 +847,11 @@ impl HermesApp {
         let weak = st.downgrade();
         AppModels::get(cx).jobs.update(cx, |jobs, cx| {
             jobs.submit(
-                JobRequest::new(JobKind::UpdateContent, Message::new("job-check-updates").arg("name", inst.name.clone()))
-                    .shared_instance(inst.id.clone()),
+                JobRequest::new(
+                    JobKind::UpdateContent,
+                    Message::new("job-check-updates").arg("name", inst.name.clone()),
+                )
+                .shared_instance(inst.id.clone()),
                 move |ctx| {
                     let modrinth = modrinth.clone();
                     let sha1s = sha1s.clone();
@@ -857,7 +924,8 @@ impl HermesApp {
         let Some(game) = inst.game_dir() else { return };
         let Some(kind) = disk_kind(self.content_kind) else { return };
         let folder = game.join(kind.folder());
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        let rx =
+            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let copy = cx.update(|cx| {

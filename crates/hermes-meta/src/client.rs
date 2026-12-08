@@ -49,21 +49,14 @@ pub struct MetaEndpoints {
 impl Default for MetaEndpoints {
     fn default() -> Self {
         Self {
-            mojang_manifest: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-                .into(),
+            mojang_manifest: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json".into(),
             fabric_meta: "https://meta.fabricmc.net".into(),
             quilt_meta: "https://meta.quiltmc.org".into(),
-            forge_maven_metadata:
-                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
-                    .into(),
-            forge_promotions:
-                "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
-                    .into(),
-            neoforge_versions:
-                "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
-                    .into(),
-            neoforge_legacy_versions:
-                "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge".into(),
+            forge_maven_metadata: "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml".into(),
+            forge_promotions: "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json".into(),
+            neoforge_versions: "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge".into(),
+            neoforge_legacy_versions: "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge"
+                .into(),
         }
     }
 }
@@ -126,35 +119,22 @@ impl MetaClient {
         let path = self.meta_dir("mojang").join("version_manifest_v2.json");
         let url = self.endpoints.mojang_manifest.clone();
         self.cached_ttl(&path, &url, self.manifest_ttl, policy, |b| {
-            serde_json::from_slice::<VersionManifest>(b)
-                .map_err(|e| MetaError::json("version manifest", e))
+            serde_json::from_slice::<VersionManifest>(b).map_err(|e| MetaError::json("version manifest", e))
         })
         .await
     }
 
     /// Version JSON of a manifest entry, verified against the manifest SHA-1.
     pub async fn version_json(&self, entry: &ManifestVersion) -> Result<VersionJson> {
-        let path = self
-            .meta_dir("mojang")
-            .join("versions")
-            .join(format!("{}.json", safe(&entry.id)?));
-        let bytes = self
-            .cached_sha1(
-                &path,
-                &entry.url,
-                &entry.sha1,
-                &format!("version JSON {}", entry.id),
-            )
-            .await?;
+        let path = self.meta_dir("mojang").join("versions").join(format!("{}.json", safe(&entry.id)?));
+        let bytes = self.cached_sha1(&path, &entry.url, &entry.sha1, &format!("version JSON {}", entry.id)).await?;
         VersionJson::parse(&bytes)
     }
 
     /// Vanilla version JSON by id (looked up in the manifest).
     pub async fn version_json_by_id(&self, id: &str, policy: CachePolicy) -> Result<VersionJson> {
         let manifest = self.manifest(policy).await?;
-        let entry = manifest
-            .get(id)
-            .ok_or_else(|| MetaError::UnknownVersion(id.to_owned()))?;
+        let entry = manifest.get(id).ok_or_else(|| MetaError::UnknownVersion(id.to_owned()))?;
         self.version_json(entry).await
     }
 
@@ -178,21 +158,12 @@ impl MetaClient {
 
     /// Asset index of the (merged) version, stored at `assets/indexes/<id>.json`.
     pub async fn asset_index(&self, version: &VersionJson) -> Result<AssetIndex> {
-        let r = version
-            .asset_index
-            .as_ref()
-            .ok_or_else(|| MetaError::Invalid {
-                what: format!("version JSON {}", version.id),
-                message: "missing assetIndex".into(),
-            })?;
-        let path = self
-            .dirs
-            .assets()
-            .join("indexes")
-            .join(format!("{}.json", safe(&r.id)?));
-        let bytes = self
-            .cached_sha1(&path, &r.url, &r.sha1, &format!("asset index {}", r.id))
-            .await?;
+        let r = version.asset_index.as_ref().ok_or_else(|| MetaError::Invalid {
+            what: format!("version JSON {}", version.id),
+            message: "missing assetIndex".into(),
+        })?;
+        let path = self.dirs.assets().join("indexes").join(format!("{}.json", safe(&r.id)?));
+        let bytes = self.cached_sha1(&path, &r.url, &r.sha1, &format!("asset index {}", r.id)).await?;
         AssetIndex::parse(&bytes)
     }
 
@@ -237,19 +208,12 @@ impl MetaClient {
     /// Loader launch profile (partial version JSON with `inheritsFrom`).
     /// Forge/NeoForge: only the profile already produced by the installer
     /// (`hermes_launch::forge`); this method never runs the installer itself.
-    pub async fn loader_profile(
-        &self,
-        kind: LoaderKind,
-        game: &str,
-        loader: &str,
-    ) -> Result<VersionJson> {
+    pub async fn loader_profile(&self, kind: LoaderKind, game: &str, loader: &str) -> Result<VersionJson> {
         let (source, base, api) = match kind {
             LoaderKind::Fabric => ("fabric", &self.endpoints.fabric_meta, "v2"),
             LoaderKind::Quilt => ("quilt", &self.endpoints.quilt_meta, "v3"),
             LoaderKind::Vanilla => {
-                return Err(MetaError::Unsupported(
-                    "vanilla has no loader profile".into(),
-                ));
+                return Err(MetaError::Unsupported("vanilla has no loader profile".into()));
             }
             // Forge/NeoForge: the installer (install_profile.json + processors in the sandbox)
             // is run by `hermes_launch::forge`, which caches the resulting profile here.
@@ -257,11 +221,7 @@ impl MetaClient {
                 return self.installed_forge_like_profile(kind, game, loader).await;
             }
         };
-        let path = self
-            .meta_dir(source)
-            .join("profiles")
-            .join(safe(game)?)
-            .join(format!("{}.json", safe(loader)?));
+        let path = self.meta_dir(source).join("profiles").join(safe(game)?).join(format!("{}.json", safe(loader)?));
         let url = format!(
             "{}/{api}/versions/loader/{}/{}/profile/json",
             base.trim_end_matches('/'),
@@ -269,15 +229,7 @@ impl MetaClient {
             encode_path_segment(loader)
         );
         // Profiles for an exact version are immutable: cache without TTL.
-        let profile = self
-            .cached_ttl(
-                &path,
-                &url,
-                Duration::MAX,
-                CachePolicy::Normal,
-                VersionJson::parse,
-            )
-            .await?;
+        let profile = self.cached_ttl(&path, &url, Duration::MAX, CachePolicy::Normal, VersionJson::parse).await?;
         if profile.inherits_from.as_deref() != Some(game) {
             tracing::warn!(id = %profile.id, inherits = ?profile.inherits_from, game, "loader profile inherits from an unexpected version");
         }
@@ -287,12 +239,7 @@ impl MetaClient {
     /// Forge/NeoForge profile produced by `hermes_launch::forge` (see
     /// [`loaders::installed_profile_path`]). Not installed yet → [`MetaError::Unsupported`]
     /// (the caller must run the installer first).
-    async fn installed_forge_like_profile(
-        &self,
-        kind: LoaderKind,
-        game: &str,
-        loader: &str,
-    ) -> Result<VersionJson> {
+    async fn installed_forge_like_profile(&self, kind: LoaderKind, game: &str, loader: &str) -> Result<VersionJson> {
         let path = loaders::installed_profile_path(&self.dirs.meta(), kind, game, loader)?;
         match read_cached(&path).await {
             Some((bytes, _)) => VersionJson::parse(&bytes),
@@ -303,12 +250,7 @@ impl MetaClient {
     }
 
     /// Shortcut: loader profile already merged on top of vanilla.
-    pub async fn resolved_loader_version(
-        &self,
-        kind: LoaderKind,
-        game: &str,
-        loader: &str,
-    ) -> Result<VersionJson> {
+    pub async fn resolved_loader_version(&self, kind: LoaderKind, game: &str, loader: &str) -> Result<VersionJson> {
         let profile = self.loader_profile(kind, game, loader).await?;
         self.resolve(profile).await
     }
@@ -322,17 +264,9 @@ impl MetaClient {
         policy: CachePolicy,
         parse: fn(&[u8]) -> Result<Vec<LoaderVersion>>,
     ) -> Result<Vec<LoaderVersion>> {
-        let path = self
-            .meta_dir(source)
-            .join("loaders")
-            .join(format!("{}.json", safe(game)?));
-        let url = format!(
-            "{}/{api}/versions/loader/{}",
-            base.trim_end_matches('/'),
-            encode_path_segment(game)
-        );
-        self.cached_ttl(&path, &url, self.loader_ttl, policy, parse)
-            .await
+        let path = self.meta_dir(source).join("loaders").join(format!("{}.json", safe(game)?));
+        let url = format!("{}/{api}/versions/loader/{}", base.trim_end_matches('/'), encode_path_segment(game));
+        self.cached_ttl(&path, &url, self.loader_ttl, policy, parse).await
     }
 
     async fn forge_versions(&self, game: &str, policy: CachePolicy) -> Result<Vec<LoaderVersion>> {
@@ -375,11 +309,7 @@ impl MetaClient {
         loaders::parse_forge_versions(&xml, promos.as_deref(), game)
     }
 
-    async fn neoforge_versions(
-        &self,
-        game: &str,
-        policy: CachePolicy,
-    ) -> Result<Vec<LoaderVersion>> {
+    async fn neoforge_versions(&self, game: &str, policy: CachePolicy) -> Result<Vec<LoaderVersion>> {
         let dir = self.meta_dir("neoforge");
         if loaders::neoforge_prefix(game).is_some() {
             let game = game.to_owned();
@@ -453,18 +383,9 @@ impl MetaClient {
     }
 
     /// SHA-1-addressed resource: use the cache if the hash matches; otherwise download and verify.
-    async fn cached_sha1(
-        &self,
-        path: &Path,
-        url: &str,
-        expected: &str,
-        what: &str,
-    ) -> Result<Vec<u8>> {
+    async fn cached_sha1(&self, path: &Path, url: &str, expected: &str, what: &str) -> Result<Vec<u8>> {
         if !is_sha1_hex(expected) {
-            return Err(MetaError::Invalid {
-                what: what.to_owned(),
-                message: format!("invalid SHA-1: {expected}"),
-            });
+            return Err(MetaError::Invalid { what: what.to_owned(), message: format!("invalid SHA-1: {expected}") });
         }
         if let Some((bytes, _)) = read_cached(path).await {
             if sha1_hex(&bytes).eq_ignore_ascii_case(expected) {
@@ -475,11 +396,7 @@ impl MetaClient {
         let bytes = self.http.get_bytes(url).await?;
         let actual = sha1_hex(&bytes);
         if !actual.eq_ignore_ascii_case(expected) {
-            return Err(MetaError::HashMismatch {
-                what: what.to_owned(),
-                expected: expected.to_owned(),
-                actual,
-            });
+            return Err(MetaError::HashMismatch { what: what.to_owned(), expected: expected.to_owned(), actual });
         }
         write_cache(path, bytes.clone()).await?;
         Ok(bytes)
@@ -487,11 +404,7 @@ impl MetaClient {
 }
 
 fn safe(component: &str) -> Result<&str> {
-    if is_safe_component(component) {
-        Ok(component)
-    } else {
-        Err(MetaError::UnsafePath(component.to_owned()))
-    }
+    if is_safe_component(component) { Ok(component) } else { Err(MetaError::UnsafePath(component.to_owned())) }
 }
 
 async fn read_cached(path: &Path) -> Option<(Vec<u8>, SystemTime)> {
@@ -505,9 +418,6 @@ async fn write_cache(path: &Path, bytes: Vec<u8>) -> Result<()> {
     let owned = path.to_owned();
     tokio::task::spawn_blocking(move || hermes_store::write_atomic(&owned, &bytes))
         .await
-        .map_err(|e| MetaError::Io {
-            path: path.to_owned(),
-            source: std::io::Error::other(e),
-        })??;
+        .map_err(|e| MetaError::Io { path: path.to_owned(), source: std::io::Error::other(e) })??;
     Ok(())
 }

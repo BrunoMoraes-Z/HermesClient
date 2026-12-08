@@ -50,7 +50,10 @@ async fn technic_modpack_and_search() {
     let hits = c.search("tekkit").await.unwrap();
     assert!(hits.iter().any(|h| h.slug == "tekkitmain" && h.id == "552547"));
 
-    assert!(matches!(c.modpack("nope").await.unwrap_err(), PlatformError::NotFound { platform: Platform::Technic, .. }));
+    assert!(matches!(
+        c.modpack("nope").await.unwrap_err(),
+        PlatformError::NotFound { platform: Platform::Technic, .. }
+    ));
 }
 
 #[tokio::test]
@@ -97,7 +100,10 @@ async fn ftb_read_only_listing() {
     Mock::given(method("GET")).and(path("/modpack/126")).respond_with(json("ftb/modpack.json")).mount(&server).await;
     Mock::given(method("GET"))
         .and(path("/modpack/1"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(r#"{"status":"error","message":"Modpack not found"}"#, "application/json"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(r#"{"status":"error","message":"Modpack not found"}"#, "application/json"),
+        )
         .mount(&server)
         .await;
     let c = FtbClient::with_base_url(http(), server.uri());

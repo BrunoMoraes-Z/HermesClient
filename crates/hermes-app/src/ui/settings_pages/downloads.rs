@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, AppContext as _, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
+};
 
 use crate::app::HermesApp;
 use crate::i18n::{t, ta};
@@ -106,18 +108,35 @@ pub fn render(app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Hermes
     });
     let per_host = stepper("dl-per-host", cfg.max_per_host.to_string().into(), cx, |_, d, _, cx| {
         AppModels::get(cx).settings.update(cx, |s, cx| {
-            s.edit(cx, |c| c.downloads.max_per_host = (c.downloads.max_per_host as i64 + d as i64).clamp(1, c.downloads.max_parallel as i64) as usize)
+            s.edit(cx, |c| {
+                c.downloads.max_per_host =
+                    (c.downloads.max_per_host as i64 + d as i64).clamp(1, c.downloads.max_parallel as i64) as usize
+            })
         });
     });
     let folder_row = |id: &'static str, title: SharedString, path: PathBuf, cx: &mut Context<HermesApp>| {
         let p2 = path.clone();
-        let open = activatable(button(id, ButtonKind::Secondary, Some(IconName::FolderOpen), t(cx, "settings-downloads-open"), true, cx), cx, move |_, _, cx| {
-            if !Services::get(cx).mock {
-                let _ = std::fs::create_dir_all(&p2);
-                cx.open_with_system(&p2);
-            }
-        });
-        setting_row(title, None, div().flex().items_center().gap(px(10.)).child(div().max_w(px(360.)).truncate().text_color(c.muted).child(mono(path.display().to_string(), cx))).child(open), &c)
+        let open = activatable(
+            button(id, ButtonKind::Secondary, Some(IconName::FolderOpen), t(cx, "settings-downloads-open"), true, cx),
+            cx,
+            move |_, _, cx| {
+                if !Services::get(cx).mock {
+                    let _ = std::fs::create_dir_all(&p2);
+                    cx.open_with_system(&p2);
+                }
+            },
+        );
+        setting_row(
+            title,
+            None,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().max_w(px(360.)).truncate().text_color(c.muted).child(mono(path.display().to_string(), cx)))
+                .child(open),
+            &c,
+        )
     };
     let (bytes, clearing) = {
         let s = state.read(cx);
@@ -129,7 +148,14 @@ pub fn render(app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Hermes
     };
     let st = state.clone();
     let clear = activatable(
-        button("dl-clear-cache", ButtonKind::Secondary, Some(IconName::Eraser), if clearing { t(cx, "settings-downloads-clearing") } else { t(cx, "settings-downloads-clear") }, true, cx),
+        button(
+            "dl-clear-cache",
+            ButtonKind::Secondary,
+            Some(IconName::Eraser),
+            if clearing { t(cx, "settings-downloads-clearing") } else { t(cx, "settings-downloads-clear") },
+            true,
+            cx,
+        ),
         cx,
         move |_, _, cx| {
             if Services::get(cx).mock {
@@ -146,23 +172,46 @@ pub fn render(app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Hermes
         .child(page_title(t(cx, "settings-downloads"), Some(t(cx, "settings-downloads-subtitle")), &c))
         .child(
             section(t(cx, "settings-downloads-network"), None, &c)
-                .child(setting_row(t(cx, "settings-downloads-parallel"), Some(t(cx, "settings-downloads-parallel-desc")), parallel, &c))
-                .child(setting_row(t(cx, "settings-downloads-per-host"), Some(t(cx, "settings-downloads-per-host-desc")), per_host, &c)),
+                .child(setting_row(
+                    t(cx, "settings-downloads-parallel"),
+                    Some(t(cx, "settings-downloads-parallel-desc")),
+                    parallel,
+                    &c,
+                ))
+                .child(setting_row(
+                    t(cx, "settings-downloads-per-host"),
+                    Some(t(cx, "settings-downloads-per-host-desc")),
+                    per_host,
+                    &c,
+                )),
         )
         .child(
-            section(t(cx, "settings-downloads-folders"), Some(if custom_root { t(cx, "settings-downloads-custom-root") } else { t(cx, "settings-downloads-folders-desc") }), &c)
-                .child(folder_row("dl-open-data", t(cx, "settings-downloads-data"), dirs.root.clone(), cx))
-                .child(folder_row("dl-open-config", t(cx, "settings-downloads-config"), dirs.config.clone(), cx))
-                .child(folder_row("dl-open-cache", t(cx, "settings-downloads-cache-dir"), dirs.cache.clone(), cx)),
+            section(
+                t(cx, "settings-downloads-folders"),
+                Some(if custom_root {
+                    t(cx, "settings-downloads-custom-root")
+                } else {
+                    t(cx, "settings-downloads-folders-desc")
+                }),
+                &c,
+            )
+            .child(folder_row("dl-open-data", t(cx, "settings-downloads-data"), dirs.root.clone(), cx))
+            .child(folder_row("dl-open-config", t(cx, "settings-downloads-config"), dirs.config.clone(), cx))
+            .child(folder_row(
+                "dl-open-cache",
+                t(cx, "settings-downloads-cache-dir"),
+                dirs.cache.clone(),
+                cx,
+            )),
         )
-        .child(
-            section(t(cx, "settings-downloads-cache"), Some(t(cx, "settings-downloads-cache-desc")), &c).child(setting_row(
+        .child(section(t(cx, "settings-downloads-cache"), Some(t(cx, "settings-downloads-cache-desc")), &c).child(
+            setting_row(
                 ta(cx, "settings-downloads-cache-size", crate::args![("size", size.to_string())]),
                 None,
                 clear,
                 &c,
-            )),
-        )
+            ),
+        ))
         .when(mock, |d| d.child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "settings-mock-note"))))
         .into_any_element()
 }

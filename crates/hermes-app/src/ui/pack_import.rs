@@ -120,48 +120,50 @@ fn open(path: &PathBuf) -> Result<BufReader<File>, ImportError> {
 /// Reads the archive and builds the preview (CurseForge packs are resolved through the API).
 pub async fn preview(http: HttpClient, path: PathBuf) -> Result<ImportPreview, ImportError> {
     let p = path.clone();
-    let opened = tokio::task::spawn_blocking(move || -> Result<Result<OpenedPack<BufReader<File>>, ImportPreview>, ImportError> {
-        // Validate the archive once; a Prism/MultiMC export has no pack manifest.
-        let archive = SafeArchive::open(open(&p)?, PackLimits::default())?;
-        if archive.detect_format().is_err() {
-            let prism = archive.file_names().any(|n| n.ends_with("instance.cfg") || n.ends_with("mmc-pack.json"));
-            if prism {
-                let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let unsupported = ImportPreview {
-                    name: name.clone(),
-                    kind: ImportKind::Prism,
-                    game_version: String::new(),
-                    loader: LoaderKind::Vanilla,
-                    loader_version: None,
-                    downloads: 0,
-                    overrides: 0,
-                    manual: Vec::new(),
-                    bytes: 0,
-                    warnings: Vec::new(),
-                    supported: false,
-                    plan: None,
-                };
-                return Ok(Err(match hermes_launch::legacy::mmc::inspect_mmc_zip(&p) {
-                    Ok(pack) => ImportPreview {
-                        name: pack.name.clone().unwrap_or(name),
-                        game_version: pack.game_version.clone(),
-                        loader: pack.loader,
-                        loader_version: pack.loader_version.clone(),
-                        overrides: pack.game_files + pack.jar_mods.len(),
-                        warnings: pack.notices.iter().map(Localize::message).collect(),
-                        supported: true,
-                        ..unsupported
-                    },
-                    Err(e) => {
-                        tracing::warn!(error = %e, "Prism/MultiMC export not readable");
-                        unsupported
-                    }
-                }));
+    let opened = tokio::task::spawn_blocking(
+        move || -> Result<Result<OpenedPack<BufReader<File>>, ImportPreview>, ImportError> {
+            // Validate the archive once; a Prism/MultiMC export has no pack manifest.
+            let archive = SafeArchive::open(open(&p)?, PackLimits::default())?;
+            if archive.detect_format().is_err() {
+                let prism = archive.file_names().any(|n| n.ends_with("instance.cfg") || n.ends_with("mmc-pack.json"));
+                if prism {
+                    let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let unsupported = ImportPreview {
+                        name: name.clone(),
+                        kind: ImportKind::Prism,
+                        game_version: String::new(),
+                        loader: LoaderKind::Vanilla,
+                        loader_version: None,
+                        downloads: 0,
+                        overrides: 0,
+                        manual: Vec::new(),
+                        bytes: 0,
+                        warnings: Vec::new(),
+                        supported: false,
+                        plan: None,
+                    };
+                    return Ok(Err(match hermes_launch::legacy::mmc::inspect_mmc_zip(&p) {
+                        Ok(pack) => ImportPreview {
+                            name: pack.name.clone().unwrap_or(name),
+                            game_version: pack.game_version.clone(),
+                            loader: pack.loader,
+                            loader_version: pack.loader_version.clone(),
+                            overrides: pack.game_files + pack.jar_mods.len(),
+                            warnings: pack.notices.iter().map(Localize::message).collect(),
+                            supported: true,
+                            ..unsupported
+                        },
+                        Err(e) => {
+                            tracing::warn!(error = %e, "Prism/MultiMC export not readable");
+                            unsupported
+                        }
+                    }));
+                }
+                return Err(PackError::UnknownFormat.into());
             }
-            return Err(PackError::UnknownFormat.into());
-        }
-        Ok(Ok(open_pack(open(&p)?, PackLimits::default(), &MrpackOptions::default())?))
-    })
+            Ok(Ok(open_pack(open(&p)?, PackLimits::default(), &MrpackOptions::default())?))
+        },
+    )
     .await
     .map_err(|_| ImportError::Task)??;
     match opened {
@@ -191,10 +193,12 @@ pub async fn install(
 ) -> Result<String, ImportError> {
     if preview.kind == ImportKind::Prism {
         ctx.stage(Stage::Custom("overrides".into()));
-        let opts = hermes_launch::legacy::mmc::MmcImportOptions { name: Some(name), group, icon, sandbox: Some(sandbox) };
-        let imported = tokio::task::spawn_blocking(move || hermes_launch::legacy::mmc::import_mmc_zip(&repo, &path, &opts))
-            .await
-            .map_err(|_| ImportError::Task)??;
+        let opts =
+            hermes_launch::legacy::mmc::MmcImportOptions { name: Some(name), group, icon, sandbox: Some(sandbox) };
+        let imported =
+            tokio::task::spawn_blocking(move || hermes_launch::legacy::mmc::import_mmc_zip(&repo, &path, &opts))
+                .await
+                .map_err(|_| ImportError::Task)??;
         return Ok(imported.id.as_str().to_owned());
     }
     let plan = preview.plan.clone().ok_or(ImportError::Task)?;
@@ -238,7 +242,10 @@ pub async fn install(
     tokio::task::spawn_blocking(move || -> Result<(), ImportError> {
         let placed = place_manual_files(&plan2.manual, &manual_dirs, &game2);
         if placed.len() < plan2.manual.len() {
-            tracing::info!(missing = plan2.manual.len() - placed.len(), "modpack files blocked by their authors must be downloaded manually");
+            tracing::info!(
+                missing = plan2.manual.len() - placed.len(),
+                "modpack files blocked by their authors must be downloaded manually"
+            );
             // Listed in the instance's Content tab; the Downloads watcher places them later.
             let pending: Vec<crate::services::manual::PendingFile> = plan2
                 .manual
@@ -261,7 +268,8 @@ pub async fn install(
                 e.source = ContentSource::Curseforge { project_id, file_id };
                 continue;
             }
-            let Some(src) = plan2.downloads.iter().find(|d| d.dest_rel == e.path).and_then(|d| d.source.as_ref()) else {
+            let Some(src) = plan2.downloads.iter().find(|d| d.dest_rel == e.path).and_then(|d| d.source.as_ref())
+            else {
                 continue;
             };
             e.source = match src.platform {
@@ -345,7 +353,11 @@ mod tests {
         assert!(!p.supported, "no Minecraft version: not importable");
 
         let pack = r#"{"components":[{"uid":"net.minecraft","version":"1.2.5"},{"uid":"net.minecraftforge","version":"3.4.9.171"}],"formatVersion":1}"#;
-        let f = zip_with(&[("My Pack/instance.cfg", "name=Old"), ("My Pack/mmc-pack.json", pack), ("My Pack/.minecraft/options.txt", "x")]);
+        let f = zip_with(&[
+            ("My Pack/instance.cfg", "name=Old"),
+            ("My Pack/mmc-pack.json", pack),
+            ("My Pack/.minecraft/options.txt", "x"),
+        ]);
         let p = preview(http(), f.path().to_path_buf()).await.unwrap();
         assert!(p.supported);
         assert_eq!((p.name.as_str(), p.game_version.as_str(), p.loader), ("Old", "1.2.5", LoaderKind::Forge));
@@ -384,7 +396,8 @@ mod tests {
         crate::load_env_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env"));
         let cfg = CurseForgeConfig::from_env();
         assert!(cfg.api_key.is_some(), "no HERMES_CURSEFORGE_API_KEY");
-        let file_id: u64 = std::env::var("HERMES_LIVE_CF_PACK_FILE").ok().and_then(|v| v.parse().ok()).unwrap_or(8_217_274);
+        let file_id: u64 =
+            std::env::var("HERMES_LIVE_CF_PACK_FILE").ok().and_then(|v| v.parse().ok()).unwrap_or(8_217_274);
         let dirs = hermes_store::DataDirs::at(root.clone());
         dirs.ensure().unwrap();
         let cf = CurseForgeClient::new(http(), cfg);
@@ -415,21 +428,44 @@ mod tests {
         assert_eq!(p.kind, ImportKind::CurseForge);
         let repo = Arc::new(InstanceRepo::new(dirs.clone()));
         let name = format!("{} (live)", p.name);
-        let id = install(repo.clone(), http(), 6, zip_path, Arc::new(p.clone()), name, None, None, SandboxProfile::Balanced, ctx)
-            .await
-            .unwrap();
+        let id = install(
+            repo.clone(),
+            http(),
+            6,
+            zip_path,
+            Arc::new(p.clone()),
+            name,
+            None,
+            None,
+            SandboxProfile::Balanced,
+            ctx,
+        )
+        .await
+        .unwrap();
         let li = repo.load(&hermes_core::InstanceId::parse(&id).unwrap()).unwrap();
         let mods: Vec<_> = std::fs::read_dir(li.game_dir().join("mods")).unwrap().flatten().collect();
         let lock = ContentLock::load(&li.dir).unwrap();
         let cf_entries = lock.entries.iter().filter(|e| matches!(e.source, ContentSource::Curseforge { .. })).count();
-        println!("instance {id} at {}: game {} {:?} {:?}; {} files in mods/, {} lock entries ({cf_entries} from CurseForge)", li.dir.display(), li.config.game.version, li.config.loader.kind, li.config.loader.version, mods.len(), lock.entries.len());
+        println!(
+            "instance {id} at {}: game {} {:?} {:?}; {} files in mods/, {} lock entries ({cf_entries} from CurseForge)",
+            li.dir.display(),
+            li.config.game.version,
+            li.config.loader.kind,
+            li.config.loader.version,
+            mods.len(),
+            lock.entries.len()
+        );
         assert_eq!(li.config.game.version, p.game_version);
         assert_eq!(li.config.loader.kind, p.loader);
         assert!(mods.len() >= p.downloads.min(1));
         assert!(cf_entries > 0);
         for m in &p.manual {
             let placed = li.game_dir().join(m.dest_rel.as_deref().unwrap()).is_file();
-            println!("manual {}: {}", m.file_name, if placed { "picked up from Downloads" } else { "missing (download it manually)" });
+            println!(
+                "manual {}: {}",
+                m.file_name,
+                if placed { "picked up from Downloads" } else { "missing (download it manually)" }
+            );
         }
     }
 

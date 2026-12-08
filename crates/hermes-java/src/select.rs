@@ -43,9 +43,9 @@ pub enum CompatIssue {
 impl Localize for CompatIssue {
     fn message(&self) -> Message {
         match *self {
-            Self::ArchUnsupported { java_arch, os_arch } => Message::new("java-incompatible-arch")
-                .arg("java_arch", java_arch.slug())
-                .arg("os_arch", os_arch.slug()),
+            Self::ArchUnsupported { java_arch, os_arch } => {
+                Message::new("java-incompatible-arch").arg("java_arch", java_arch.slug()).arg("os_arch", os_arch.slug())
+            }
             Self::TooOld { required, actual } => {
                 Message::new("java-incompatible-major").arg("required", required).arg("actual", actual)
             }
@@ -165,12 +165,7 @@ pub fn select_for(required_major: u32, installs: &[JavaInstall], prefs: &SelectP
         (j.source == JavaSource::Managed, arch_fit(prefs.os_arch, j.arch), j.known_vendor(), j.version_key())
     };
     let best_of = |major: u32| {
-        installs
-            .iter()
-            .filter(|j| j.major == major)
-            .filter(usable)
-            .max_by(|a, b| rank(a).cmp(&rank(b)))
-            .cloned()
+        installs.iter().filter(|j| j.major == major).filter(usable).max_by(|a, b| rank(a).cmp(&rank(b))).cloned()
     };
     if let Some(j) = best_of(required_major) {
         return Some(j);

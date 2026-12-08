@@ -240,10 +240,12 @@ pub fn extract_tar_gz(archive: &Path, dest: &Path, limits: ExtractLimits) -> Res
             std::fs::create_dir_all(&out).map_err(io_err(&out))?;
             budget.stats.dirs += 1;
         } else if kind.is_symlink() {
-            let target = entry.link_name().map_err(arch_err)?.map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+            let target =
+                entry.link_name().map_err(arch_err)?.map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
             links.push((rel, target));
         } else if kind.is_hard_link() {
-            let target = entry.link_name().map_err(arch_err)?.map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+            let target =
+                entry.link_name().map_err(arch_err)?.map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
             hard_links.push((rel, safe_relative_path(&target)?));
         } else if kind.is_file() || kind.is_contiguous() {
             let executable = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
@@ -295,7 +297,19 @@ mod tests {
 
     #[test]
     fn rejects_unsafe_paths() {
-        for bad in ["../x", "a/../../x", "/etc/passwd", "\\x", "C:/x", "a/b:stream", "a/CON", "a/nul.txt", "dir./x", "", "a\0b"] {
+        for bad in [
+            "../x",
+            "a/../../x",
+            "/etc/passwd",
+            "\\x",
+            "C:/x",
+            "a/b:stream",
+            "a/CON",
+            "a/nul.txt",
+            "dir./x",
+            "",
+            "a\0b",
+        ] {
             assert!(safe_relative_path(bad).is_err(), "{bad:?} should be rejected");
         }
         assert_eq!(safe_relative_path("bin/java.exe").unwrap(), Path::new("bin").join("java.exe"));

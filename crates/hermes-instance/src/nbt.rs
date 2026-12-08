@@ -112,7 +112,9 @@ impl Compound {
     /// String items of a list tag (`None` when missing or not a list).
     pub fn get_string_list(&self, key: &str) -> Option<Vec<String>> {
         match self.get(key)? {
-            Tag::List(l) => Some(l.items.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect()),
+            Tag::List(l) => Some(
+                l.items.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect(),
+            ),
             _ => None,
         }
     }
@@ -195,7 +197,11 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).filter(|e| *e <= self.buf.len()).ok_or_else(|| nbt_err("unexpected end of data"))?;
+        let end = self
+            .pos
+            .checked_add(n)
+            .filter(|e| *e <= self.buf.len())
+            .ok_or_else(|| nbt_err("unexpected end of data"))?;
         let s = &self.buf[self.pos..end];
         self.pos = end;
         Ok(s)

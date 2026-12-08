@@ -4,9 +4,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, div, linear_color_stop, linear_gradient,
-    px,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, Styled, div, linear_color_stop, linear_gradient, px,
 };
 
 use crate::model::InstanceArt;
@@ -185,16 +184,11 @@ pub fn under_construction(title: impl Into<SharedString>, body: impl Into<Shared
         .justify_center()
         .gap(px(10.))
         .py(px(80.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(56.))
-                .rounded(px(14.))
-                .bg(c.surface2)
-                .child(icon(IconName::Construction, 26., c.muted)),
-        )
+        .child(div().flex().items_center().justify_center().size(px(56.)).rounded(px(14.)).bg(c.surface2).child(icon(
+            IconName::Construction,
+            26.,
+            c.muted,
+        )))
         .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(div().text_color(c.muted).child(body.into()))
         .into_any_element()

@@ -71,7 +71,8 @@ pub fn parse_properties(output: &str) -> BTreeMap<String, String> {
         if indent == 0 || indent > 6 {
             continue;
         }
-        let Some((k, v)) = line.trim().split_once(" = ").or_else(|| line.trim().strip_suffix(" =").map(|k| (k, ""))) else {
+        let Some((k, v)) = line.trim().split_once(" = ").or_else(|| line.trim().strip_suffix(" =").map(|k| (k, "")))
+        else {
             continue;
         };
         let k = k.trim();
@@ -120,11 +121,7 @@ pub(crate) struct Captured {
 /// Runs `program args...` without a console window, without flag-injecting variables, with a timeout and output limit.
 pub(crate) async fn run_capture(program: &Path, args: &[String], timeout: Duration) -> Result<Captured> {
     let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for var in INJECTING_ENV {
         cmd.env_remove(var);
     }

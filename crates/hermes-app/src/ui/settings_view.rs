@@ -44,26 +44,34 @@ fn section_meta(s: SettingsSection) -> (IconName, &'static str) {
 }
 
 impl HermesApp {
-    pub fn render_settings(&mut self, section: SettingsSection, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_settings(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
-        let nav = SettingsSection::ALL.into_iter().map(|s| {
-            let (glyph, id) = section_meta(s);
-            let active = s == section;
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(34.))
-                .px(px(10.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .when(active, |d| d.bg(c.accent_soft).text_color(c.text).font_weight(FontWeight::MEDIUM))
-                .when(!active, |d| d.text_color(c.muted).hover(move |st| st.bg(c.surface2)))
-                .child(icon(glyph, 16., if active { c.accent } else { c.muted }))
-                .child(t(cx, id))
-                .on_click(click(cx, move |this, _, cx| this.replace_route(Route::Settings(s), cx)))
-        }).collect::<Vec<_>>();
+        let nav = SettingsSection::ALL
+            .into_iter()
+            .map(|s| {
+                let (glyph, id) = section_meta(s);
+                let active = s == section;
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(c.accent_soft).text_color(c.text).font_weight(FontWeight::MEDIUM))
+                    .when(!active, |d| d.text_color(c.muted).hover(move |st| st.bg(c.surface2)))
+                    .child(icon(glyph, 16., if active { c.accent } else { c.muted }))
+                    .child(t(cx, id))
+                    .on_click(click(cx, move |this, _, cx| this.replace_route(Route::Settings(s), cx)))
+            })
+            .collect::<Vec<_>>();
         let body = match section {
             SettingsSection::Appearance => self.render_appearance(window, cx),
             SettingsSection::Java => crate::ui::settings_pages::java::render(self, window, cx),
@@ -88,7 +96,14 @@ impl HermesApp {
                     .py(px(20.))
                     .border_r_1()
                     .border_color(c.border)
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).px(px(10.)).pb(px(10.)).child(t(cx, "nav-settings")))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(10.))
+                            .pb(px(10.))
+                            .child(t(cx, "nav-settings")),
+                    )
                     .children(nav),
             )
             .child(div().flex_1().min_w_0().px(px(32.)).py(px(24.)).child(body))
@@ -104,8 +119,13 @@ impl HermesApp {
         let reduce = s.config.appearance.reduce_motion;
         let lang = s.language();
         let themes: Vec<Theme> = s.themes.all().cloned().collect();
-        let issues: Vec<(String, usize)> =
-            s.themes.user().iter().filter(|l| !l.contrast.is_empty()).map(|l| (l.theme.id.clone(), l.contrast.len())).collect();
+        let issues: Vec<(String, usize)> = s
+            .themes
+            .user()
+            .iter()
+            .filter(|l| !l.contrast.is_empty())
+            .map(|l| (l.theme.id.clone(), l.contrast.len()))
+            .collect();
 
         let cards: Vec<AnyElement> = themes
             .iter()
@@ -147,21 +167,25 @@ impl HermesApp {
             })
             .collect();
 
-        let swatches = ACCENT_PRESETS.iter().enumerate().map(|(i, p)| {
-            let p = *p;
-            let selected = accent == Some(p) || (accent.is_none() && i == 0 && active_id == "hermes");
-            div()
-                .id(("accent", i))
-                .size(px(22.))
-                .rounded(px(11.))
-                .bg(hsla(p))
-                .cursor_pointer()
-                .when(selected, |d| d.border_2().border_color(c.text))
-                .on_click(click(cx, move |this, _, cx| {
-                    settings::set_accent(Some(p), cx);
-                    this.notify_settings(cx);
-                }))
-        }).collect::<Vec<_>>();
+        let swatches = ACCENT_PRESETS
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let p = *p;
+                let selected = accent == Some(p) || (accent.is_none() && i == 0 && active_id == "hermes");
+                div()
+                    .id(("accent", i))
+                    .size(px(22.))
+                    .rounded(px(11.))
+                    .bg(hsla(p))
+                    .cursor_pointer()
+                    .when(selected, |d| d.border_2().border_color(c.text))
+                    .on_click(click(cx, move |this, _, cx| {
+                        settings::set_accent(Some(p), cx);
+                        this.notify_settings(cx);
+                    }))
+            })
+            .collect::<Vec<_>>();
 
         let lang_options = [
             (LanguagePref::System, t(cx, "language-system")),
@@ -184,7 +208,10 @@ impl HermesApp {
         );
         let density = segmented(
             "density",
-            vec![(t(cx, "appearance-density-compact"), self.compact_density), (t(cx, "appearance-density-comfortable"), !self.compact_density)],
+            vec![
+                (t(cx, "appearance-density-compact"), self.compact_density),
+                (t(cx, "appearance-density-comfortable"), !self.compact_density),
+            ],
             cx,
             |this, i, cx| {
                 this.compact_density = i == 0;

@@ -108,9 +108,15 @@ pub async fn legacy_launch_adjustments(
     if fixes_on {
         let dest = launch_dir.join(textures::DIR_NAME);
         let local = if textures::needed(policy) {
-            match textures::prefetch_with_timeout(&ctx.http, &textures::TextureEndpoints::default(), credentials, &dest).await {
+            match textures::prefetch_with_timeout(&ctx.http, &textures::TextureEndpoints::default(), credentials, &dest)
+                .await
+            {
                 Ok(t) => {
-                    tracing::info!(skin = t.skin.is_some(), cape = t.cape.is_some(), "legacy textures fetched for the sandboxed game");
+                    tracing::info!(
+                        skin = t.skin.is_some(),
+                        cape = t.cape.is_some(),
+                        "legacy textures fetched for the sandboxed game"
+                    );
                     true
                 }
                 Err(e) => {
@@ -193,12 +199,16 @@ pub async fn prepare_legacy(
     }
 
     let loader_jar = if is_jar_mod_forge(cfg.loader.kind, game) {
-        let version = cfg.loader.version.clone().filter(|v| !v.trim().is_empty()).ok_or_else(|| {
-            LegacyError::ForgeNotFound { game: game.to_owned(), version: String::new() }
-        })?;
+        let version = cfg
+            .loader
+            .version
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| LegacyError::ForgeNotFound { game: game.to_owned(), version: String::new() })?;
         progress.log(LogLevel::Info, &format!("installing Forge {version} (jar mod)"));
-        let jar = fetch_jar_mod_forge(&ctx.http, &ctx.downloader, &ctx.dirs.libraries(), game, &version, FORGE_MAVEN, cancel)
-            .await?;
+        let jar =
+            fetch_jar_mod_forge(&ctx.http, &ctx.downloader, &ctx.dirs.libraries(), game, &version, FORGE_MAVEN, cancel)
+                .await?;
         if forge::may_need_modloader(game) {
             // ModLoader must sit under early Forge: a ModLoader zip listed after the loader is
             // moved in front of it (Forge 1.2.x client zips patch ModLoader's classes).
@@ -207,7 +217,8 @@ pub async fn prepare_legacy(
                 let bundled = jarmod::archive_contains(&forge_jar, "ModLoader.class")?;
                 let mut misplaced = Vec::new();
                 for (i, m) in after_list.iter().enumerate() {
-                    if jarmod::archive_contains(m, "ModLoader.class")? && jarmod::archive_contains(m, "BaseMod.class")? {
+                    if jarmod::archive_contains(m, "ModLoader.class")? && jarmod::archive_contains(m, "BaseMod.class")?
+                    {
                         misplaced.push(i);
                     }
                 }

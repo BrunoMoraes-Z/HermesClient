@@ -6,8 +6,8 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div, linear_color_stop,
-    linear_gradient, px, rgb,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
+    div, linear_color_stop, linear_gradient, px, rgb,
 };
 use hermes_core::UpdateChannel;
 
@@ -81,7 +81,11 @@ pub fn render(app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Hermes
                                 .justify_center()
                                 .size(px(56.))
                                 .rounded(px(14.))
-                                .bg(linear_gradient(135., linear_color_stop(rgb(0x6AA2FF), 0.), linear_color_stop(rgb(0x2F5FCB), 1.)))
+                                .bg(linear_gradient(
+                                    135.,
+                                    linear_color_stop(rgb(0x6AA2FF), 0.),
+                                    linear_color_stop(rgb(0x2F5FCB), 1.),
+                                ))
                                 .text_color(gpui_kit::white())
                                 .text_size(px(28.))
                                 .font_weight(FontWeight::BOLD)
@@ -93,11 +97,25 @@ pub fn render(app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Hermes
                                 .flex_col()
                                 .gap(px(2.))
                                 .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).child(t(cx, "app-title")))
-                                .child(div().text_color(c.muted).child(ta(cx, "settings-about-version", crate::args![("version", version.to_string())]))),
+                                .child(div().text_color(c.muted).child(ta(
+                                    cx,
+                                    "settings-about-version",
+                                    crate::args![("version", version.to_string())],
+                                ))),
                         ),
                 )
-                .child(setting_row(t(cx, "settings-about-license"), Some(t(cx, "settings-about-license-desc")), div().font_weight(FontWeight::SEMIBOLD).child("Apache-2.0"), &c))
-                .child(setting_row(t(cx, "settings-about-third-party"), Some(t(cx, "settings-about-third-party-desc")), div(), &c)),
+                .child(setting_row(
+                    t(cx, "settings-about-license"),
+                    Some(t(cx, "settings-about-license-desc")),
+                    div().font_weight(FontWeight::SEMIBOLD).child("Apache-2.0"),
+                    &c,
+                ))
+                .child(setting_row(
+                    t(cx, "settings-about-third-party"),
+                    Some(t(cx, "settings-about-third-party-desc")),
+                    div(),
+                    &c,
+                )),
         )
         .child(updates_section(app, cx))
         .child(section(t(cx, "settings-about-links"), None, &c).children(links))
@@ -120,8 +138,10 @@ fn notes_preview(notes: &str) -> String {
 }
 
 fn link_button(id: &'static str, label: SharedString, url: String, cx: &mut Context<HermesApp>) -> AnyElement {
-    activatable(button(id, ButtonKind::Ghost, Some(IconName::ExternalLink), label, true, cx), cx, move |_, _, cx| cx.open_url(&url))
-        .into_any_element()
+    activatable(button(id, ButtonKind::Ghost, Some(IconName::ExternalLink), label, true, cx), cx, move |_, _, cx| {
+        cx.open_url(&url)
+    })
+    .into_any_element()
 }
 
 fn checked_label(u: &Updates, cx: &App) -> Option<SharedString> {
@@ -147,19 +167,34 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
 
     let check_button = |cx: &mut Context<HermesApp>, label: SharedString| {
         let m = model.clone();
-        activatable(button("upd-check", ButtonKind::Secondary, Some(IconName::RefreshCw), label, true, cx), cx, move |_, _, cx| {
-            m.update(cx, |u, cx| u.check(cx));
-        })
+        activatable(
+            button("upd-check", ButtonKind::Secondary, Some(IconName::RefreshCw), label, true, cx),
+            cx,
+            move |_, _, cx| {
+                m.update(cx, |u, cx| u.check(cx));
+            },
+        )
         .into_any_element()
     };
     let busy = |label: SharedString, c: &Palette| {
-        div().flex().items_center().gap(px(8.)).text_color(c.muted).child(icon(IconName::LoaderCircle, 14., c.muted)).child(label).into_any_element()
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_color(c.muted)
+            .child(icon(IconName::LoaderCircle, 14., c.muted))
+            .child(label)
+            .into_any_element()
     };
 
     let mut notes: Option<(String, Option<String>)> = None;
     let (title, desc, control): (SharedString, Option<SharedString>, AnyElement) = match &status {
-        UpdateStatus::Idle => (t(cx, "settings-updates-idle"), checked.clone(), check_button(cx, t(cx, "settings-updates-check"))),
-        UpdateStatus::Checking => (t(cx, "settings-updates-checking"), checked.clone(), busy(t(cx, "settings-updates-checking-short"), &c)),
+        UpdateStatus::Idle => {
+            (t(cx, "settings-updates-idle"), checked.clone(), check_button(cx, t(cx, "settings-updates-check")))
+        }
+        UpdateStatus::Checking => {
+            (t(cx, "settings-updates-checking"), checked.clone(), busy(t(cx, "settings-updates-checking-short"), &c))
+        }
         UpdateStatus::UpToDate { latest } => (
             t(cx, "settings-updates-up-to-date"),
             Some(ta(cx, "settings-updates-latest", crate::args![("version", latest.clone())])).or(checked.clone()),
@@ -174,12 +209,28 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
             let version = info.version.to_string();
             let control = if can_download {
                 let m = model.clone();
-                activatable(button("upd-download", ButtonKind::Primary, Some(IconName::Download), t(cx, "settings-updates-download"), true, cx), cx, move |_, _, cx| {
-                    m.update(cx, |u, cx| u.download(cx));
-                })
+                activatable(
+                    button(
+                        "upd-download",
+                        ButtonKind::Primary,
+                        Some(IconName::Download),
+                        t(cx, "settings-updates-download"),
+                        true,
+                        cx,
+                    ),
+                    cx,
+                    move |_, _, cx| {
+                        m.update(cx, |u, cx| u.download(cx));
+                    },
+                )
                 .into_any_element()
             } else {
-                link_button("upd-manual", t(cx, "settings-updates-download-manually"), info.notes_url.clone().unwrap_or_else(|| RELEASES_URL.to_owned()), cx)
+                link_button(
+                    "upd-manual",
+                    t(cx, "settings-updates-download-manually"),
+                    info.notes_url.clone().unwrap_or_else(|| RELEASES_URL.to_owned()),
+                    cx,
+                )
             };
             let desc = if can_download { None } else { Some(t(cx, "settings-updates-manual-desc")) };
             (ta(cx, "settings-updates-available", crate::args![("version", version)]), desc, control)
@@ -188,9 +239,13 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
             notes = Some((info.notes.clone(), info.notes_url.clone()));
             let fraction = if *total > 0 { *done as f32 / *total as f32 } else { 0. };
             let m = model.clone();
-            let cancel = activatable(button("upd-cancel", ButtonKind::Ghost, Some(IconName::X), t(cx, "settings-updates-cancel"), true, cx), cx, move |_, _, cx| {
-                m.update(cx, |u, cx| u.cancel_download(cx));
-            });
+            let cancel = activatable(
+                button("upd-cancel", ButtonKind::Ghost, Some(IconName::X), t(cx, "settings-updates-cancel"), true, cx),
+                cx,
+                move |_, _, cx| {
+                    m.update(cx, |u, cx| u.cancel_download(cx));
+                },
+            );
             let progress = ta(
                 cx,
                 "settings-updates-progress",
@@ -200,28 +255,56 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().flex().flex_col().gap(px(4.)).child(progress_bar(fraction, 180., &c)).child(div().text_size(px(11.)).text_color(c.muted).child(progress)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(progress_bar(fraction, 180., &c))
+                        .child(div().text_size(px(11.)).text_color(c.muted).child(progress)),
+                )
                 .child(cancel)
                 .into_any_element();
             (ta(cx, "settings-updates-downloading", crate::args![("version", info.version.to_string())]), None, control)
         }
         UpdateStatus::Ready(staged) => {
             let control = if game_running {
-                button("upd-restart", ButtonKind::Secondary, Some(IconName::CircleArrowUp), t(cx, "settings-updates-restart"), true, cx)
-                    .opacity(0.5)
-                    .cursor_default()
-                    .into_any_element()
+                button(
+                    "upd-restart",
+                    ButtonKind::Secondary,
+                    Some(IconName::CircleArrowUp),
+                    t(cx, "settings-updates-restart"),
+                    true,
+                    cx,
+                )
+                .opacity(0.5)
+                .cursor_default()
+                .into_any_element()
             } else {
                 let m = model.clone();
-                activatable(button("upd-restart", ButtonKind::Primary, Some(IconName::CircleArrowUp), t(cx, "settings-updates-restart"), true, cx), cx, move |_, _, cx| {
-                    m.update(cx, |u, cx| u.restart_to_update(cx));
-                })
+                activatable(
+                    button(
+                        "upd-restart",
+                        ButtonKind::Primary,
+                        Some(IconName::CircleArrowUp),
+                        t(cx, "settings-updates-restart"),
+                        true,
+                        cx,
+                    ),
+                    cx,
+                    move |_, _, cx| {
+                        m.update(cx, |u, cx| u.restart_to_update(cx));
+                    },
+                )
                 .into_any_element()
             };
-            let desc = if game_running { t(cx, "settings-updates-close-game") } else { t(cx, "settings-updates-ready-desc") };
+            let desc =
+                if game_running { t(cx, "settings-updates-close-game") } else { t(cx, "settings-updates-ready-desc") };
             (ta(cx, "settings-updates-ready", crate::args![("version", staged.version.clone())]), Some(desc), control)
         }
-        UpdateStatus::Applying => (t(cx, "settings-updates-applying"), None, busy(t(cx, "settings-updates-applying-short"), &c)),
+        UpdateStatus::Applying => {
+            (t(cx, "settings-updates-applying"), None, busy(t(cx, "settings-updates-applying-short"), &c))
+        }
     };
 
     let channel_seg = {
@@ -250,28 +333,39 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
     } else {
         setting_row(t(cx, "settings-updates-idle"), None, div(), &c)
     };
-    section(t(cx, "settings-updates"), Some(ta(cx, "settings-updates-desc", crate::args![("version", updates::CURRENT_VERSION)])), &c)
-        .when(!enabled, |d| d.child(banner(Tone::Info, t(cx, "update-no-key"), None, &c)))
-        .when(enabled, |d| d.child(status_row))
-        .when_some(notes, |d, (text, url)| {
-            let text = notes_preview(&text);
-            let url = url.unwrap_or_else(|| RELEASES_URL.to_owned());
-            d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .p(px(12.))
-                    .rounded(px(8.))
-                    .bg(c.surface2)
-                    .border_1()
-                    .border_color(c.border)
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "settings-updates-notes")))
-                    .when(!text.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(c.muted).child(text)))
-                    .child(div().flex().child(link_button("upd-notes", t(cx, "settings-updates-notes-link"), url, cx))),
-            )
-        })
-        .child(setting_row(t(cx, "settings-updates-auto"), Some(t(cx, "settings-updates-auto-desc")), auto, &c))
-        .child(setting_row(t(cx, "settings-updates-channel"), Some(t(cx, "settings-updates-channel-desc")), channel_seg, &c))
-        .into_any_element()
+    section(
+        t(cx, "settings-updates"),
+        Some(ta(cx, "settings-updates-desc", crate::args![("version", updates::CURRENT_VERSION)])),
+        &c,
+    )
+    .when(!enabled, |d| d.child(banner(Tone::Info, t(cx, "update-no-key"), None, &c)))
+    .when(enabled, |d| d.child(status_row))
+    .when_some(notes, |d, (text, url)| {
+        let text = notes_preview(&text);
+        let url = url.unwrap_or_else(|| RELEASES_URL.to_owned());
+        d.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(12.))
+                .rounded(px(8.))
+                .bg(c.surface2)
+                .border_1()
+                .border_color(c.border)
+                .child(
+                    div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "settings-updates-notes")),
+                )
+                .when(!text.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(c.muted).child(text)))
+                .child(div().flex().child(link_button("upd-notes", t(cx, "settings-updates-notes-link"), url, cx))),
+        )
+    })
+    .child(setting_row(t(cx, "settings-updates-auto"), Some(t(cx, "settings-updates-auto-desc")), auto, &c))
+    .child(setting_row(
+        t(cx, "settings-updates-channel"),
+        Some(t(cx, "settings-updates-channel-desc")),
+        channel_seg,
+        &c,
+    ))
+    .into_any_element()
 }

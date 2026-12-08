@@ -159,7 +159,9 @@ pub fn process_icon(bytes: &[u8]) -> Result<Vec<u8>> {
         .into_dimensions()
         .map_err(|e| InstanceError::Image(e.to_string()))?;
     if w == 0 || h == 0 || w > MAX_ICON_DIMENSION || h > MAX_ICON_DIMENSION {
-        return Err(InstanceError::Image(format!("dimensions {w}x{h} exceed {MAX_ICON_DIMENSION}x{MAX_ICON_DIMENSION}")));
+        return Err(InstanceError::Image(format!(
+            "dimensions {w}x{h} exceed {MAX_ICON_DIMENSION}x{MAX_ICON_DIMENSION}"
+        )));
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
@@ -173,9 +175,7 @@ pub fn process_icon(bytes: &[u8]) -> Result<Vec<u8>> {
     let cropped = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
     let resized = cropped.resize_exact(ICON_SIZE, ICON_SIZE, FilterType::Lanczos3).to_rgba8();
     let mut out = Vec::new();
-    resized
-        .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
-        .map_err(|e| InstanceError::Image(e.to_string()))?;
+    resized.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(|e| InstanceError::Image(e.to_string()))?;
     Ok(out)
 }
 
@@ -219,7 +219,9 @@ mod tests {
     fn rejects_large_and_bad_images() {
         // 4097x1 grayscale: tiny file, but declared width exceeds the limit.
         let mut big = Vec::new();
-        image::GrayImage::new(MAX_ICON_DIMENSION + 1, 1).write_to(&mut Cursor::new(&mut big), ImageFormat::Png).unwrap();
+        image::GrayImage::new(MAX_ICON_DIMENSION + 1, 1)
+            .write_to(&mut Cursor::new(&mut big), ImageFormat::Png)
+            .unwrap();
         assert!(big.len() < MAX_ICON_FILE_BYTES);
         assert!(matches!(process_icon(&big), Err(InstanceError::Image(_))));
         assert!(matches!(process_icon(&vec![0u8; MAX_ICON_FILE_BYTES + 1]), Err(InstanceError::Image(_))));

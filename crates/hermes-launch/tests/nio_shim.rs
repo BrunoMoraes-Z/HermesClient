@@ -99,7 +99,10 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
     let mut failures = Vec::new();
     for java in &runtimes {
         for with_shim in [false, true] {
-            let rw = work.join(format!("rw-{}-{with_shim}", java.parent().unwrap().parent().unwrap().file_name().unwrap().to_string_lossy()));
+            let rw = work.join(format!(
+                "rw-{}-{with_shim}",
+                java.parent().unwrap().parent().unwrap().file_name().unwrap().to_string_lossy()
+            ));
             let _ = std::fs::remove_dir_all(&rw);
             std::fs::create_dir_all(&rw).unwrap();
             let mut jvm = vec![Arg::Plain(format!("-Djava.io.tmpdir={}", m(&rw).display()))];
@@ -136,7 +139,8 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
             let (mut so, mut se) = (Vec::new(), Vec::new());
             let (mut out, mut err) = (p.take_stdout().unwrap(), p.take_stderr().unwrap());
             let (_, _, status) = tokio::join!(out.read_to_end(&mut so), err.read_to_end(&mut se), p.wait());
-            let (stdout, stderr) = (String::from_utf8_lossy(&so).into_owned(), String::from_utf8_lossy(&se).into_owned());
+            let (stdout, stderr) =
+                (String::from_utf8_lossy(&so).into_owned(), String::from_utf8_lossy(&se).into_owned());
             let kv = parse(&stdout);
             let get = |k: &str| kv.get(k).map(String::as_str).unwrap_or("?");
             eprintln!(

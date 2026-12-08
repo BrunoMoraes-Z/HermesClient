@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hermes_core::{LogLevel, ProgressSink, Stage};
 use hermes_java::{
-    DiscoverOptions, RuntimeProvider, detect_installs, import_runtime, list_managed, read_import_manifest, verify_import,
+    DiscoverOptions, RuntimeProvider, detect_installs, import_runtime, list_managed, read_import_manifest,
+    verify_import,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -44,7 +45,8 @@ async fn imports_a_system_jdk() {
         Some(p) => PathBuf::from(p),
         None => {
             let installs =
-                detect_installs(&DiscoverOptions::from_env(java_dir.path()), &java_dir.path().join("detected.json")).await;
+                detect_installs(&DiscoverOptions::from_env(java_dir.path()), &java_dir.path().join("detected.json"))
+                    .await;
             for i in &installs {
                 eprintln!("found Java {} {} at {}", i.major, i.vendor, i.home.display());
             }
@@ -76,7 +78,8 @@ async fn imports_a_system_jdk() {
     // Listed as a managed runtime.
     assert!(list_managed(java_dir.path()).iter().any(|(d, m)| *d == rt.dir && m.provider == RuntimeProvider::Imported));
     // Re-importing replaces the previous copy atomically.
-    let again = import_runtime(java_dir.path(), &source, &hermes_core::NullProgress, &CancellationToken::new()).await.unwrap();
+    let again =
+        import_runtime(java_dir.path(), &source, &hermes_core::NullProgress, &CancellationToken::new()).await.unwrap();
     assert_eq!(again.dir, rt.dir);
     assert_eq!(list_managed(java_dir.path()).len(), 1);
 }

@@ -65,7 +65,8 @@ impl JavaPageState {
         let cache = java_dir.join("detected.json");
         let task = crate::rt::spawn(cx, async move {
             let installs = hermes_java::detect_installs(&opts, &cache).await;
-            let managed = tokio::task::spawn_blocking(move || hermes_java::list_managed(&java_dir)).await.unwrap_or_default();
+            let managed =
+                tokio::task::spawn_blocking(move || hermes_java::list_managed(&java_dir)).await.unwrap_or_default();
             (installs, managed)
         });
         cx.spawn(async move |this, cx| {
@@ -143,7 +144,9 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
     let installs: Load<Vec<JavaInstall>> = st.installs.clone();
 
     let list: AnyElement = match &installs {
-        Load::Ready(list) if list.is_empty() => banner(Tone::Warning, t(cx, "settings-java-none"), None, &c).into_any_element(),
+        Load::Ready(list) if list.is_empty() => {
+            banner(Tone::Warning, t(cx, "settings-java-none"), None, &c).into_any_element()
+        }
         Load::Ready(list) => {
             let i18n = cx.global::<I18n>();
             let rows: Vec<AnyElement> = list
@@ -172,12 +175,29 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                                         .flex()
                                         .items_center()
                                         .gap(px(8.))
-                                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Java {} ({})", j.major, j.version)))
-                                        .when(j.source == JavaSource::Managed, |d| d.child(pill(t(cx, "settings-java-managed-tag"), c.success, c.success_soft))),
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(format!("Java {} ({})", j.major, j.version)),
+                                        )
+                                        .when(j.source == JavaSource::Managed, |d| {
+                                            d.child(pill(t(cx, "settings-java-managed-tag"), c.success, c.success_soft))
+                                        }),
                                 )
-                                .child(div().text_size(px(12.)).text_color(c.muted).child(format!("{} · {} · {}", j.arch.slug(), j.vendor, src))),
+                                .child(div().text_size(px(12.)).text_color(c.muted).child(format!(
+                                    "{} · {} · {}",
+                                    j.arch.slug(),
+                                    j.vendor,
+                                    src
+                                ))),
                         )
-                        .child(div().max_w(px(320.)).truncate().text_color(c.subtle).child(mono(j.home.display().to_string(), cx)))
+                        .child(
+                            div()
+                                .max_w(px(320.))
+                                .truncate()
+                                .text_color(c.subtle)
+                                .child(mono(j.home.display().to_string(), cx)),
+                        )
                         .into_any_element()
                 })
                 .collect();
@@ -189,9 +209,20 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
     let count = installs.ready().map(|l| l.len()).unwrap_or(0);
     let detect_btn = {
         let s = state.clone();
-        activatable(button("java-detect", ButtonKind::Secondary, Some(IconName::ScanSearch), t(cx, "settings-java-detect"), true, cx), cx, move |_, _, cx| {
-            s.update(cx, |s, cx| s.detect(cx));
-        })
+        activatable(
+            button(
+                "java-detect",
+                ButtonKind::Secondary,
+                Some(IconName::ScanSearch),
+                t(cx, "settings-java-detect"),
+                true,
+                cx,
+            ),
+            cx,
+            move |_, _, cx| {
+                s.update(cx, |s, cx| s.detect(cx));
+            },
+        )
     };
     let managed_rows: Vec<AnyElement> = managed
         .iter()
@@ -233,9 +264,16 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         });
     });
     let apply_rec = activatable(
-        button("java-apply-rec", ButtonKind::Ghost, Some(IconName::Sparkles), t(cx, "settings-java-apply-recommended"), true, cx)
-            .border_1()
-            .border_color(gpui_kit::transparent_black()),
+        button(
+            "java-apply-rec",
+            ButtonKind::Ghost,
+            Some(IconName::Sparkles),
+            t(cx, "settings-java-apply-recommended"),
+            true,
+            cx,
+        )
+        .border_1()
+        .border_color(gpui_kit::transparent_black()),
         cx,
         move |_, _, cx| {
             AppModels::get(cx).settings.update(cx, |s, cx| {
@@ -274,11 +312,20 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         .gap(px(16.))
         .child(page_title(t(cx, "settings-java"), Some(t(cx, "settings-java-subtitle")), &c))
         .child(
-            section(t(cx, "settings-java-installs"), Some(ta(cx, "settings-java-installs-desc", crate::args![("count", count as i64)])), &c)
-                .child(list)
-                .child(div().flex().gap(px(8.)).child(detect_btn)),
+            section(
+                t(cx, "settings-java-installs"),
+                Some(ta(cx, "settings-java-installs-desc", crate::args![("count", count as i64)])),
+                &c,
+            )
+            .child(list)
+            .child(div().flex().gap(px(8.)).child(detect_btn)),
         )
-        .when(!managed_rows.is_empty(), |d| d.child(section(t(cx, "settings-java-managed"), Some(t(cx, "settings-java-managed-desc")), &c).children(managed_rows)))
+        .when(!managed_rows.is_empty(), |d| {
+            d.child(
+                section(t(cx, "settings-java-managed"), Some(t(cx, "settings-java-managed-desc")), &c)
+                    .children(managed_rows),
+            )
+        })
         .child(
             section(t(cx, "settings-java-memory"), Some(ram_text), &c)
                 .child(setting_row(t(cx, "settings-java-min"), Some(t(cx, "settings-java-min-desc")), min_step, &c))
@@ -294,13 +341,22 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                         .child(div().flex_1().child(ta(
                             cx,
                             "settings-java-recommended",
-                            crate::args![("min", mem_label(rec_min, cx).to_string()), ("max", mem_label(rec_max, cx).to_string())],
+                            crate::args![
+                                ("min", mem_label(rec_min, cx).to_string()),
+                                ("max", mem_label(rec_max, cx).to_string())
+                            ],
                         )))
                         .child(apply_rec),
                 )
                 .children(issue_msgs.into_iter().map(|m| banner(Tone::Warning, m, None, &c))),
         )
-        .child(section(t(cx, "settings-java-gc"), Some(t(cx, "settings-java-gc-desc")), &c).child(div().flex().gap(px(10.)).children(gc_cards)))
-        .child(section(t(cx, "settings-java-args"), Some(t(cx, "settings-java-args-desc")), &c).child(Input::new(&args_input)))
+        .child(
+            section(t(cx, "settings-java-gc"), Some(t(cx, "settings-java-gc-desc")), &c)
+                .child(div().flex().gap(px(10.)).children(gc_cards)),
+        )
+        .child(
+            section(t(cx, "settings-java-args"), Some(t(cx, "settings-java-args-desc")), &c)
+                .child(Input::new(&args_input)),
+        )
         .into_any_element()
 }

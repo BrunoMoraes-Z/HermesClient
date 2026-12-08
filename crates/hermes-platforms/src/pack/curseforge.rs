@@ -88,7 +88,10 @@ pub struct CurseForgePack {
     pub overrides: Vec<OverrideEntry>,
 }
 
-pub fn parse_curseforge_pack<R: Read + Seek>(reader: R, limits: PackLimits) -> Result<(CurseForgePack, SafeArchive<R>), PackError> {
+pub fn parse_curseforge_pack<R: Read + Seek>(
+    reader: R,
+    limits: PackLimits,
+) -> Result<(CurseForgePack, SafeArchive<R>), PackError> {
     let mut archive = SafeArchive::open(reader, limits)?;
     let pack = pack_from_archive(&mut archive)?;
     Ok((pack, archive))
@@ -125,12 +128,7 @@ impl CurseForgePack {
     pub fn plan(&self, files: &[ProjectVersion], projects: &[CfProject]) -> Result<PackPlan, PackError> {
         let m = &self.manifest;
         let mut warnings = Vec::new();
-        let loader = m
-            .minecraft
-            .mod_loaders
-            .iter()
-            .find(|l| l.primary)
-            .or_else(|| m.minecraft.mod_loaders.first());
+        let loader = m.minecraft.mod_loaders.iter().find(|l| l.primary).or_else(|| m.minecraft.mod_loaders.first());
         let (loader, loader_version) = match loader {
             None => (LoaderKind::Vanilla, None),
             Some(l) => match parse_loader_id(&l.id) {
@@ -147,11 +145,19 @@ impl CurseForgePack {
             let fid = mf.file_id.to_string();
             let pid = mf.project_id.to_string();
             let Some(version) = files_by_id.get(fid.as_str()) else {
-                warnings.push(Message::new("platforms-pack-warn-file-not-found").arg("project", pid.as_str()).arg("file", fid.as_str()));
+                warnings.push(
+                    Message::new("platforms-pack-warn-file-not-found")
+                        .arg("project", pid.as_str())
+                        .arg("file", fid.as_str()),
+                );
                 continue;
             };
             if version.project_id != pid {
-                warnings.push(Message::new("platforms-pack-warn-file-project-mismatch").arg("project", pid.as_str()).arg("file", fid.as_str()));
+                warnings.push(
+                    Message::new("platforms-pack-warn-file-project-mismatch")
+                        .arg("project", pid.as_str())
+                        .arg("file", fid.as_str()),
+                );
                 continue;
             }
             let project = projects_by_id.get(pid.as_str());

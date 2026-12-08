@@ -4,8 +4,7 @@ use hermes_core::LoaderKind;
 use hermes_net::{HttpClient, HttpClientConfig};
 use hermes_platforms::modrinth::{self, HashAlgorithm, ModrinthClient};
 use hermes_platforms::{
-    ContentProvider, FileHashes, Platform, ProjectType, ReleaseChannel, SearchQuery, SearchSort,
-    VersionFilter,
+    ContentProvider, FileHashes, Platform, ProjectType, ReleaseChannel, SearchQuery, SearchSort, VersionFilter,
 };
 use wiremock::matchers::{body_json, header_exists, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -47,7 +46,12 @@ fn loader_kind_to_facets() {
     );
 
     // Loader is ignored for resource packs/shaders.
-    let q = SearchQuery { project_type: ProjectType::Shader, loader: Some(LoaderKind::Fabric), client_side: false, ..SearchQuery::default() };
+    let q = SearchQuery {
+        project_type: ProjectType::Shader,
+        loader: Some(LoaderKind::Fabric),
+        client_side: false,
+        ..SearchQuery::default()
+    };
     assert_eq!(serde_json::to_string(&modrinth::search_facets(&q)).unwrap(), r#"[["project_type:shader"]]"#);
 }
 
@@ -58,7 +62,10 @@ async fn search_parses_hits_and_sends_facets() {
         .and(path("/v2/search"))
         .and(query_param("query", "sodium"))
         .and(query_param("index", "downloads"))
-        .and(query_param("facets", r#"[["project_type:mod"],["categories:fabric"],["client_side:required","client_side:optional"]]"#))
+        .and(query_param(
+            "facets",
+            r#"[["project_type:mod"],["categories:fabric"],["client_side:required","client_side:optional"]]"#,
+        ))
         .and(header_exists("user-agent"))
         .respond_with(json("search.json"))
         .expect(1)
@@ -98,7 +105,11 @@ async fn project_and_versions() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET")).and(path("/v2/project/missing")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/project/missing"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
     let c = client(&server).await;
 
     let p = c.project("sodium").await.unwrap();
@@ -140,7 +151,11 @@ async fn hash_lookups_and_update_check() {
         .respond_with(json("version_file.json"))
         .mount(&server)
         .await;
-    Mock::given(method("GET")).and(path("/v2/version_file/deadbeef")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version_file/deadbeef"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/v2/version_files"))
         .and(body_json(serde_json::json!({ "hashes": [hash], "algorithm": "sha512" })))
@@ -170,7 +185,12 @@ async fn hash_lookups_and_update_check() {
     assert_eq!(map[hash].project_id, "AANobbMI");
 
     let upd = c
-        .latest_versions_from_hashes(&[hash.to_string()], HashAlgorithm::Sha512, &[LoaderKind::Quilt], &["1.20.1".into()])
+        .latest_versions_from_hashes(
+            &[hash.to_string()],
+            HashAlgorithm::Sha512,
+            &[LoaderKind::Quilt],
+            &["1.20.1".into()],
+        )
         .await
         .unwrap();
     assert_eq!(upd[hash].version_number, "mc1.20.1-0.5.13-fabric");

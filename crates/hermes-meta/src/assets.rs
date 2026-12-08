@@ -19,11 +19,7 @@ pub const RESOURCES_BASE: &str = "https://resources.download.minecraft.net/";
 pub struct AssetIndex {
     /// Logical path → object.
     pub objects: BTreeMap<String, AssetObject>,
-    #[serde(
-        default,
-        rename = "virtual",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
+    #[serde(default, rename = "virtual", skip_serializing_if = "std::ops::Not::not")]
     pub is_virtual: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub map_to_resources: bool,
@@ -59,8 +55,7 @@ impl AssetObject {
 
 impl AssetIndex {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let index: Self =
-            serde_json::from_slice(bytes).map_err(|e| MetaError::json("asset index", e))?;
+        let index: Self = serde_json::from_slice(bytes).map_err(|e| MetaError::json("asset index", e))?;
         index.validate()?;
         Ok(index)
     }

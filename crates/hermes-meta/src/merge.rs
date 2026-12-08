@@ -20,9 +20,7 @@ use crate::version::{Arguments, Library, VersionJson};
 pub const MAX_INHERITANCE_DEPTH: usize = 8;
 
 fn library_key(lib: &Library) -> String {
-    MavenCoord::parse(&lib.name)
-        .map(|c| c.dedup_key())
-        .unwrap_or_else(|_| lib.name.clone())
+    MavenCoord::parse(&lib.name).map(|c| c.dedup_key()).unwrap_or_else(|_| lib.name.clone())
 }
 
 /// Merges a child on top of its parent. The result has the child's `id` and the parent's
@@ -30,12 +28,7 @@ fn library_key(lib: &Library) -> String {
 pub fn merge_inherited(parent: VersionJson, child: VersionJson) -> VersionJson {
     let child_keys: HashSet<String> = child.libraries.iter().map(library_key).collect();
     let mut libraries = child.libraries;
-    libraries.extend(
-        parent
-            .libraries
-            .into_iter()
-            .filter(|l| !child_keys.contains(&library_key(l))),
-    );
+    libraries.extend(parent.libraries.into_iter().filter(|l| !child_keys.contains(&library_key(l))));
 
     let arguments = match (parent.arguments, child.arguments) {
         (None, None) => None,
@@ -43,10 +36,7 @@ pub fn merge_inherited(parent: VersionJson, child: VersionJson) -> VersionJson {
         (Some(mut p), Some(c)) => {
             p.game.extend(c.game);
             p.jvm.extend(c.jvm);
-            Some(Arguments {
-                game: p.game,
-                jvm: p.jvm,
-            })
+            Some(Arguments { game: p.game, jvm: p.jvm })
         }
     };
 
@@ -55,10 +45,7 @@ pub fn merge_inherited(parent: VersionJson, child: VersionJson) -> VersionJson {
 
     // assets and assetIndex go together: if the child sets either, prefer the child's.
     let (asset_index, assets) = if child.asset_index.is_some() || child.assets.is_some() {
-        (
-            child.asset_index.or(parent.asset_index),
-            child.assets.or(parent.assets),
-        )
+        (child.asset_index.or(parent.asset_index), child.assets.or(parent.assets))
     } else {
         (parent.asset_index, parent.assets)
     };
@@ -78,9 +65,7 @@ pub fn merge_inherited(parent: VersionJson, child: VersionJson) -> VersionJson {
         logging: child.logging.or(parent.logging),
         release_time: child.release_time.or(parent.release_time),
         time: child.time.or(parent.time),
-        minimum_launcher_version: child
-            .minimum_launcher_version
-            .max(parent.minimum_launcher_version),
+        minimum_launcher_version: child.minimum_launcher_version.max(parent.minimum_launcher_version),
         compliance_level: child.compliance_level.or(parent.compliance_level),
         jar: child.jar.or(parent.jar),
     }
@@ -101,10 +86,7 @@ where
 }
 
 /// Next parent to fetch (or `None`), checking for cycles and depth.
-pub(crate) fn next_parent(
-    chain: &[VersionJson],
-    seen: &mut HashSet<String>,
-) -> Result<Option<String>> {
+pub(crate) fn next_parent(chain: &[VersionJson], seen: &mut HashSet<String>) -> Result<Option<String>> {
     let Some(last) = chain.last() else {
         return Ok(None);
     };

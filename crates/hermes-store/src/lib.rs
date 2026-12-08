@@ -29,11 +29,19 @@ use serde::de::DeserializeOwned;
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("I/O error at {path}: {source}")]
-    Io { path: PathBuf, #[source] source: std::io::Error },
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("invalid TOML in {path}: {message}")]
     Toml { path: PathBuf, message: String },
     #[error("invalid JSON in {path}: {source}")]
-    Json { path: PathBuf, #[source] source: serde_json::Error },
+    Json {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
     #[error("could not determine the user data directory")]
     NoHomeDir,
 }
@@ -145,7 +153,16 @@ impl DataDirs {
         for p in [&self.root, &self.config, &self.cache] {
             std::fs::create_dir_all(p).map_err(io_err(p))?;
         }
-        for p in [self.instances(), self.meta(), self.libraries(), self.assets(), self.versions(), self.java(), self.icons(), self.logs()] {
+        for p in [
+            self.instances(),
+            self.meta(),
+            self.libraries(),
+            self.assets(),
+            self.versions(),
+            self.java(),
+            self.icons(),
+            self.logs(),
+        ] {
             std::fs::create_dir_all(&p).map_err(io_err(&p))?;
         }
         Ok(())
@@ -170,7 +187,8 @@ pub fn read_toml<T: DeserializeOwned>(path: &Path) -> Result<T> {
 }
 
 pub fn write_toml<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let text = toml::to_string_pretty(value).map_err(|e| StoreError::Toml { path: path.to_owned(), message: e.to_string() })?;
+    let text = toml::to_string_pretty(value)
+        .map_err(|e| StoreError::Toml { path: path.to_owned(), message: e.to_string() })?;
     write_atomic(path, text.as_bytes())
 }
 
@@ -225,5 +243,16 @@ mod locale_tests {
         }
     }
 
-    const EMITTED: &[&str] = &["store-io-error", "store-invalid-file", "store-no-data-dir", "store-file-too-new", "store-migration-failed", "store-secret-keyring-unavailable", "store-secret-vault-lost", "store-secret-internal", "store-cas-integrity", "store-cas-missing"];
+    const EMITTED: &[&str] = &[
+        "store-io-error",
+        "store-invalid-file",
+        "store-no-data-dir",
+        "store-file-too-new",
+        "store-migration-failed",
+        "store-secret-keyring-unavailable",
+        "store-secret-vault-lost",
+        "store-secret-internal",
+        "store-cas-integrity",
+        "store-cas-missing",
+    ];
 }

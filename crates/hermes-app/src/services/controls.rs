@@ -40,7 +40,12 @@ pub fn load(instance_dir: &Path, game_dir: &Path, version: &str) -> Result<Contr
     let codec = opts.as_ref().and_then(OptionsFile::detect_codec).unwrap_or_else(|| KeyCodec::for_version(version));
     let mut rows: Vec<KeyRow> = keys::vanilla_keys_for(version)
         .into_iter()
-        .map(|d| KeyRow { id: d.id.to_owned(), category: Some(d.category), binding: d.default_binding(), default: Some(d.default_binding()) })
+        .map(|d| KeyRow {
+            id: d.id.to_owned(),
+            category: Some(d.category),
+            binding: d.default_binding(),
+            default: Some(d.default_binding()),
+        })
         .collect();
     if let Some(o) = &opts {
         for (action, b) in o.bindings(codec) {
@@ -69,8 +74,16 @@ pub fn load(instance_dir: &Path, game_dir: &Path, version: &str) -> Result<Contr
 
 /// Saves changed bindings: straight into `options.txt` when possible, else as pending changes
 /// (game running, or no valid `options.txt` yet). Returns `true` when written to `options.txt`.
-pub fn save(instance_dir: &Path, game_dir: &Path, changes: &[(String, Binding)], running: bool) -> Result<bool, InstanceError> {
-    if !running && let Some(mut opts) = OptionsFile::load(game_dir)? && opts.data_version().is_some() {
+pub fn save(
+    instance_dir: &Path,
+    game_dir: &Path,
+    changes: &[(String, Binding)],
+    running: bool,
+) -> Result<bool, InstanceError> {
+    if !running
+        && let Some(mut opts) = OptionsFile::load(game_dir)?
+        && opts.data_version().is_some()
+    {
         let codec = opts.detect_codec().unwrap_or(KeyCodec::Named);
         for (action, b) in changes {
             opts.set_binding(action, b, codec);
@@ -201,8 +214,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let game = d.path().join(".minecraft");
         std::fs::create_dir_all(&game).unwrap();
-        std::fs::write(game.join("options.txt"), "version:3955\nkey_key.forward:key.keyboard.up\nkey_key.cobblemon.menu:key.keyboard.q\n")
-            .unwrap();
+        std::fs::write(
+            game.join("options.txt"),
+            "version:3955\nkey_key.forward:key.keyboard.up\nkey_key.cobblemon.menu:key.keyboard.q\n",
+        )
+        .unwrap();
         let c = load(d.path(), &game, "1.21.1").unwrap();
         assert!(c.writable);
         let fwd = c.rows.iter().find(|r| r.id == "key.forward").unwrap();

@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hermes_core::launch::{Arg, LaunchPlan};
 use hermes_core::{Localize, Message, SandboxProfile};
 use hermes_instance::PlaytimeTracker;
 use hermes_instance::playtime::CHECKPOINT_INTERVAL;
-use hermes_core::launch::{Arg, LaunchPlan};
 use hermes_sandbox::{
     DriveMapping, GameProcess, ProcessOutput, Sandbox, SandboxEvent, SpawnOptions, SpawnReport, VirtualDrive,
     VirtualDriveGuard, map_any,
@@ -307,7 +307,8 @@ async fn preflight_system_java(
     major: u32,
 ) -> Result<()> {
     use tokio::io::AsyncReadExt;
-    let fail = |stage, detail: String| LaunchError::SystemJavaSandbox { path: home.to_path_buf(), major, stage, detail };
+    let fail =
+        |stage, detail: String| LaunchError::SystemJavaSandbox { path: home.to_path_buf(), major, stage, detail };
     let (pre, policy, opts) = (preflight_plan(plan), policy.clone(), opts.clone());
     let mut process = tokio::task::spawn_blocking(move || Sandbox::spawn(&pre, &policy, &opts))
         .await
@@ -357,7 +358,8 @@ pub async fn launch(mut prepared: PreparedLaunch, opts: LaunchOptions) -> Result
     if needs_java_drive && !opts.virtual_drive {
         return Err(LaunchError::JavaOutsideDataRoot { path: java.home.clone(), major: java.major });
     }
-    let drive = if drives_wanted && opts.virtual_drive { Some(VirtualDrive::acquire(&prepared.dirs.root)?) } else { None };
+    let drive =
+        if drives_wanted && opts.virtual_drive { Some(VirtualDrive::acquire(&prepared.dirs.root)?) } else { None };
     let java_drive = if needs_java_drive { Some(acquire_java_drive(&java.home, java.major)?) } else { None };
     let mut mappings: Vec<DriveMapping> = drive.iter().filter_map(|g| g.mapping().cloned()).collect();
     if let Some((_, alias)) = &java_drive {
@@ -439,7 +441,8 @@ pub async fn launch(mut prepared: PreparedLaunch, opts: LaunchOptions) -> Result
     let startup = opts.startup_window;
     tokio::spawn(async move {
         let tracker = PlaytimeTracker::start(&layout.dir);
-        let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + CHECKPOINT_INTERVAL, CHECKPOINT_INTERVAL);
+        let mut ticker =
+            tokio::time::interval_at(tokio::time::Instant::now() + CHECKPOINT_INTERVAL, CHECKPOINT_INTERVAL);
         let status = loop {
             tokio::select! {
                 s = process.wait() => break s,
@@ -526,7 +529,12 @@ mod tests {
     #[test]
     fn system_java_failure_offers_the_import() {
         let home = PathBuf::from("C:/Program Files/Java/jdk-25");
-        let e = LaunchError::SystemJavaSandbox { path: home.clone(), major: 25, stage: SystemJavaStage::Startup, detail: "x".into() };
+        let e = LaunchError::SystemJavaSandbox {
+            path: home.clone(),
+            major: 25,
+            stage: SystemJavaStage::Startup,
+            detail: "x".into(),
+        };
         assert_eq!(e.message().id, "launch-error-system-java-sandbox");
         let action = e.suggested_action().unwrap();
         assert_eq!(action, crate::LaunchAction::ImportJava { home, major: 25 });
@@ -552,7 +560,10 @@ mod tests {
             game_args: vec![Arg::plain("--accessToken"), Arg::Secret(hermes_core::SecretString::new("tok"))],
             cwd: PathBuf::from(r"Z:\instances\a\.minecraft"),
             env,
-            fs: FsGrants { read_only: vec![PathBuf::from(r"Z:\libraries")], read_write: vec![PathBuf::from(r"Z:\instances\a")] },
+            fs: FsGrants {
+                read_only: vec![PathBuf::from(r"Z:\libraries")],
+                read_write: vec![PathBuf::from(r"Z:\instances\a")],
+            },
             network: NetworkIntent::default(),
             log_format: LogFormat::Log4jXml,
         };
@@ -560,7 +571,14 @@ mod tests {
         // `java.exe` when it exists next to `javaw.exe` (not here: `Y:` is not mapped).
         assert_eq!(pre.java.parent(), plan.java.parent());
         let args: Vec<&str> = pre.jvm_args.iter().map(|a| a.expose()).collect();
-        assert_eq!(args, [r"-Djava.io.tmpdir=Z:\instances\a\tmp", r"-Duser.home=Z:\instances\a\home", "-XshowSettings:security:properties"]);
+        assert_eq!(
+            args,
+            [
+                r"-Djava.io.tmpdir=Z:\instances\a\tmp",
+                r"-Duser.home=Z:\instances\a\home",
+                "-XshowSettings:security:properties"
+            ]
+        );
         assert_eq!(pre.main_class, "-version");
         assert!(pre.game_args.is_empty(), "no access token in the preflight");
         assert!(!pre.env.contains_key("CLASSPATH"));

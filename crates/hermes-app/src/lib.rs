@@ -16,7 +16,8 @@ pub mod ui;
 
 use anyhow::Context as _;
 use gpui_kit::{
-    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point,
+    px, size,
 };
 
 use crate::app::HermesApp;
@@ -87,8 +88,7 @@ pub fn run() -> anyhow::Result<()> {
             app_id: Some("hermes-client".into()),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| HermesApp::new(window, cx)))
-            .detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| HermesApp::new(window, cx))).detach_and_log_err(cx);
         cx.activate(true);
     });
     Ok(())
@@ -154,7 +154,8 @@ mod tests {
 
     #[test]
     fn env_values_are_literal() {
-        let text = "# comment\nHERMES_CURSEFORGE_API_KEY=$2a$10$abc$def\nexport A = \"x y\" \nB='$HOME'\nbad line\n=x\nC=\n";
+        let text =
+            "# comment\nHERMES_CURSEFORGE_API_KEY=$2a$10$abc$def\nexport A = \"x y\" \nB='$HOME'\nbad line\n=x\nC=\n";
         assert_eq!(
             parse_env(text),
             vec![

@@ -310,7 +310,9 @@ impl VersionFile {
         match (&self.url, &self.manual) {
             (Some(url), _) => Ok(url),
             (None, Some(m)) => Err(crate::PlatformError::ManualDownload(Box::new(m.clone()))),
-            (None, None) => Err(crate::PlatformError::InvalidInput(format!("file {} has no download URL", self.filename))),
+            (None, None) => {
+                Err(crate::PlatformError::InvalidInput(format!("file {} has no download URL", self.filename)))
+            }
         }
     }
 }

@@ -51,9 +51,9 @@ pub fn create_or_derive(name: &str) -> Result<FreeSidGuard, SandboxError> {
         Ok(sid) => Ok(FreeSidGuard(sid)),
         Err(e) if e.code() == ERROR_ALREADY_EXISTS.to_hresult() => {
             // SAFETY: NUL-terminated name.
-            unsafe { DeriveAppContainerSidFromAppContainerName(pcwstr(&wname)) }
-                .map(FreeSidGuard)
-                .map_err(|e| fail(e.code().0 as u32, format!("DeriveAppContainerSidFromAppContainerName: {}", e.message())))
+            unsafe { DeriveAppContainerSidFromAppContainerName(pcwstr(&wname)) }.map(FreeSidGuard).map_err(|e| {
+                fail(e.code().0 as u32, format!("DeriveAppContainerSidFromAppContainerName: {}", e.message()))
+            })
         }
         Err(e) => Err(fail(e.code().0 as u32, format!("CreateAppContainerProfile: {}", e.message()))),
     }

@@ -43,7 +43,8 @@ pub fn progress_detail(p: &Progress, cx: &App) -> Option<String> {
         let mb = |b: u64| i18n.number(b as f64 / 1_048_576.0, 1);
         return Some(format!("{} / {} MB", mb(p.bytes_done), mb(total)));
     }
-    (p.items_total > 0).then(|| format!("{} / {}", i18n.number(p.items_done.into(), 0), i18n.number(p.items_total.into(), 0)))
+    (p.items_total > 0)
+        .then(|| format!("{} / {}", i18n.number(p.items_done.into(), 0), i18n.number(p.items_total.into(), 0)))
 }
 
 impl HermesApp {
@@ -81,12 +82,11 @@ impl HermesApp {
                             .border_b_1()
                             .border_color(c.border)
                             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(t(cx, "tasks-title")))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(c.muted)
-                                    .child(ta(cx, "tasks-active", crate::args![("count", active as i64)])),
-                            ),
+                            .child(div().text_size(px(12.)).text_color(c.muted).child(ta(
+                                cx,
+                                "tasks-active",
+                                crate::args![("count", active as i64)],
+                            ))),
                     )
                     .child(
                         div()
@@ -100,22 +100,15 @@ impl HermesApp {
                             .when(empty, |d| d.child(div().p(px(16.)).text_color(c.muted).child(t(cx, "tasks-empty")))),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .border_t_1()
-                            .border_color(c.border)
-                            .child(
-                                div()
-                                    .id("tasks-clear")
-                                    .text_size(px(12.))
-                                    .text_color(c.accent)
-                                    .cursor_pointer()
-                                    .child(t(cx, "tasks-clear-finished"))
-                                    .on_click(move |_, _, cx| jobs.update(cx, |m, cx| m.clear_finished(cx))),
-                            ),
+                        div().flex().items_center().px(px(14.)).py(px(10.)).border_t_1().border_color(c.border).child(
+                            div()
+                                .id("tasks-clear")
+                                .text_size(px(12.))
+                                .text_color(c.accent)
+                                .cursor_pointer()
+                                .child(t(cx, "tasks-clear-finished"))
+                                .on_click(move |_, _, cx| jobs.update(cx, |m, cx| m.clear_finished(cx))),
+                        ),
                     ),
             )
             .into_any_element()
@@ -139,7 +132,13 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
         JobState::Queued => (IconName::Clock, c.muted, t(cx, "tasks-queued"), None),
         JobState::Running { stage, progress } => {
             let mut d = stage_label(stage, cx).to_string();
-            if let Some(extra) = job.live.detail.as_ref().map(|m| cx.global::<I18n>().message(m)).or_else(|| progress_detail(progress, cx)) {
+            if let Some(extra) = job
+                .live
+                .detail
+                .as_ref()
+                .map(|m| cx.global::<I18n>().message(m))
+                .or_else(|| progress_detail(progress, cx))
+            {
                 d = format!("{d} · {extra}");
             }
             if let Some(f) = progress.fraction {
@@ -147,12 +146,17 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
             }
             (IconName::LoaderCircle, c.accent, d.into(), Some(progress.fraction.unwrap_or(0.)))
         }
-        JobState::Retrying { attempt, .. } => {
-            (IconName::RefreshCw, c.warning, ta(cx, "tasks-retrying", crate::args![("attempt", i64::from(*attempt))]), None)
-        }
+        JobState::Retrying { attempt, .. } => (
+            IconName::RefreshCw,
+            c.warning,
+            ta(cx, "tasks-retrying", crate::args![("attempt", i64::from(*attempt))]),
+            None,
+        ),
         JobState::Paused => (IconName::Pause, c.muted, t(cx, "tasks-paused"), None),
         JobState::Succeeded => (IconName::CircleCheck, c.success, t(cx, "tasks-done"), None),
-        JobState::Failed { error, .. } => (IconName::TriangleAlert, c.danger, cx.global::<I18n>().message(&error.message).into(), None),
+        JobState::Failed { error, .. } => {
+            (IconName::TriangleAlert, c.danger, cx.global::<I18n>().message(&error.message).into(), None)
+        }
         JobState::Cancelled => (IconName::CircleX, c.muted, t(cx, "tasks-cancelled"), None),
     };
     let failed = matches!(job.state, JobState::Failed { .. });
@@ -183,13 +187,18 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
                 .flex_1()
                 .min_w_0()
                 .gap(px(4.))
+                .child(div().truncate().font_weight(FontWeight::MEDIUM).child(if failed {
+                    ta(cx, "tasks-failed", crate::args![("title", title.to_string())])
+                } else {
+                    title
+                }))
                 .child(
                     div()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(if failed { ta(cx, "tasks-failed", crate::args![("title", title.to_string())]) } else { title }),
+                        .text_size(px(12.))
+                        .text_color(if failed { c.danger } else { c.muted })
+                        .line_clamp(2)
+                        .child(detail),
                 )
-                .child(div().text_size(px(12.)).text_color(if failed { c.danger } else { c.muted }).line_clamp(2).child(detail))
                 .when_some(action_buttons, |d, b| d.child(b))
                 .when_some(fraction, |d, f| d.child(progress_bar(f, 290., &c))),
         )
@@ -205,8 +214,14 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
                 })
                 .when(retryable, |d| {
                     d.child(
-                        icon_button(SharedString::from(format!("job-retry-{}", id.0)), IconName::RotateCcw, 26., false, cx)
-                            .on_click(move |_, _, cx| j2.update(cx, |m, cx| m.retry(id, cx))),
+                        icon_button(
+                            SharedString::from(format!("job-retry-{}", id.0)),
+                            IconName::RotateCcw,
+                            26.,
+                            false,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| j2.update(cx, |m, cx| m.retry(id, cx))),
                     )
                 })
                 .when_some(technical, |d, tech| {
@@ -217,8 +232,14 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
                 })
                 .when(!active, |d| {
                     d.child(
-                        icon_button(SharedString::from(format!("job-dismiss-{}", id.0)), IconName::Trash, 26., false, cx)
-                            .on_click(move |_, _, cx| j3.update(cx, |m, cx| m.dismiss(id, cx))),
+                        icon_button(
+                            SharedString::from(format!("job-dismiss-{}", id.0)),
+                            IconName::Trash,
+                            26.,
+                            false,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| j3.update(cx, |m, cx| m.dismiss(id, cx))),
                     )
                 }),
         )
@@ -237,7 +258,13 @@ struct JobView {
 
 impl JobView {
     fn of(j: &Job) -> Self {
-        Self { id: j.id, request: j.request.clone(), state: j.state.clone(), live: j.live.clone(), active: j.is_active() }
+        Self {
+            id: j.id,
+            request: j.request.clone(),
+            state: j.state.clone(),
+            live: j.live.clone(),
+            active: j.is_active(),
+        }
     }
 
     fn is_active(&self) -> bool {
@@ -316,7 +343,9 @@ pub fn render_toasts(cx: &mut Context<HermesApp>) -> Option<AnyElement> {
                         .min_w_0()
                         .gap(px(4.))
                         .child(div().line_clamp(3).child(text))
-                        .when(!below.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(2.)).ml(px(-8.)).children(below))),
+                        .when(!below.is_empty(), |d| {
+                            d.child(div().flex().flex_wrap().gap(px(2.)).ml(px(-8.)).children(below))
+                        }),
                 )
                 .children(inline)
                 .when_some(toast.detail.clone(), |d, tech| {
@@ -333,14 +362,6 @@ pub fn render_toasts(cx: &mut Context<HermesApp>) -> Option<AnyElement> {
         })
         .collect();
     Some(
-        div()
-            .absolute()
-            .bottom(px(20.))
-            .right(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(rows)
-            .into_any_element(),
+        div().absolute().bottom(px(20.)).right(px(20.)).flex().flex_col().gap(px(8.)).children(rows).into_any_element(),
     )
 }

@@ -23,7 +23,12 @@ use hermes_store::DataDirs;
 use tokio_util::sync::CancellationToken;
 
 const READY: &[&str] = &["Sound engine started", "OpenAL initialized"];
-const FATAL: &[&str] = &["error remapping game jars", "Exception in thread \"main\"", "Exception in thread \"Render thread\"", "Incompatible mods found"];
+const FATAL: &[&str] = &[
+    "error remapping game jars",
+    "Exception in thread \"main\"",
+    "Exception in thread \"Render thread\"",
+    "Incompatible mods found",
+];
 
 fn screenshot(pid: u32, name: &str) -> Option<PathBuf> {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/impl").join(format!("launch-{name}.png"));
@@ -70,7 +75,10 @@ Write-Output "OK $w x $hh"
 "#,
         out.display()
     );
-    let o = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().ok()?;
+    let o = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&o.stdout);
     eprintln!("[screenshot] {} {}", text.trim(), String::from_utf8_lossy(&o.stderr).trim());
     text.contains("OK").then_some(out)
@@ -105,15 +113,24 @@ async fn e2e_existing_instance() {
     };
     cfg.java.max_memory_mb = Some(4096);
     repo.save(&cfg).unwrap();
-    eprintln!("[e2e] {name}: {} (Minecraft {} {:?} {:?})", cfg.instance.name, cfg.game.version, cfg.loader.kind, cfg.loader.version);
+    eprintln!(
+        "[e2e] {name}: {} (Minecraft {} {:?} {:?})",
+        cfg.instance.name, cfg.game.version, cfg.loader.kind, cfg.loader.version
+    );
 
     let t0 = Instant::now();
     let progress: Arc<dyn ProgressSink> = Arc::new(NullProgress);
-    let prepared = prepare(&ctx, LaunchRequest::new(id.clone(), Credentials::offline("HermesE2E")), progress, &CancellationToken::new())
-        .await
-        .unwrap_or_else(|e| panic!("prepare failed: {e} ({e:?})"));
+    let prepared = prepare(
+        &ctx,
+        LaunchRequest::new(id.clone(), Credentials::offline("HermesE2E")),
+        progress,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("prepare failed: {e} ({e:?})"));
     eprintln!("[e2e] prepared in {:?}: java {}, warnings {:?}", t0.elapsed(), prepared.java.major, prepared.warnings);
-    let mut session = launch(prepared, LaunchOptions::default()).await.unwrap_or_else(|e| panic!("launch failed: {e} ({e:?})"));
+    let mut session =
+        launch(prepared, LaunchOptions::default()).await.unwrap_or_else(|e| panic!("launch failed: {e} ({e:?})"));
     let mut events = session.take_events().unwrap();
     let started = Instant::now();
     let mut ready = None;
@@ -157,5 +174,9 @@ async fn e2e_existing_instance() {
         session.kill().unwrap();
     }
     let info = session.wait().await;
-    assert!(ready.is_some(), "{name}: game did not reach the main menu; exit {exited:?}; errors {errors:#?}; log {}", info.log_file.display());
+    assert!(
+        ready.is_some(),
+        "{name}: game did not reach the main menu; exit {exited:?}; errors {errors:#?}; log {}",
+        info.log_file.display()
+    );
 }

@@ -128,7 +128,10 @@ pub fn load_pending(instance_dir: &Path) -> Vec<PendingFile> {
         tracing::warn!("{} is too large; ignored", path.display());
         return Vec::new();
     }
-    let doc: PendingDoc = match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
+    let doc: PendingDoc = match std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    {
         Ok(d) => d,
         Err(e) => {
             tracing::warn!("could not read {}: {e}", path.display());
@@ -266,7 +269,12 @@ pub fn resolve_with_file(instance_dir: &Path, file: &PendingFile, found: &Path) 
 
 /// "Locate file…": verifies `path` against the instance's pending files (preferring `preferred`)
 /// and places it. Returns the index of the resolved entry and its destination.
-pub fn locate(instance_dir: &Path, pending: &[PendingFile], preferred: usize, path: &Path) -> Result<(usize, PathBuf), ManualError> {
+pub fn locate(
+    instance_dir: &Path,
+    pending: &[PendingFile],
+    preferred: usize,
+    path: &Path,
+) -> Result<(usize, PathBuf), ManualError> {
     let name = display_name(path);
     let meta = std::fs::symlink_metadata(path).map_err(|_| ManualError::NotAFile(name.clone()))?;
     if !meta.file_type().is_file() {
@@ -411,7 +419,9 @@ pub fn classify(path: &Path) -> DroppedKind {
         return DroppedKind::Unknown;
     }
     let Ok(file) = File::open(path) else { return DroppedKind::Unsafe };
-    let Ok(archive) = SafeArchive::open(BufReader::new(file), PackLimits::default()) else { return DroppedKind::Unsafe };
+    let Ok(archive) = SafeArchive::open(BufReader::new(file), PackLimits::default()) else {
+        return DroppedKind::Unsafe;
+    };
     if archive.detect_format().is_ok() {
         return DroppedKind::Modpack;
     }
@@ -421,9 +431,16 @@ pub fn classify(path: &Path) -> DroppedKind {
     if names.iter().any(|n| n.ends_with("instance.cfg") || n.ends_with("mmc-pack.json")) {
         return DroppedKind::Modpack;
     }
-    if ["fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml", "mcmod.info", "litemod.json"]
-        .iter()
-        .any(|n| has(n))
+    if [
+        "fabric.mod.json",
+        "quilt.mod.json",
+        "META-INF/mods.toml",
+        "META-INF/neoforge.mods.toml",
+        "mcmod.info",
+        "litemod.json",
+    ]
+    .iter()
+    .any(|n| has(n))
     {
         return DroppedKind::Content(ContentKind::Mod);
     }
@@ -713,7 +730,10 @@ mod tests {
             handle_dropped(d.path(), &[], &other),
             DropOutcome::Added { kind: ContentKind::Mod, file_name: "sodium.jar".into() }
         );
-        assert_eq!(handle_dropped(d.path(), &[], &other), DropOutcome::AlreadyPresent { file_name: "sodium.jar".into() });
+        assert_eq!(
+            handle_dropped(d.path(), &[], &other),
+            DropOutcome::AlreadyPresent { file_name: "sodium.jar".into() }
+        );
         std::fs::write(&other, b"sodium v2").unwrap();
         assert!(matches!(handle_dropped(d.path(), &[], &other), DropOutcome::Rejected { .. }), "never overwrites");
 
@@ -725,7 +745,10 @@ mod tests {
         );
         let bad = src.path().join("bad.zip");
         zip(&bad, &[("pack.mcmeta", b"{}"), ("assets/x/run.exe", b"MZ...")]);
-        assert!(matches!(handle_dropped(d.path(), &[], &bad), DropOutcome::Rejected { .. }), "scanner blocks executables");
+        assert!(
+            matches!(handle_dropped(d.path(), &[], &bad), DropOutcome::Rejected { .. }),
+            "scanner blocks executables"
+        );
         assert!(!d.path().join(".minecraft/resourcepacks/bad.zip").exists());
         let mr = src.path().join("pack.mrpack");
         std::fs::write(&mr, b"x").unwrap();

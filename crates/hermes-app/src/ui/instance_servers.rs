@@ -5,16 +5,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, img, px,
 };
-use hermes_core::sandbox::NetworkPolicy;
 use hermes_core::SandboxPolicy;
+use hermes_core::sandbox::NetworkPolicy;
 use hermes_instance::{ServerEntry, ServerList, TexturePolicy};
 
 use crate::app::{HermesApp, InstanceTab, Route, click};
@@ -135,7 +135,13 @@ impl ServersState {
         cx.notify();
     }
 
-    fn open_editor(&mut self, index: Option<usize>, auto_join: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_editor(
+        &mut self,
+        index: Option<usize>,
+        auto_join: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (name, address, textures) = match index.and_then(|i| self.servers.get(i)) {
             Some(s) => (s.name.clone(), s.address.clone(), s.textures),
             None => (String::new(), String::new(), TexturePolicy::Prompt),
@@ -158,7 +164,9 @@ impl ServersState {
 
     /// Applies a change to the list and saves `servers.dat` (refused while the game runs).
     fn commit(&mut self, inst: &InstanceVm, f: impl FnOnce(&mut ServerList), cx: &mut Context<Self>) {
-        let (Some(list), Some(dir), Some(game)) = (self.list.as_mut(), inst.dir.clone(), inst.game_dir()) else { return };
+        let (Some(list), Some(dir), Some(game)) = (self.list.as_mut(), inst.dir.clone(), inst.game_dir()) else {
+            return;
+        };
         f(list);
         self.servers = list.servers.iter().map(ServerVm::from_entry).collect();
         svc::cache_servers(&self.instance_id, &self.servers, cx);
@@ -191,7 +199,14 @@ pub struct ServerDragPreview(SharedString);
 impl Render for ServerDragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        div().px(px(12.)).py(px(6.)).rounded(px(8.)).bg(c.surface2).border_1().border_color(c.accent).child(self.0.clone())
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .bg(c.surface2)
+            .border_1()
+            .border_color(c.accent)
+            .child(self.0.clone())
     }
 }
 
@@ -219,7 +234,12 @@ fn server_icon(icon_png: Option<&Arc<Vec<u8>>>, size: f32, cx: &App) -> AnyEleme
 }
 
 impl HermesApp {
-    pub fn render_servers_tab(&mut self, inst: &InstanceVm, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_servers_tab(
+        &mut self,
+        inst: &InstanceVm,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let st = self.screen::<ServersState>(cx, |cx| cx.new(|_| ServersState::new()));
         st.update(cx, |s, cx| s.ensure(inst, cx));
@@ -231,7 +251,17 @@ impl HermesApp {
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         for (i, s) in servers.iter().enumerate() {
-            rows.push(self.render_server_row(inst, &st, i, s, ping.get(&s.address), selected == Some(i), auto_join.as_deref(), locked, cx));
+            rows.push(self.render_server_row(
+                inst,
+                &st,
+                i,
+                s,
+                ping.get(&s.address),
+                selected == Some(i),
+                auto_join.as_deref(),
+                locked,
+                cx,
+            ));
         }
         if loaded && servers.is_empty() {
             rows.push(div().p(px(20.)).text_color(c.muted).child(t(cx, "servers-empty")).into_any_element());
@@ -265,11 +295,26 @@ impl HermesApp {
                     .child(div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "servers-synced")))
                     .child(div().flex_1())
                     .child(
-                        button("servers-refresh", ButtonKind::Ghost, Some(IconName::RefreshCw), t(cx, "servers-refresh"), false, cx)
-                            .on_click(move |_, _, cx| st_refresh.update(cx, |s, cx| s.refresh_status(cx))),
+                        button(
+                            "servers-refresh",
+                            ButtonKind::Ghost,
+                            Some(IconName::RefreshCw),
+                            t(cx, "servers-refresh"),
+                            false,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| st_refresh.update(cx, |s, cx| s.refresh_status(cx))),
                     )
                     .child(
-                        button("servers-add", ButtonKind::Primary, Some(IconName::Plus), t(cx, "servers-add"), false, cx).when(!locked, |b| {
+                        button(
+                            "servers-add",
+                            ButtonKind::Primary,
+                            Some(IconName::Plus),
+                            t(cx, "servers-add"),
+                            false,
+                            cx,
+                        )
+                        .when(!locked, |b| {
                             b.on_click(cx.listener(move |_, _, window, cx| {
                                 st_add.update(cx, |s, cx| s.open_editor(None, auto_for_add.as_deref(), window, cx))
                             }))
@@ -365,23 +410,32 @@ impl HermesApp {
             .border_1()
             .border_color(if selected { c.accent } else { c.border })
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _, window, cx| st_sel.update(cx, |s, cx| s.open_editor(Some(i), auto.as_deref(), window, cx))))
+            .on_click(cx.listener(move |_, _, window, cx| {
+                st_sel.update(cx, |s, cx| s.open_editor(Some(i), auto.as_deref(), window, cx))
+            }))
             .drag_over::<DraggedServer>(move |st, _, _, _| st.border_color(c.accent))
             .on_drop(move |d: &DraggedServer, _, cx| {
                 let from = d.index;
                 if from != i {
-                    st_drop.update(cx, |s, cx| s.commit(&inst_drop, |l| {
-                        l.move_item(from, i);
-                    }, cx));
+                    st_drop.update(cx, |s, cx| {
+                        s.commit(
+                            &inst_drop,
+                            |l| {
+                                l.move_item(from, i);
+                            },
+                            cx,
+                        )
+                    });
                 }
             })
-            .child(
-                div()
-                    .id(("server-grip", i))
-                    .cursor_grab()
-                    .child(icon(IconName::GripVertical, 15., c.subtle))
-                    .when(!locked, |d| d.on_drag(DraggedServer { index: i, name: s.name.clone().into() }, |d, _, _, cx| cx.new(|_| ServerDragPreview(d.name.clone())))),
-            )
+            .child(div().id(("server-grip", i)).cursor_grab().child(icon(IconName::GripVertical, 15., c.subtle)).when(
+                !locked,
+                |d| {
+                    d.on_drag(DraggedServer { index: i, name: s.name.clone().into() }, |d, _, _, cx| {
+                        cx.new(|_| ServerDragPreview(d.name.clone()))
+                    })
+                },
+            ))
             .child(server_icon(icon_src.as_ref(), 36., cx))
             .child(
                 div()
@@ -398,40 +452,81 @@ impl HermesApp {
                             .min_w_0()
                             .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(s.name.clone()))
                             .child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(s.address.clone()))
-                            .when(is_auto, |d| d.child(crate::ui::widgets::tag(t(cx, "servers-auto-join-tag"), Some(IconName::LogIn), c.accent, c.accent_soft))),
+                            .when(is_auto, |d| {
+                                d.child(crate::ui::widgets::tag(
+                                    t(cx, "servers-auto-join-tag"),
+                                    Some(IconName::LogIn),
+                                    c.accent,
+                                    c.accent_soft,
+                                ))
+                            }),
                     )
-                    .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(if motd.is_empty() { "—".to_string() } else { motd })),
+                    .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(if motd.is_empty() {
+                        "—".to_string()
+                    } else {
+                        motd
+                    })),
             )
+            .child(div().flex().flex_col().items_end().gap(px(2.)).w(px(120.)).text_size(px(12.)).map(|d| {
+                if offline {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(c.danger)
+                            .child(icon(IconName::WifiOff, 13., c.danger))
+                            .child(t(cx, "servers-offline")),
+                    )
+                } else if pending {
+                    d.child(div().text_color(c.subtle).child(t(cx, "servers-pinging")))
+                } else {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(c.muted)
+                            .child(icon(IconName::Users, 13., c.muted))
+                            .child(players.unwrap_or_default()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(c.subtle)
+                            .child(icon(IconName::SignalHigh, 12., c.subtle))
+                            .child(latency.unwrap_or_default()),
+                    )
+                }
+            }))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(2.))
-                    .w(px(120.))
-                    .text_size(px(12.))
-                    .map(|d| {
-                        if offline {
-                            d.child(div().flex().items_center().gap(px(4.)).text_color(c.danger).child(icon(IconName::WifiOff, 13., c.danger)).child(t(cx, "servers-offline")))
-                        } else if pending {
-                            d.child(div().text_color(c.subtle).child(t(cx, "servers-pinging")))
-                        } else {
-                            d.child(div().flex().items_center().gap(px(4.)).text_color(c.muted).child(icon(IconName::Users, 13., c.muted)).child(players.unwrap_or_default()))
-                                .child(div().flex().items_center().gap(px(4.)).text_color(c.subtle).child(icon(IconName::SignalHigh, 12., c.subtle)).child(latency.unwrap_or_default()))
-                        }
-                    }),
-            )
-            .child(
-                button(("server-join", i), ButtonKind::Secondary, Some(IconName::LogIn), t(cx, "servers-join"), true, cx).on_click(move |_, _, cx| {
+                button(
+                    ("server-join", i),
+                    ButtonKind::Secondary,
+                    Some(IconName::LogIn),
+                    t(cx, "servers-join"),
+                    true,
+                    cx,
+                )
+                .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    let opts = crate::services::launch::LaunchOptions { server: Some(address.clone()), ..Default::default() };
+                    let opts =
+                        crate::services::launch::LaunchOptions { server: Some(address.clone()), ..Default::default() };
                     AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&iid, opts, cx));
                 }),
             )
             .into_any_element()
     }
 
-    fn render_server_editor(&self, inst: &InstanceVm, st: &Entity<ServersState>, locked: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_server_editor(
+        &self,
+        inst: &InstanceVm,
+        st: &Entity<ServersState>,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let (index, name_in, addr_in, textures, auto_join, error) = {
             let s = st.read(cx);
@@ -486,24 +581,27 @@ impl HermesApp {
                 div()
                     .flex()
                     .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(if index.is_some() { t(cx, "servers-edit") } else { t(cx, "servers-add") }),
-                    )
-                    .child(icon_button("server-editor-close", IconName::X, 26., false, cx).on_click(move |_, _, cx| {
-                        st_close.update(cx, |s, cx| {
-                            s.editor = None;
-                            cx.notify();
-                        })
-                    })),
+                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(if index.is_some() {
+                        t(cx, "servers-edit")
+                    } else {
+                        t(cx, "servers-add")
+                    }))
+                    .child(icon_button("server-editor-close", IconName::X, 26., false, cx).on_click(
+                        move |_, _, cx| {
+                            st_close.update(cx, |s, cx| {
+                                s.editor = None;
+                                cx.notify();
+                            })
+                        },
+                    )),
             )
             .when_some(ping, |d, (sv, p)| {
                 let detail = match &p {
-                    PingState::Online { version, protocol, .. } => {
-                        ta(cx, "servers-version-protocol", crate::args![("version", version.clone()), ("protocol", i64::from(*protocol))])
-                    }
+                    PingState::Online { version, protocol, .. } => ta(
+                        cx,
+                        "servers-version-protocol",
+                        crate::args![("version", version.clone()), ("protocol", i64::from(*protocol))],
+                    ),
                     PingState::Offline => t(cx, "servers-offline"),
                     PingState::Pending => t(cx, "servers-pinging"),
                 };
@@ -547,21 +645,27 @@ impl HermesApp {
                     .items_start()
                     .gap(px(10.))
                     .pt(px(4.))
-                    .child(Switch::new("server-auto-join").checked(auto_join).disabled(locked || inst.read_only).on_click(move |on, _, cx| {
-                        let on = *on;
-                        st_auto.update(cx, |s, cx| {
-                            if let Some(e) = s.editor.as_mut() {
-                                e.auto_join = on;
-                            }
-                            cx.notify();
-                        })
-                    }))
+                    .child(
+                        Switch::new("server-auto-join").checked(auto_join).disabled(locked || inst.read_only).on_click(
+                            move |on, _, cx| {
+                                let on = *on;
+                                st_auto.update(cx, |s, cx| {
+                                    if let Some(e) = s.editor.as_mut() {
+                                        e.auto_join = on;
+                                    }
+                                    cx.notify();
+                                })
+                            },
+                        ),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .child(div().font_weight(FontWeight::MEDIUM).child(t(cx, "servers-auto-join")))
-                            .child(div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "servers-auto-join-desc"))),
+                            .child(
+                                div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "servers-auto-join-desc")),
+                            ),
                     ),
             )
             .child(div().h(px(8.)))
@@ -570,23 +674,41 @@ impl HermesApp {
                     .flex()
                     .items_center()
                     .when(index.is_some() && !locked, |d| {
-                        d.child(button("server-remove", ButtonKind::Ghost, Some(IconName::Trash), t(cx, "batch-remove"), false, cx).on_click(
-                            move |_, _, cx| {
+                        d.child(
+                            button(
+                                "server-remove",
+                                ButtonKind::Ghost,
+                                Some(IconName::Trash),
+                                t(cx, "batch-remove"),
+                                false,
+                                cx,
+                            )
+                            .on_click(move |_, _, cx| {
                                 let Some(i) = index else { return };
                                 st_remove.update(cx, |s, cx| {
                                     s.editor = None;
-                                    s.commit(&inst_remove, |l| {
-                                        l.remove(i);
-                                    }, cx)
+                                    s.commit(
+                                        &inst_remove,
+                                        |l| {
+                                            l.remove(i);
+                                        },
+                                        cx,
+                                    )
                                 });
-                            },
-                        ))
+                            }),
+                        )
                     })
                     .child(div().flex_1())
                     .child(
-                        button("server-save", ButtonKind::Primary, Some(IconName::Check), t(cx, "action-save"), false, cx).when(can_save, |b| {
-                            b.on_click(move |_, _, cx| save_server(&st_save, &inst_save, cx))
-                        }),
+                        button(
+                            "server-save",
+                            ButtonKind::Primary,
+                            Some(IconName::Check),
+                            t(cx, "action-save"),
+                            false,
+                            cx,
+                        )
+                        .when(can_save, |b| b.on_click(move |_, _, cx| save_server(&st_save, &inst_save, cx))),
                     ),
             )
             .into_any_element()
@@ -595,7 +717,13 @@ impl HermesApp {
 
 fn save_server(st: &Entity<ServersState>, inst: &InstanceVm, cx: &mut App) {
     let Some((index, name, address, textures, auto)) = st.read(cx).editor.as_ref().map(|e| {
-        (e.index, e.name.read(cx).value().trim().to_string(), e.address.read(cx).value().trim().to_string(), e.textures, e.auto_join)
+        (
+            e.index,
+            e.name.read(cx).value().trim().to_string(),
+            e.address.read(cx).value().trim().to_string(),
+            e.textures,
+            e.auto_join,
+        )
     }) else {
         return;
     };
@@ -626,7 +754,13 @@ fn save_server(st: &Entity<ServersState>, inst: &InstanceVm, cx: &mut App) {
     });
     // Auto-join lives in instance.toml (`launch.auto_join_server`).
     let current = inst.config.as_ref().and_then(|c| c.launch.auto_join_server.clone());
-    let wanted = if auto { Some(addr2.clone()) } else if current.as_deref() == Some(addr2.as_str()) { None } else { current.clone() };
+    let wanted = if auto {
+        Some(addr2.clone())
+    } else if current.as_deref() == Some(addr2.as_str()) {
+        None
+    } else {
+        current.clone()
+    };
     if wanted != current {
         let id = inst.id.clone();
         AppModels::get(cx).instances.update(cx, |l, cx| l.edit_config(&id, |c| c.launch.auto_join_server = wanted, cx));

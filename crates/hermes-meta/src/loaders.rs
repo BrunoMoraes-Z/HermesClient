@@ -36,13 +36,7 @@ pub struct LoaderVersion {
 
 impl LoaderVersion {
     fn simple(version: String, stable: bool) -> Self {
-        Self {
-            maven_version: version.clone(),
-            version,
-            stable,
-            recommended: false,
-            latest: false,
-        }
+        Self { maven_version: version.clone(), version, stable, recommended: false, latest: false }
     }
 }
 
@@ -64,15 +58,11 @@ struct LoaderInfo {
 
 /// `GET meta.fabricmc.net/v2/versions/loader/{game}` — already newest first.
 pub fn parse_fabric_loaders(bytes: &[u8]) -> Result<Vec<LoaderVersion>> {
-    let entries: Vec<LoaderEntry> =
-        serde_json::from_slice(bytes).map_err(json_err("Fabric loader list"))?;
+    let entries: Vec<LoaderEntry> = serde_json::from_slice(bytes).map_err(json_err("Fabric loader list"))?;
     Ok(entries
         .into_iter()
         .map(|e| {
-            let stable = e
-                .loader
-                .stable
-                .unwrap_or_else(|| !is_prerelease(&e.loader.version));
+            let stable = e.loader.stable.unwrap_or_else(|| !is_prerelease(&e.loader.version));
             LoaderVersion::simple(e.loader.version, stable)
         })
         .collect())
@@ -81,15 +71,11 @@ pub fn parse_fabric_loaders(bytes: &[u8]) -> Result<Vec<LoaderVersion>> {
 /// `GET meta.quiltmc.org/v3/versions/loader/{game}` — the API order is not reliable,
 /// so we sort by loader version (semver), newest first.
 pub fn parse_quilt_loaders(bytes: &[u8]) -> Result<Vec<LoaderVersion>> {
-    let entries: Vec<LoaderEntry> =
-        serde_json::from_slice(bytes).map_err(json_err("Quilt loader list"))?;
+    let entries: Vec<LoaderEntry> = serde_json::from_slice(bytes).map_err(json_err("Quilt loader list"))?;
     let mut out: Vec<LoaderVersion> = entries
         .into_iter()
         .map(|e| {
-            let stable = e
-                .loader
-                .stable
-                .unwrap_or_else(|| !is_prerelease(&e.loader.version));
+            let stable = e.loader.stable.unwrap_or_else(|| !is_prerelease(&e.loader.version));
             LoaderVersion::simple(e.loader.version, stable)
         })
         .collect();
@@ -113,11 +99,7 @@ pub fn parse_forge_versions(
     game: &str,
 ) -> Result<Vec<LoaderVersion>> {
     let promos = match promotions_json {
-        Some(bytes) => {
-            serde_json::from_slice::<Promotions>(bytes)
-                .map_err(json_err("Forge promotions"))?
-                .promos
-        }
+        Some(bytes) => serde_json::from_slice::<Promotions>(bytes).map_err(json_err("Forge promotions"))?.promos,
         None => BTreeMap::new(),
     };
     let recommended = promos.get(&format!("{game}-recommended"));
@@ -174,10 +156,7 @@ struct NeoForgeVersions {
 /// uses the `net.neoforged:forge` artifact, or any id outside these shapes).
 pub fn neoforge_prefix(game: &str) -> Option<String> {
     let parts: Vec<&str> = game.split('.').collect();
-    if !parts
-        .iter()
-        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    {
+    if !parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
         return None;
     }
     match parts.as_slice() {
@@ -196,8 +175,7 @@ pub fn parse_neoforge_versions(bytes: &[u8], game: &str) -> Result<Vec<LoaderVer
     let Some(prefix) = neoforge_prefix(game) else {
         return Ok(Vec::new());
     };
-    let list: NeoForgeVersions =
-        serde_json::from_slice(bytes).map_err(json_err("NeoForge versions"))?;
+    let list: NeoForgeVersions = serde_json::from_slice(bytes).map_err(json_err("NeoForge versions"))?;
     Ok(list
         .versions
         .into_iter()
@@ -222,13 +200,7 @@ pub fn parse_neoforge_legacy_versions(bytes: &[u8], game: &str) -> Result<Vec<Lo
         .filter_map(|full| {
             let v = full.strip_prefix(&prefix)?.to_owned();
             let stable = !is_prerelease(&v);
-            Some(LoaderVersion {
-                version: v,
-                maven_version: full,
-                stable,
-                recommended: false,
-                latest: false,
-            })
+            Some(LoaderVersion { version: v, maven_version: full, stable, recommended: false, latest: false })
         })
         .collect())
 }
@@ -244,13 +216,9 @@ pub fn parse_neoforge_legacy_versions(bytes: &[u8], game: &str) -> Result<Vec<Lo
 /// Old Forge versions with a branch suffix (`-1.7.10`) cannot be derived from the short form;
 /// pass [`LoaderVersion::maven_version`] for those.
 pub fn forge_like_maven_version(kind: LoaderKind, game: &str, loader: &str) -> String {
-    let prefixed = matches!(kind, LoaderKind::Forge)
-        || (kind == LoaderKind::NeoForge && neoforge_prefix(game).is_none());
-    if prefixed && !loader.starts_with(&format!("{game}-")) {
-        format!("{game}-{loader}")
-    } else {
-        loader.to_owned()
-    }
+    let prefixed =
+        matches!(kind, LoaderKind::Forge) || (kind == LoaderKind::NeoForge && neoforge_prefix(game).is_none());
+    if prefixed && !loader.starts_with(&format!("{game}-")) { format!("{game}-{loader}") } else { loader.to_owned() }
 }
 
 /// Where an installed Forge/NeoForge profile (a version JSON with `inheritsFrom`) is cached:
@@ -259,19 +227,12 @@ pub fn forge_like_maven_version(kind: LoaderKind, game: &str, loader: &str) -> S
 /// `meta_dir` is `DataDirs::meta()`. `loader` may be the short or the full Maven version (see
 /// [`forge_like_maven_version`]). Fails with [`MetaError::UnsafePath`] for ids that are not
 /// safe path components and with [`MetaError::Unsupported`] for other loader kinds.
-pub fn installed_profile_path(
-    meta_dir: &Path,
-    kind: LoaderKind,
-    game: &str,
-    loader: &str,
-) -> Result<PathBuf> {
+pub fn installed_profile_path(meta_dir: &Path, kind: LoaderKind, game: &str, loader: &str) -> Result<PathBuf> {
     let source = match kind {
         LoaderKind::Forge => "forge",
         LoaderKind::NeoForge => "neoforge",
         other => {
-            return Err(MetaError::Unsupported(format!(
-                "{other} has no installed profile"
-            )));
+            return Err(MetaError::Unsupported(format!("{other} has no installed profile")));
         }
     };
     let maven = forge_like_maven_version(kind, game, loader);
@@ -280,20 +241,12 @@ pub fn installed_profile_path(
             return Err(MetaError::UnsafePath(c.to_owned()));
         }
     }
-    Ok(meta_dir
-        .join(source)
-        .join("installed")
-        .join(game)
-        .join(format!("{maven}.json")))
+    Ok(meta_dir.join(source).join("installed").join(game).join(format!("{maven}.json")))
 }
 
 fn is_prerelease(v: &str) -> bool {
     let l = v.to_ascii_lowercase();
-    l.contains("beta")
-        || l.contains("alpha")
-        || l.contains("-rc")
-        || l.contains("pre")
-        || l.contains("snapshot")
+    l.contains("beta") || l.contains("alpha") || l.contains("-rc") || l.contains("pre") || l.contains("snapshot")
 }
 
 /// Compares **loader** versions semver-style (`0.20.0-beta.9` < `0.20.0` < `0.24.0`).
@@ -363,30 +316,15 @@ mod tests {
     #[test]
     fn forge_like_versions() {
         use LoaderKind::{Forge, NeoForge};
-        assert_eq!(
-            forge_like_maven_version(Forge, "1.20.1", "47.3.0"),
-            "1.20.1-47.3.0"
-        );
-        assert_eq!(
-            forge_like_maven_version(Forge, "1.20.1", "1.20.1-47.3.0"),
-            "1.20.1-47.3.0"
-        );
+        assert_eq!(forge_like_maven_version(Forge, "1.20.1", "47.3.0"), "1.20.1-47.3.0");
+        assert_eq!(forge_like_maven_version(Forge, "1.20.1", "1.20.1-47.3.0"), "1.20.1-47.3.0");
         assert_eq!(
             forge_like_maven_version(Forge, "1.7.10", "1.7.10-10.13.4.1614-1.7.10"),
             "1.7.10-10.13.4.1614-1.7.10"
         );
-        assert_eq!(
-            forge_like_maven_version(NeoForge, "1.20.1", "47.1.106"),
-            "1.20.1-47.1.106"
-        );
-        assert_eq!(
-            forge_like_maven_version(NeoForge, "1.21.1", "21.1.77"),
-            "21.1.77"
-        );
-        assert_eq!(
-            forge_like_maven_version(NeoForge, "26.1", "26.1.0.10-beta"),
-            "26.1.0.10-beta"
-        );
+        assert_eq!(forge_like_maven_version(NeoForge, "1.20.1", "47.1.106"), "1.20.1-47.1.106");
+        assert_eq!(forge_like_maven_version(NeoForge, "1.21.1", "21.1.77"), "21.1.77");
+        assert_eq!(forge_like_maven_version(NeoForge, "26.1", "26.1.0.10-beta"), "26.1.0.10-beta");
         let p = installed_profile_path(Path::new("m"), Forge, "1.20.1", "47.3.0").unwrap();
         assert_eq!(p, Path::new("m/forge/installed/1.20.1/1.20.1-47.3.0.json"));
         assert!(installed_profile_path(Path::new("m"), Forge, "..", "1").is_err());
@@ -396,21 +334,9 @@ mod tests {
 
     #[test]
     fn loader_semver() {
-        assert_eq!(
-            compare_loader_versions("0.20.0-beta.9", "0.20.0"),
-            Ordering::Less
-        );
-        assert_eq!(
-            compare_loader_versions("0.24.0", "0.20.2-beta.1"),
-            Ordering::Greater
-        );
-        assert_eq!(
-            compare_loader_versions("0.20.0-beta.10", "0.20.0-beta.9"),
-            Ordering::Greater
-        );
-        assert_eq!(
-            compare_loader_versions("0.16.10", "0.16.9"),
-            Ordering::Greater
-        );
+        assert_eq!(compare_loader_versions("0.20.0-beta.9", "0.20.0"), Ordering::Less);
+        assert_eq!(compare_loader_versions("0.24.0", "0.20.2-beta.1"), Ordering::Greater);
+        assert_eq!(compare_loader_versions("0.20.0-beta.10", "0.20.0-beta.9"), Ordering::Greater);
+        assert_eq!(compare_loader_versions("0.16.10", "0.16.9"), Ordering::Greater);
     }
 }

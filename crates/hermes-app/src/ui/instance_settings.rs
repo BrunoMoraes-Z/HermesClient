@@ -68,7 +68,12 @@ impl SettingsState {
         let ram = hermes_java::system_ram_mb();
         let max = ram.map(|r| r as f32).unwrap_or(32768.).max(4096.);
         let memory = cx.new(|_| {
-            SliderState::new().min(MEM_MIN_MB).max(max).step(256.).mapping(ValueMapping::Logarithmic).default_value(SliderValue::Range(1024., 4096.))
+            SliderState::new()
+                .min(MEM_MIN_MB)
+                .max(max)
+                .step(256.)
+                .mapping(ValueMapping::Logarithmic)
+                .default_value(SliderValue::Range(1024., 4096.))
         });
         let env_key = cx.new(|cx| InputState::new(window, cx));
         let env_value = cx.new(|cx| InputState::new(window, cx));
@@ -134,14 +139,21 @@ impl SettingsState {
         self.args.update(cx, |i, cx| i.set_value(args, window, cx));
         let global = cx.global::<crate::settings::AppSettings>().config.java.clone();
         let (min, max) = cfg
-            .map(|c| (c.java.min_memory_mb.unwrap_or(global.min_memory_mb), c.java.max_memory_mb.unwrap_or(global.max_memory_mb)))
+            .map(|c| {
+                (
+                    c.java.min_memory_mb.unwrap_or(global.min_memory_mb),
+                    c.java.max_memory_mb.unwrap_or(global.max_memory_mb),
+                )
+            })
             .unwrap_or((2048, 8192));
         self.memory.update(cx, |m, cx| m.set_value(SliderValue::Range(min as f32, max as f32), window, cx));
         // Mods count (recommendation) in the background.
         self.mod_count = None;
         if let Some(game) = inst.game_dir() {
             let task = crate::rt::spawn_blocking(cx, move || {
-                hermes_instance::content::list_content(&game, hermes_instance::content::ContentKind::Mod).map(|l| l.iter().filter(|m| m.enabled).count() as u32).unwrap_or(0)
+                hermes_instance::content::list_content(&game, hermes_instance::content::ContentKind::Mod)
+                    .map(|l| l.iter().filter(|m| m.enabled).count() as u32)
+                    .unwrap_or(0)
             });
             self.tasks.push(cx.spawn(async move |this, cx| {
                 if let Ok(n) = task.await {
@@ -214,7 +226,12 @@ impl SettingsState {
                 s.jvm_errors = match result {
                     Ok(Ok(issues)) => issues
                         .iter()
-                        .map(|i| (i.arg_index.unwrap_or(0) + 1, SharedString::from(cx.global::<I18n>().message(&i.message()))))
+                        .map(|i| {
+                            (
+                                i.arg_index.unwrap_or(0) + 1,
+                                SharedString::from(cx.global::<I18n>().message(&i.message())),
+                            )
+                        })
                         .collect(),
                     Ok(Err(e)) => vec![(0, cx.global::<I18n>().message(&e.message()).into())],
                     Err(_) => Vec::new(),
@@ -286,7 +303,13 @@ fn card_header(title: SharedString, desc: SharedString, right: Option<AnyElement
 }
 
 /// "Override global" switch.
-fn override_switch(id: &'static str, on: bool, disabled: bool, cx: &App, f: impl Fn(bool, &mut App) + 'static) -> AnyElement {
+fn override_switch(
+    id: &'static str,
+    on: bool,
+    disabled: bool,
+    cx: &App,
+    f: impl Fn(bool, &mut App) + 'static,
+) -> AnyElement {
     let c = colors(cx);
     div()
         .flex()
@@ -307,7 +330,12 @@ fn edit(id: &str, cx: &mut App, f: impl FnOnce(&mut InstanceConfig) + 'static) {
 }
 
 impl HermesApp {
-    pub fn render_instance_settings(&mut self, inst: &InstanceVm, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_instance_settings(
+        &mut self,
+        inst: &InstanceVm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let st = self.screen::<SettingsState>(cx, |cx| cx.new(|cx| SettingsState::new(window, cx)));
         st.update(cx, |s, cx| s.ensure(inst, window, cx));
@@ -374,7 +402,12 @@ impl HermesApp {
             .into_any_element()
     }
 
-    fn render_settings_general(&mut self, inst: &InstanceVm, st: &Entity<SettingsState>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_settings_general(
+        &mut self,
+        inst: &InstanceVm,
+        st: &Entity<SettingsState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let (name_in, notes_in) = {
             let s = st.read(cx);
@@ -422,7 +455,9 @@ impl HermesApp {
                                     .text_color(c.accent)
                                     .cursor_pointer()
                                     .child(t(cx, "instance-change-icon"))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Route::IconPicker { instance: iid_icon.clone() }, cx))),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.navigate(Route::IconPicker { instance: iid_icon.clone() }, cx)
+                                    })),
                             ),
                     )
                     .child(
@@ -437,15 +472,27 @@ impl HermesApp {
                                     .flex()
                                     .gap(px(8.))
                                     .child(div().flex_1().child(Input::new(&name_in).disabled(locked)))
-                                    .child(button("settings-rename", ButtonKind::Secondary, None, t(cx, "action-save"), false, cx).when(!locked, |b| {
-                                        b.on_click(move |_, _, cx| {
-                                            let name = name_for_save.read(cx).value().trim().to_string();
-                                            if !name.is_empty() {
-                                                let id = iid.clone();
-                                                AppModels::get(cx).instances.update(cx, |l, cx| l.rename(&id, name, cx));
-                                            }
-                                        })
-                                    })),
+                                    .child(
+                                        button(
+                                            "settings-rename",
+                                            ButtonKind::Secondary,
+                                            None,
+                                            t(cx, "action-save"),
+                                            false,
+                                            cx,
+                                        )
+                                        .when(!locked, |b| {
+                                            b.on_click(move |_, _, cx| {
+                                                let name = name_for_save.read(cx).value().trim().to_string();
+                                                if !name.is_empty() {
+                                                    let id = iid.clone();
+                                                    AppModels::get(cx)
+                                                        .instances
+                                                        .update(cx, |l, cx| l.rename(&id, name, cx));
+                                                }
+                                            })
+                                        }),
+                                    ),
                             )
                             .child(label(t(cx, "inst-settings-group")))
                             .child(
@@ -472,20 +519,39 @@ impl HermesApp {
                                                 for g in groups.iter() {
                                                     let gid = g.id.clone();
                                                     let iid = iid_group.clone();
-                                                    let label: SharedString =
-                                                        if g.id.is_empty() { t(cx, "library-ungrouped") } else { g.name.clone().into() };
-                                                    entries.push(MenuEntry::item(IconName::Folder, label, move |_, _, cx| {
-                                                        let target = (!gid.is_empty()).then(|| gid.clone());
-                                                        AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&iid, target, cx));
-                                                    }));
+                                                    let label: SharedString = if g.id.is_empty() {
+                                                        t(cx, "library-ungrouped")
+                                                    } else {
+                                                        g.name.clone().into()
+                                                    };
+                                                    entries.push(MenuEntry::item(
+                                                        IconName::Folder,
+                                                        label,
+                                                        move |_, _, cx| {
+                                                            let target = (!gid.is_empty()).then(|| gid.clone());
+                                                            AppModels::get(cx)
+                                                                .instances
+                                                                .update(cx, |l, cx| l.set_group(&iid, target, cx));
+                                                        },
+                                                    ));
                                                 }
                                                 if !groups.iter().any(|g| g.id.is_empty()) {
                                                     let iid = iid_group.clone();
-                                                    entries.push(MenuEntry::item(IconName::Folder, t(cx, "library-ungrouped"), move |_, _, cx| {
-                                                        AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&iid, None, cx));
-                                                    }));
+                                                    entries.push(MenuEntry::item(
+                                                        IconName::Folder,
+                                                        t(cx, "library-ungrouped"),
+                                                        move |_, _, cx| {
+                                                            AppModels::get(cx)
+                                                                .instances
+                                                                .update(cx, |l, cx| l.set_group(&iid, None, cx));
+                                                        },
+                                                    ));
                                                 }
-                                                this.open_menu(point(ev.position.x, ev.position.y + px(14.)), entries, cx);
+                                                this.open_menu(
+                                                    point(ev.position.x, ev.position.y + px(14.)),
+                                                    entries,
+                                                    cx,
+                                                );
                                             }),
                                         )
                                     }),
@@ -522,7 +588,12 @@ impl HermesApp {
             .into_any_element()
     }
 
-    fn render_settings_java(&mut self, inst: &InstanceVm, st: &Entity<SettingsState>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_settings_java(
+        &mut self,
+        inst: &InstanceVm,
+        st: &Entity<SettingsState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let global = cx.global::<crate::settings::AppSettings>().config.java.clone();
         let cfg = inst.config.as_deref().cloned();
@@ -591,7 +662,11 @@ impl HermesApp {
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(ta(cx, "java-managed-title", crate::args![("major", i64::from(required))])))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(ta(
+                                cx,
+                                "java-managed-title",
+                                crate::args![("major", i64::from(required))],
+                            )))
                             .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "java-managed-desc"))),
                     )
                     .when(!locked, |d| {
@@ -611,14 +686,17 @@ impl HermesApp {
             let compat = hermes_java::check_compatibility(required, j, &prefs);
             let is_rec = recommended.as_ref().is_some_and(|r| r.path == j.path);
             let badge: Option<AnyElement> = match &compat {
-                Compatibility::Blocked(issue) => Some(tag(i18n.message(&issue.message()), None, c.danger, c.danger_soft).into_any_element()),
+                Compatibility::Blocked(issue) => {
+                    Some(tag(i18n.message(&issue.message()), None, c.danger, c.danger_soft).into_any_element())
+                }
                 Compatibility::Warning(w) if !w.is_empty() => {
                     Some(tag(i18n.message(&w[0].message()), None, c.warning, c.warning_soft).into_any_element())
                 }
                 _ if is_rec => Some(tag(t(cx, "java-recommended"), None, c.success, c.success_soft).into_any_element()),
                 _ => None,
             };
-            let source: SharedString = j.sources().map(|s| i18n.message(&s.message())).collect::<Vec<_>>().join(", ").into();
+            let source: SharedString =
+                j.sources().map(|s| i18n.message(&s.message())).collect::<Vec<_>>().join(", ").into();
             let path = j.path.clone();
             let iid = inst.id.clone();
             let blocked = compat.is_blocked();
@@ -646,12 +724,28 @@ impl HermesApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", j.vendor, j.version)))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(format!("{} {}", j.vendor, j.version)),
+                                    )
                                     .when_some(badge, |d, b| d.child(b)),
                             )
-                            .child(div().text_size(px(12.)).text_color(c.muted).child(format!("{:?} · {source}", j.arch).to_lowercase())),
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(c.muted)
+                                    .child(format!("{:?} · {source}", j.arch).to_lowercase()),
+                            ),
                     )
-                    .child(div().max_w(px(320.)).truncate().text_size(px(12.)).text_color(c.subtle).child(j.home.display().to_string()))
+                    .child(
+                        div()
+                            .max_w(px(320.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(c.subtle)
+                            .child(j.home.display().to_string()),
+                    )
                     .when(!locked && !blocked, |d| {
                         d.cursor_pointer().on_click(move |_, _, cx| {
                             let p = path.clone();
@@ -689,7 +783,11 @@ impl HermesApp {
                 ta(
                     cx,
                     "java-install-desc",
-                    crate::args![("version", inst.mc_version.clone()), ("major", i64::from(required)), ("count", javas.len() as i64)],
+                    crate::args![
+                        ("version", inst.mc_version.clone()),
+                        ("major", i64::from(required)),
+                        ("count", javas.len() as i64)
+                    ],
                 ),
                 Some(java_switch),
                 &c,
@@ -701,13 +799,33 @@ impl HermesApp {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        button("java-detect", ButtonKind::Ghost, Some(IconName::ScanSearch), if detecting { t(cx, "java-detecting") } else { t(cx, "java-detect") }, false, cx)
-                            .on_click(move |_, _, cx| st_detect.update(cx, |s, cx| s.detect(true, cx))),
+                        button(
+                            "java-detect",
+                            ButtonKind::Ghost,
+                            Some(IconName::ScanSearch),
+                            if detecting { t(cx, "java-detecting") } else { t(cx, "java-detect") },
+                            false,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| st_detect.update(cx, |s, cx| s.detect(true, cx))),
                     )
                     .child(
-                        button("java-browse", ButtonKind::Ghost, Some(IconName::FolderSearch), t(cx, "java-browse"), false, cx).when(!locked, |b| {
+                        button(
+                            "java-browse",
+                            ButtonKind::Ghost,
+                            Some(IconName::FolderSearch),
+                            t(cx, "java-browse"),
+                            false,
+                            cx,
+                        )
+                        .when(!locked, |b| {
                             b.on_click(cx.listener(move |_, _, _, cx| {
-                                let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+                                let rx = cx.prompt_for_paths(PathPromptOptions {
+                                    files: true,
+                                    directories: false,
+                                    multiple: false,
+                                    prompt: None,
+                                });
                                 let iid = iid_browse.clone();
                                 cx.spawn(async move |_, cx| {
                                     if let Ok(Ok(Some(paths))) = rx.await
@@ -765,7 +883,12 @@ impl HermesApp {
             })
             .collect();
         let mem_card = card(&c)
-            .child(card_header(t(cx, "memory-title"), ta(cx, "memory-desc", crate::args![("ram", ram_text)]), Some(mem_switch), &c))
+            .child(card_header(
+                t(cx, "memory-title"),
+                ta(cx, "memory-desc", crate::args![("ram", ram_text)]),
+                Some(mem_switch),
+                &c,
+            ))
             .child(
                 div()
                     .flex()
@@ -782,7 +905,11 @@ impl HermesApp {
                                     .flex_col()
                                     .gap(px(4.))
                                     .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "memory-min")))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} MB", i18n.number(min as f64, 0)))),
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(format!("{} MB", i18n.number(min as f64, 0))),
+                                    ),
                             )
                             .child(
                                 div()
@@ -790,7 +917,11 @@ impl HermesApp {
                                     .flex_col()
                                     .gap(px(4.))
                                     .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "memory-max")))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} MB", i18n.number(max as f64, 0)))),
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(format!("{} MB", i18n.number(max as f64, 0))),
+                                    ),
                             ),
                     ),
             )
@@ -806,12 +937,28 @@ impl HermesApp {
                     .child(div().flex_1().child(ta(
                         cx,
                         "memory-recommendation",
-                        crate::args![("mods", i64::from(mods.unwrap_or(0))), ("min", gb(rec_min as u64)), ("max", gb(rec_max as u64))],
+                        crate::args![
+                            ("mods", i64::from(mods.unwrap_or(0))),
+                            ("min", gb(rec_min as u64)),
+                            ("max", gb(rec_max as u64))
+                        ],
                     )))
                     .child(
-                        button("memory-apply-rec", ButtonKind::Ghost, None, t(cx, "memory-apply-recommendation"), true, cx).when(!locked, |b| {
+                        button(
+                            "memory-apply-rec",
+                            ButtonKind::Ghost,
+                            None,
+                            t(cx, "memory-apply-recommendation"),
+                            true,
+                            cx,
+                        )
+                        .when(!locked, |b| {
                             b.on_click(cx.listener(move |_, _, window, cx| {
-                                st_rec.update(cx, |s, cx| s.memory.update(cx, |m, cx| m.set_value(SliderValue::Range(rec_min as f32, rec_max as f32), window, cx)));
+                                st_rec.update(cx, |s, cx| {
+                                    s.memory.update(cx, |m, cx| {
+                                        m.set_value(SliderValue::Range(rec_min as f32, rec_max as f32), window, cx)
+                                    })
+                                });
                                 edit(&iid_rec, cx, move |c| {
                                     c.java.min_memory_mb = Some(rec_min);
                                     c.java.max_memory_mb = Some(rec_max);
@@ -854,9 +1001,18 @@ impl HermesApp {
                     .border_1()
                     .border_color(if active { c.accent } else { c.border })
                     .when(active, |d| d.bg(c.accent_soft))
-                    .child(div().flex().items_center().gap(px(8.)).child(radio_dot(active, &c)).child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, title))))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(radio_dot(active, &c))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, title))),
+                    )
                     .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(t(cx, desc)))
-                    .when(!locked && override_gc, |d| d.cursor_pointer().on_click(move |_, _, cx| edit(&iid, cx, move |c| c.java.gc = Some(p))))
+                    .when(!locked && override_gc, |d| {
+                        d.cursor_pointer().on_click(move |_, _, cx| edit(&iid, cx, move |c| c.java.gc = Some(p)))
+                    })
                     .into_any_element()
             })
             .collect();
@@ -865,7 +1021,9 @@ impl HermesApp {
             .map(|j| hermes_java::gc_flags_for(gc, j, max).notes)
             .unwrap_or_default()
             .iter()
-            .map(|n| div().text_size(px(12.)).text_color(c.warning).child(i18n.message(&n.message())).into_any_element())
+            .map(|n| {
+                div().text_size(px(12.)).text_color(c.warning).child(i18n.message(&n.message())).into_any_element()
+            })
             .collect();
         let gc_card = card(&c)
             .child(card_header(t(cx, "gc-title"), t(cx, "gc-desc"), Some(gc_switch), &c))
@@ -885,7 +1043,8 @@ impl HermesApp {
             }
         }
         for conflict in hermes_java::find_conflicts(&args, true, gc != GcPreset::Custom) {
-            let line = args.iter().position(|a| conflict.args.contains(a)).and_then(|i| lines.get(i).copied()).unwrap_or(0);
+            let line =
+                args.iter().position(|a| conflict.args.contains(a)).and_then(|i| lines.get(i).copied()).unwrap_or(0);
             arg_errors.push((line, i18n.message(&conflict.message()).into()));
         }
         for (idx, msg) in &jvm_errors {
@@ -914,52 +1073,65 @@ impl HermesApp {
             _ => recommended.as_ref().map(|j| j.path.clone()),
         };
         let st_check = st.clone();
-        let env: Vec<(String, String)> = cfg.as_ref().map(|c| c.launch.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
-        let env_rows: Vec<AnyElement> = env
-            .iter()
-            .enumerate()
-            .map(|(i, (k, v))| {
-                let iid = inst.id.clone();
-                let key = k.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(36.))
-                    .px(px(12.))
-                    .rounded(px(8.))
-                    .bg(c.rail)
-                    .border_1()
-                    .border_color(c.border)
-                    .child(div().w(px(260.)).truncate().child(k.clone()))
-                    .child(div().text_color(c.subtle).child("="))
-                    .child(div().flex_1().truncate().child(v.clone()))
-                    .when(!locked, |d| {
-                        d.child(crate::ui::widgets::icon_button(("env-remove", i), IconName::X, 24., false, cx).on_click(move |_, _, cx| {
-                            let key = key.clone();
-                            edit(&iid, cx, move |c| {
-                                c.launch.env.remove(&key);
-                            })
-                        }))
-                    })
-                    .into_any_element()
-            })
-            .collect();
+        let env: Vec<(String, String)> = cfg
+            .as_ref()
+            .map(|c| c.launch.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        let env_rows: Vec<AnyElement> =
+            env.iter()
+                .enumerate()
+                .map(|(i, (k, v))| {
+                    let iid = inst.id.clone();
+                    let key = k.clone();
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .h(px(36.))
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .bg(c.rail)
+                        .border_1()
+                        .border_color(c.border)
+                        .child(div().w(px(260.)).truncate().child(k.clone()))
+                        .child(div().text_color(c.subtle).child("="))
+                        .child(div().flex_1().truncate().child(v.clone()))
+                        .when(!locked, |d| {
+                            d.child(
+                                crate::ui::widgets::icon_button(("env-remove", i), IconName::X, 24., false, cx)
+                                    .on_click(move |_, _, cx| {
+                                        let key = key.clone();
+                                        edit(&iid, cx, move |c| {
+                                            c.launch.env.remove(&key);
+                                        })
+                                    }),
+                            )
+                        })
+                        .into_any_element()
+                })
+                .collect();
         let iid_env = inst.id.clone();
         let (ek, ev) = (env_key.clone(), env_value.clone());
         let global_args = global.extra_jvm_args.join(" ");
         let args_card = card(&c)
             .child(card_header(t(cx, "args-title"), t(cx, "args-desc"), None, &c))
             .when(!global_args.is_empty(), |d| {
-                d.child(div().text_size(px(12.)).text_color(c.subtle).child(ta(cx, "args-global", crate::args![("args", global_args.clone())])))
+                d.child(div().text_size(px(12.)).text_color(c.subtle).child(ta(
+                    cx,
+                    "args-global",
+                    crate::args![("args", global_args.clone())],
+                )))
             })
             .child(Textarea::new(&args_in).h(px(96.)).disabled(locked))
             .children(error_rows)
             .child(
                 div().flex().child(
-                    button("args-check", ButtonKind::Ghost, Some(IconName::ShieldCheck), t(cx, "args-check"), true, cx).when_some(check_java, |b, java| {
-                        b.on_click(move |_, _, cx| st_check.update(cx, |s, cx| s.validate_with_jvm(java.clone(), cx)))
-                    }),
+                    button("args-check", ButtonKind::Ghost, Some(IconName::ShieldCheck), t(cx, "args-check"), true, cx)
+                        .when_some(check_java, |b, java| {
+                            b.on_click(move |_, _, cx| {
+                                st_check.update(cx, |s, cx| s.validate_with_jvm(java.clone(), cx))
+                            })
+                        }),
                 ),
             )
             .child(div().pt(px(6.)).text_size(px(12.)).text_color(c.muted).child(t(cx, "env-title")))
@@ -973,27 +1145,41 @@ impl HermesApp {
                         .child(div().w(px(260.)).child(Input::new(&env_key)))
                         .child(div().text_color(c.subtle).child("="))
                         .child(div().flex_1().child(Input::new(&env_value)))
-                        .child(button("env-add", ButtonKind::Secondary, Some(IconName::Plus), t(cx, "env-add"), false, cx).on_click(cx.listener(
-                            move |_, _, window, cx| {
-                                let key = ek.read(cx).value().trim().to_string();
-                                let value = ev.read(cx).value().to_string();
-                                if key.is_empty() || key.contains(['=', '\0']) {
-                                    return;
-                                }
-                                ek.update(cx, |i, cx| i.set_value("", window, cx));
-                                ev.update(cx, |i, cx| i.set_value("", window, cx));
-                                edit(&iid_env, cx, move |c| {
-                                    c.launch.env.insert(key, value);
-                                })
-                            },
-                        ))),
+                        .child(
+                            button("env-add", ButtonKind::Secondary, Some(IconName::Plus), t(cx, "env-add"), false, cx)
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    let key = ek.read(cx).value().trim().to_string();
+                                    let value = ev.read(cx).value().to_string();
+                                    if key.is_empty() || key.contains(['=', '\0']) {
+                                        return;
+                                    }
+                                    ek.update(cx, |i, cx| i.set_value("", window, cx));
+                                    ev.update(cx, |i, cx| i.set_value("", window, cx));
+                                    edit(&iid_env, cx, move |c| {
+                                        c.launch.env.insert(key, value);
+                                    })
+                                })),
+                        ),
                 )
             });
 
-        div().flex().flex_col().gap(px(14.)).child(java_card).child(mem_card).child(gc_card).child(args_card).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(java_card)
+            .child(mem_card)
+            .child(gc_card)
+            .child(args_card)
+            .into_any_element()
     }
 
-    fn render_settings_sandbox(&mut self, inst: &InstanceVm, st: &Entity<SettingsState>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_settings_sandbox(
+        &mut self,
+        inst: &InstanceVm,
+        st: &Entity<SettingsState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let cfg = inst.config.as_deref().cloned();
         let sandbox = cfg.as_ref().map(|c| c.sandbox.clone()).unwrap_or_default();
@@ -1027,20 +1213,25 @@ impl HermesApp {
                         .flex()
                         .flex_col()
                         .flex_1()
-                        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(if profile == SandboxProfile::Off {
-                            t(cx, "sandbox-status-off")
-                        } else {
-                            t(cx, "sandbox-status-on")
-                        }))
-                        .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, if cfg!(windows) { "sandbox-tech-windows" } else { "sandbox-tech-unix" }))),
+                        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(
+                            if profile == SandboxProfile::Off {
+                                t(cx, "sandbox-status-off")
+                            } else {
+                                t(cx, "sandbox-status-on")
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(c.muted)
+                                .child(t(cx, if cfg!(windows) { "sandbox-tech-windows" } else { "sandbox-tech-unix" })),
+                        ),
                 ),
         );
 
         // Advisory (docs/02 §6.7): Minecraft2Shell on versions before 26.1 (to be confirmed by the feed).
-        let affected = matches!(
-            hermes_instance::keys::compare_versions(&inst.mc_version, "26.1"),
-            Some(std::cmp::Ordering::Less)
-        );
+        let affected =
+            matches!(hermes_instance::keys::compare_versions(&inst.mc_version, "26.1"), Some(std::cmp::Ordering::Less));
         let advisory = affected.then(|| {
             let inst2 = inst.clone();
             div()
@@ -1059,13 +1250,25 @@ impl HermesApp {
                         .flex()
                         .flex_col()
                         .flex_1()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(ta(cx, "advisory-title", crate::args![("version", inst.mc_version.clone())])))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(ta(
+                            cx,
+                            "advisory-title",
+                            crate::args![("version", inst.mc_version.clone())],
+                        )))
                         .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "advisory-body"))),
                 )
                 .when(!locked, |d| {
-                    d.child(button("advisory-disable-packs", ButtonKind::Secondary, None, t(cx, "advisory-action"), true, cx).on_click(move |_, _, cx| {
-                        disable_server_packs(&inst2, cx)
-                    }))
+                    d.child(
+                        button(
+                            "advisory-disable-packs",
+                            ButtonKind::Secondary,
+                            None,
+                            t(cx, "advisory-action"),
+                            true,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| disable_server_packs(&inst2, cx)),
+                    )
                 })
         });
 
@@ -1080,7 +1283,13 @@ impl HermesApp {
             .enumerate()
             .map(|(i, (p, glyph, title, desc))| {
                 let active = profile == p;
-                let fg = if p == SandboxProfile::Off { c.danger } else if p == SandboxProfile::Strict { c.success } else { c.accent };
+                let fg = if p == SandboxProfile::Off {
+                    c.danger
+                } else if p == SandboxProfile::Strict {
+                    c.success
+                } else {
+                    c.accent
+                };
                 let iid = inst.id.clone();
                 let st2 = st.clone();
                 div()
@@ -1139,21 +1348,33 @@ impl HermesApp {
                 .border_color(c.danger)
                 .child(icon(IconName::TriangleAlert, 16., c.danger))
                 .child(div().flex_1().text_size(px(12.)).child(t(cx, "sandbox-off-confirm")))
-                .child(button("sandbox-off-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), true, cx).on_click(move |_, _, cx| {
-                    st_cancel.update(cx, |s, cx| {
-                        s.off_confirm = false;
-                        cx.notify();
-                    })
-                }))
-                .child(button("sandbox-off-ok", ButtonKind::Secondary, Some(IconName::ShieldOff), t(cx, "sandbox-off-ok"), true, cx).on_click(
-                    move |_, _, cx| {
+                .child(
+                    button("sandbox-off-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), true, cx).on_click(
+                        move |_, _, cx| {
+                            st_cancel.update(cx, |s, cx| {
+                                s.off_confirm = false;
+                                cx.notify();
+                            })
+                        },
+                    ),
+                )
+                .child(
+                    button(
+                        "sandbox-off-ok",
+                        ButtonKind::Secondary,
+                        Some(IconName::ShieldOff),
+                        t(cx, "sandbox-off-ok"),
+                        true,
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| {
                         st_ok.update(cx, |s, cx| {
                             s.off_confirm = false;
                             cx.notify();
                         });
                         edit(&iid_off, cx, |c| c.sandbox.profile = SandboxProfile::Off);
-                    },
-                ))
+                    }),
+                )
         });
         let profile_card = card(&c)
             .child(card_header(t(cx, "sandbox-profile-title"), t(cx, "sandbox-profile-desc"), None, &c))
@@ -1184,15 +1405,43 @@ impl HermesApp {
             ),
             (IconName::Globe, "perm-network", "perm-network-desc", net_label, Some(PermKind::Network)),
             (IconName::Gpu, "perm-gpu", "perm-gpu-desc", (t(cx, "perm-allow"), c.muted), None),
-            (IconName::Mic, "perm-microphone", "perm-microphone-desc", perm_label(policy.microphone, cx), Some(PermKind::Microphone)),
-            (IconName::Package, "perm-server-packs", "perm-server-packs-desc", perm_label(policy.server_resource_packs, cx), Some(PermKind::ServerPacks)),
-            (IconName::Clipboard, "perm-clipboard", "perm-clipboard-desc", perm_label(policy.clipboard, cx), Some(PermKind::Clipboard)),
-            (IconName::ExternalLink, "perm-links", "perm-links-desc", perm_label(policy.open_links, cx), Some(PermKind::Links)),
+            (
+                IconName::Mic,
+                "perm-microphone",
+                "perm-microphone-desc",
+                perm_label(policy.microphone, cx),
+                Some(PermKind::Microphone),
+            ),
+            (
+                IconName::Package,
+                "perm-server-packs",
+                "perm-server-packs-desc",
+                perm_label(policy.server_resource_packs, cx),
+                Some(PermKind::ServerPacks),
+            ),
+            (
+                IconName::Clipboard,
+                "perm-clipboard",
+                "perm-clipboard-desc",
+                perm_label(policy.clipboard, cx),
+                Some(PermKind::Clipboard),
+            ),
+            (
+                IconName::ExternalLink,
+                "perm-links",
+                "perm-links-desc",
+                perm_label(policy.open_links, cx),
+                Some(PermKind::Links),
+            ),
             (
                 IconName::Cpu,
                 "perm-children",
                 "perm-children-desc",
-                if policy.allow_child_processes { (t(cx, "perm-allow"), c.danger) } else { (t(cx, "perm-deny"), c.success) },
+                if policy.allow_child_processes {
+                    (t(cx, "perm-allow"), c.danger)
+                } else {
+                    (t(cx, "perm-deny"), c.success)
+                },
                 None,
             ),
         ];
@@ -1210,7 +1459,16 @@ impl HermesApp {
                     .py(px(12.))
                     .border_b_1()
                     .border_color(c.border)
-                    .child(div().flex().items_center().justify_center().size(px(32.)).rounded(px(8.)).bg(c.surface2).child(icon(glyph, 15., c.muted)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(32.))
+                            .rounded(px(8.))
+                            .bg(c.surface2)
+                            .child(icon(glyph, 15., c.muted)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1234,21 +1492,29 @@ impl HermesApp {
                             .text_color(fg)
                             .child(value)
                             .when(editable, |d| {
-                                d.child(icon(IconName::ChevronDown, 13., fg)).cursor_pointer().hover(move |s| s.bg(c.surface2)).on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                        if let Some(k) = kind {
-                                            let entries = perm_menu(&iid, k, cx);
-                                            this.open_menu(point(ev.position.x - px(180.), ev.position.y + px(14.)), entries, cx);
-                                        }
-                                    }),
-                                )
+                                d.child(icon(IconName::ChevronDown, 13., fg))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(c.surface2))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                            if let Some(k) = kind {
+                                                let entries = perm_menu(&iid, k, cx);
+                                                this.open_menu(
+                                                    point(ev.position.x - px(180.), ev.position.y + px(14.)),
+                                                    entries,
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    )
                             }),
                     )
                     .into_any_element()
             })
             .collect();
-        let perms_card = card(&c).child(card_header(t(cx, "perm-title"), t(cx, "perm-desc"), None, &c)).children(perm_rows);
+        let perms_card =
+            card(&c).child(card_header(t(cx, "perm-title"), t(cx, "perm-desc"), None, &c)).children(perm_rows);
 
         // Extra folders.
         let mounts: Vec<AnyElement> = sandbox
@@ -1277,13 +1543,17 @@ impl HermesApp {
                     .child(div().flex_1().truncate().child(m.game_path.display().to_string()))
                     .child(div().text_size(px(12.)).text_color(c.muted).child(mode))
                     .when(!locked, |d| {
-                        d.child(crate::ui::widgets::icon_button(("mount-remove", i), IconName::X, 24., false, cx).on_click(move |_, _, cx| {
-                            edit(&iid, cx, move |c| {
-                                if i < c.sandbox.extra_mounts.len() {
-                                    c.sandbox.extra_mounts.remove(i);
-                                }
-                            })
-                        }))
+                        d.child(
+                            crate::ui::widgets::icon_button(("mount-remove", i), IconName::X, 24., false, cx).on_click(
+                                move |_, _, cx| {
+                                    edit(&iid, cx, move |c| {
+                                        if i < c.sandbox.extra_mounts.len() {
+                                            c.sandbox.extra_mounts.remove(i);
+                                        }
+                                    })
+                                },
+                            ),
+                        )
                     })
                     .into_any_element()
             })
@@ -1293,34 +1563,56 @@ impl HermesApp {
             .child(card_header(t(cx, "mounts-title"), t(cx, "mounts-desc"), None, &c))
             .children(mounts)
             .when(!locked && profile != SandboxProfile::Off, |d| {
-                d.child(div().flex().child(button("mount-add", ButtonKind::Ghost, Some(IconName::FolderPlus), t(cx, "mounts-add"), false, cx).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
-                        let iid = iid_mount.clone();
-                        cx.spawn(async move |_, cx| {
-                            if let Ok(Ok(Some(paths))) = rx.await
-                                && let Some(p) = paths.into_iter().next()
-                            {
-                                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "shared".into());
-                                cx.update(|cx| {
-                                    edit(&iid, cx, move |c| {
-                                        c.sandbox.extra_mounts.push(ExtraMount {
-                                            host_path: p,
-                                            game_path: std::path::PathBuf::from(format!("shared/{name}")),
-                                            mode: MountMode::ReadOnly,
+                d.child(
+                    div().flex().child(
+                        button(
+                            "mount-add",
+                            ButtonKind::Ghost,
+                            Some(IconName::FolderPlus),
+                            t(cx, "mounts-add"),
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let rx = cx.prompt_for_paths(PathPromptOptions {
+                                files: false,
+                                directories: true,
+                                multiple: false,
+                                prompt: None,
+                            });
+                            let iid = iid_mount.clone();
+                            cx.spawn(async move |_, cx| {
+                                if let Ok(Ok(Some(paths))) = rx.await
+                                    && let Some(p) = paths.into_iter().next()
+                                {
+                                    let name = p
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "shared".into());
+                                    cx.update(|cx| {
+                                        edit(&iid, cx, move |c| {
+                                            c.sandbox.extra_mounts.push(ExtraMount {
+                                                host_path: p,
+                                                game_path: std::path::PathBuf::from(format!("shared/{name}")),
+                                                mode: MountMode::ReadOnly,
+                                            })
                                         })
-                                    })
-                                });
-                            }
-                        })
-                        .detach();
-                    }),
-                )))
+                                    });
+                                }
+                            })
+                            .detach();
+                        })),
+                    ),
+                )
             });
 
         // Scanner.
         let sc = sandbox.scanner;
-        let scan_toggle = |id: &'static str, label: SharedString, on: bool, f: fn(&mut hermes_core::instance::ScannerSettings, bool), iid: String| {
+        let scan_toggle = |id: &'static str,
+                           label: SharedString,
+                           on: bool,
+                           f: fn(&mut hermes_core::instance::ScannerSettings, bool),
+                           iid: String| {
             div()
                 .flex()
                 .items_center()
@@ -1354,8 +1646,20 @@ impl HermesApp {
                 div()
                     .flex()
                     .gap(px(28.))
-                    .child(scan_toggle("scanner-block", t(cx, "scanner-block"), sc.block_on_critical, |s, v| s.block_on_critical = v, inst.id.clone()))
-                    .child(scan_toggle("scanner-quarantine", t(cx, "scanner-quarantine"), sc.quarantine, |s, v| s.quarantine = v, inst.id.clone())),
+                    .child(scan_toggle(
+                        "scanner-block",
+                        t(cx, "scanner-block"),
+                        sc.block_on_critical,
+                        |s, v| s.block_on_critical = v,
+                        inst.id.clone(),
+                    ))
+                    .child(scan_toggle(
+                        "scanner-quarantine",
+                        t(cx, "scanner-quarantine"),
+                        sc.quarantine,
+                        |s, v| s.quarantine = v,
+                        inst.id.clone(),
+                    )),
             );
 
         div()
@@ -1416,7 +1720,9 @@ fn perm_menu(instance_id: &str, kind: PermKind, cx: &mut Context<HermesApp>) -> 
         }
         return entries;
     }
-    for (perm, label) in [(Permission::Allow, "perm-allow"), (Permission::Ask, "perm-ask"), (Permission::Deny, "perm-deny")] {
+    for (perm, label) in
+        [(Permission::Allow, "perm-allow"), (Permission::Ask, "perm-ask"), (Permission::Deny, "perm-deny")]
+    {
         let id = id.clone();
         entries.push(MenuEntry::item(IconName::Check, t(cx, label), move |_, _, cx| {
             edit(&id, cx, move |c| {
@@ -1450,7 +1756,14 @@ fn disable_server_packs(inst: &InstanceVm, cx: &mut App) {
             let toasts = AppModels::get(cx).toasts;
             match result {
                 Ok(Ok(())) => {
-                    toasts.update(cx, |t, cx| t.push(crate::services::ToastKind::Success, Message::new("toast-server-packs-disabled"), None, cx));
+                    toasts.update(cx, |t, cx| {
+                        t.push(
+                            crate::services::ToastKind::Success,
+                            Message::new("toast-server-packs-disabled"),
+                            None,
+                            cx,
+                        )
+                    });
                 }
                 Ok(Err(e)) => {
                     let err = crate::services::user_error(&e);

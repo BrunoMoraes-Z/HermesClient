@@ -198,12 +198,10 @@ impl I18n {
     }
 
     fn format(&self, id: &str, args: Option<&FluentArgs>) -> String {
-        self.format_in(self.locale, id, args)
-            .or_else(|| self.format_in(Locale::EnUs, id, args))
-            .unwrap_or_else(|| {
-                tracing::debug!("i18n: missing message '{id}'");
-                id.to_string()
-            })
+        self.format_in(self.locale, id, args).or_else(|| self.format_in(Locale::EnUs, id, args)).unwrap_or_else(|| {
+            tracing::debug!("i18n: missing message '{id}'");
+            id.to_string()
+        })
     }
 
     /// Translates a message without arguments.

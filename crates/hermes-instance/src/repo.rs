@@ -213,9 +213,7 @@ impl InstanceRepo {
     fn name_taken(&self, name: &str, except: Option<&InstanceId>) -> Result<bool> {
         let lower = name.to_lowercase();
         Ok(self.list()?.iter().any(|i| match i {
-            ListedInstance::Ok(inst) => {
-                Some(&inst.id) != except && inst.config.instance.name.to_lowercase() == lower
-            }
+            ListedInstance::Ok(inst) => Some(&inst.id) != except && inst.config.instance.name.to_lowercase() == lower,
             ListedInstance::Broken { .. } => false,
         }))
     }
@@ -593,10 +591,7 @@ mod tests {
         let a = r.create(NewInstance::vanilla("Café World", "1.21.1")).unwrap();
         assert!(a.game_dir().is_dir());
         assert!(a.id.as_str().starts_with("cafe-world-"));
-        assert!(matches!(
-            r.create(NewInstance::vanilla("café world", "1.20.1")),
-            Err(InstanceError::DuplicateName(_))
-        ));
+        assert!(matches!(r.create(NewInstance::vanilla("café world", "1.20.1")), Err(InstanceError::DuplicateName(_))));
         let b = r.create(NewInstance::vanilla("Other", "1.20.1")).unwrap();
         // broken instance
         let bad = r.dirs().instances().join("quebrada-0000");
@@ -627,7 +622,9 @@ mod tests {
         assert!(dir.join("instance.toml.bak-v0").exists());
         assert_eq!(r.load(&id).unwrap().migrated_from, None);
 
-        let text = std::fs::read_to_string(dir.join(INSTANCE_FILE)).unwrap().replace("schema_version = 1", "schema_version = 99");
+        let text = std::fs::read_to_string(dir.join(INSTANCE_FILE))
+            .unwrap()
+            .replace("schema_version = 1", "schema_version = 99");
         std::fs::write(dir.join(INSTANCE_FILE), text).unwrap();
         let inst = r.load(&id).unwrap();
         assert!(inst.read_only);

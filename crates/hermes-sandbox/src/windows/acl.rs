@@ -198,9 +198,8 @@ pub fn ensure(
     access: GrantAccess,
     opts: &EnsureOpts,
 ) -> Result<Option<AclGrant>, SandboxError> {
-    let meta = std::fs::metadata(path).map_err(|e| {
-        acl_err(path, "metadata", e.raw_os_error().unwrap_or(0) as u32, e.to_string())
-    })?;
+    let meta = std::fs::metadata(path)
+        .map_err(|e| acl_err(path, "metadata", e.raw_os_error().unwrap_or(0) as u32, e.to_string()))?;
     let is_dir = meta.is_dir();
     let wpath = wide(path)?;
     let wanted = access_mask(access);
@@ -224,7 +223,11 @@ pub fn ensure(
         let ea = EXPLICIT_ACCESS_W {
             grfAccessPermissions: wanted,
             grfAccessMode: GRANT_ACCESS,
-            grfInheritance: if is_dir && inherits(access) { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE },
+            grfInheritance: if is_dir && inherits(access) {
+                SUB_CONTAINERS_AND_OBJECTS_INHERIT
+            } else {
+                NO_INHERITANCE
+            },
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: std::ptr::null_mut(),
                 MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -240,7 +243,15 @@ pub fn ensure(
         w32(path, "SetEntriesInAclW", r)?;
         // SAFETY: NUL-terminated path; valid `new_acl`.
         let r = unsafe {
-            SetNamedSecurityInfoW(pcwstr(&wpath), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new_acl), None)
+            SetNamedSecurityInfoW(
+                pcwstr(&wpath),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(new_acl),
+                None,
+            )
         };
         w32(path, "SetNamedSecurityInfoW(DACL)", r)?;
         changed = true;
@@ -266,7 +277,16 @@ fn has_low_label(path: &Path, wpath: &[u16], is_dir: bool) -> Result<bool, Sandb
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: LABEL_SECURITY_INFORMATION only needs READ_CONTROL.
     let r = unsafe {
-        GetNamedSecurityInfoW(pcwstr(wpath), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, None, None, None, Some(&mut sacl), &mut sd)
+        GetNamedSecurityInfoW(
+            pcwstr(wpath),
+            SE_FILE_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            Some(&mut sacl),
+            &mut sd,
+        )
     };
     let _guard = LocalMem(sd.0);
     w32(path, "GetNamedSecurityInfoW(LABEL)", r)?;
@@ -284,7 +304,9 @@ fn set_label(path: &Path, wpath: &[u16], sddl: &str) -> Result<(), SandboxError>
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: constant SDDL; `sd` freed by LocalMem.
     unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(pcwstr(&wsddl), SDDL_REVISION_1, &mut sd, None) }
-        .map_err(|e| acl_err(path, "ConvertStringSecurityDescriptorToSecurityDescriptorW", e.code().0 as u32, e.message()))?;
+        .map_err(|e| {
+            acl_err(path, "ConvertStringSecurityDescriptorToSecurityDescriptorW", e.code().0 as u32, e.message())
+        })?;
     let _guard = LocalMem(sd.0);
     let mut present = windows::core::BOOL(0);
     let mut defaulted = windows::core::BOOL(0);
@@ -329,7 +351,15 @@ pub fn revoke(grant: &AclGrant) -> Result<(), SandboxError> {
     w32(path, "SetEntriesInAclW(REVOKE)", r)?;
     // SAFETY: see `ensure`.
     let r = unsafe {
-        SetNamedSecurityInfoW(pcwstr(&wpath), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new_acl), None)
+        SetNamedSecurityInfoW(
+            pcwstr(&wpath),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(new_acl),
+            None,
+        )
     };
     w32(path, "SetNamedSecurityInfoW(DACL)", r)?;
     if grant.low_label {

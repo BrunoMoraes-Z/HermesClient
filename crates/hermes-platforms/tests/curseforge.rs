@@ -13,7 +13,8 @@ use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn json(name: &str) -> ResponseTemplate {
-    let body = std::fs::read_to_string(format!("{}/tests/fixtures/curseforge/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let body =
+        std::fs::read_to_string(format!("{}/tests/fixtures/curseforge/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     ResponseTemplate::new(200).set_body_raw(body, "application/json")
 }
 
@@ -42,7 +43,12 @@ fn loader_kind_to_mod_loader_type() {
     // modLoaderType is only sent together with gameVersion.
     let q = SearchQuery { loader: Some(LoaderKind::Fabric), ..SearchQuery::default() };
     assert!(!CurseForgeClient::search_params(&q).iter().any(|(k, _)| *k == "modLoaderType"));
-    let q = SearchQuery { loader: Some(LoaderKind::Fabric), game_version: Some("1.20.1".into()), limit: 500, ..SearchQuery::default() };
+    let q = SearchQuery {
+        loader: Some(LoaderKind::Fabric),
+        game_version: Some("1.20.1".into()),
+        limit: 500,
+        ..SearchQuery::default()
+    };
     let p = CurseForgeClient::search_params(&q);
     assert!(p.contains(&("modLoaderType", "4".into())));
     assert!(p.contains(&("pageSize", "50".into())));
@@ -56,12 +62,12 @@ async fn missing_key_disables_provider_with_friendly_error() {
     assert!(!ContentProvider::is_enabled(&c));
     let err = ContentProvider::search(&c, &SearchQuery::default()).await.unwrap_err();
     assert!(matches!(err, PlatformError::Disabled { platform: Platform::CurseForge, .. }));
-    assert_eq!(
-        err.message(),
-        Message::new("platforms-curseforge-key-missing").arg("env", curseforge::API_KEY_ENV)
-    );
+    assert_eq!(err.message(), Message::new("platforms-curseforge-key-missing").arg("env", curseforge::API_KEY_ENV));
     assert_eq!(err.to_user_error().title, Message::new("platforms-provider-disabled-title"));
-    assert!(!CurseForgeClient::new(HttpClient::new(HttpClientConfig::default()).unwrap(), CurseForgeConfig::with_key("  ")).is_enabled());
+    assert!(
+        !CurseForgeClient::new(HttpClient::new(HttpClientConfig::default()).unwrap(), CurseForgeConfig::with_key("  "))
+            .is_enabled()
+    );
 }
 
 #[tokio::test]

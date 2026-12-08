@@ -12,7 +12,9 @@ use hermes_instance::content::{ContentKind, ContentLock, ContentSource, LockEntr
 use hermes_net::{DownloadSpec, Downloader, HttpClient};
 use hermes_platforms::curseforge::CurseForgeClient;
 use hermes_platforms::modrinth::ModrinthClient;
-use hermes_platforms::{DependencyKind, ManualDownload, Platform, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter};
+use hermes_platforms::{
+    DependencyKind, ManualDownload, Platform, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::services::manual::PendingFile;
@@ -192,9 +194,9 @@ pub async fn resolve_curseforge_with_dependencies(
     kind: ContentKind,
     target: &InstallTarget,
 ) -> Result<Vec<ProjectVersion>, InstallError> {
-    let root_id: u64 = project_id
-        .parse()
-        .map_err(|_| InstallError::Platform(PlatformError::InvalidInput(format!("CurseForge ids are numeric: {project_id:?}"))))?;
+    let root_id: u64 = project_id.parse().map_err(|_| {
+        InstallError::Platform(PlatformError::InvalidInput(format!("CurseForge ids are numeric: {project_id:?}")))
+    })?;
     let installed = installed_curseforge_projects(&target.instance_dir);
     let filter = filter_for(kind, target);
     let mut out: Vec<ProjectVersion> = Vec::new();
@@ -363,11 +365,13 @@ pub async fn install_versions(
         let placed = tokio::task::spawn_blocking(move || {
             hermes_platforms::pack::find_manual_downloads(&manual_dirs, &pending)
                 .into_iter()
-                .filter_map(|f| match hermes_platforms::pack::place_manual_download(&game_dir, &pending[f.index], &f.path) {
-                    Ok(dest) => Some((f.index, dest)),
-                    Err(e) => {
-                        tracing::warn!("could not copy a manually downloaded file: {e}");
-                        None
+                .filter_map(|f| {
+                    match hermes_platforms::pack::place_manual_download(&game_dir, &pending[f.index], &f.path) {
+                        Ok(dest) => Some((f.index, dest)),
+                        Err(e) => {
+                            tracing::warn!("could not copy a manually downloaded file: {e}");
+                            None
+                        }
                     }
                 })
                 .collect::<Vec<_>>()
@@ -388,7 +392,8 @@ pub async fn install_versions(
             root_missing.iter().chain(manual.iter()).map(|m| PendingFile::new(m.clone(), None, true)).collect();
         if !record.is_empty() {
             let instance_dir = target.instance_dir.clone();
-            let saved = tokio::task::spawn_blocking(move || crate::services::manual::add_pending(&instance_dir, record)).await;
+            let saved =
+                tokio::task::spawn_blocking(move || crate::services::manual::add_pending(&instance_dir, record)).await;
             if let Ok(Err(e)) = saved {
                 tracing::warn!("could not record the pending manual downloads: {e}");
             }
@@ -516,9 +521,18 @@ mod tests {
         let dep = blocked_cf("20", "200", "dep-2.0.jar", b"dependency jar");
         let http = HttpClient::new(hermes_net::HttpClientConfig::default()).unwrap();
         let progress: Arc<dyn ProgressSink> = Arc::new(hermes_core::NullProgress);
-        let out = install_versions(http.clone(), 2, &[root.clone(), dep], ContentKind::Mod, &target, vec![downloads.clone()], progress.clone(), &CancellationToken::new())
-            .await
-            .unwrap();
+        let out = install_versions(
+            http.clone(),
+            2,
+            &[root.clone(), dep],
+            ContentKind::Mod,
+            &target,
+            vec![downloads.clone()],
+            progress.clone(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(out.installed, vec!["mods/root-1.0.jar".to_owned()]);
         assert_eq!(out.manual.len(), 1);
         assert_eq!(out.manual[0].dest_rel.as_deref(), Some("mods/dep-2.0.jar"));
@@ -530,9 +544,18 @@ mod tests {
 
         // The picked project itself not downloaded yet: the error carries the file page.
         std::fs::remove_file(downloads.join("root-1.0.jar")).unwrap();
-        let err = install_versions(http, 2, &[root], ContentKind::Mod, &target, vec![downloads], progress, &CancellationToken::new())
-            .await
-            .unwrap_err();
+        let err = install_versions(
+            http,
+            2,
+            &[root],
+            ContentKind::Mod,
+            &target,
+            vec![downloads],
+            progress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err, InstallError::Platform(PlatformError::ManualDownload(_))), "{err:?}");
         let pending = crate::services::manual::load_pending(&target.instance_dir);
         assert_eq!(pending.len(), 2, "the blocked root is remembered too");

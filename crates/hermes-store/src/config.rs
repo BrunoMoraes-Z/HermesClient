@@ -139,7 +139,12 @@ impl GlobalConfig {
 
     pub fn load_from(path: &Path) -> Result<Migrated<Self>, MigrationError> {
         if !path.exists() {
-            return Ok(Migrated { value: Self::default(), from_version: Self::SCHEMA_VERSION, backup: None, read_only: false });
+            return Ok(Migrated {
+                value: Self::default(),
+                from_version: Self::SCHEMA_VERSION,
+                backup: None,
+                read_only: false,
+            });
         }
         let mut m: Migrated<Self> = migrate::load_toml_migrated(path, Self::MIGRATIONS)?;
         m.value.sanitize();

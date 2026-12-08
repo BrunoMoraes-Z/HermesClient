@@ -48,15 +48,12 @@ impl ProgressSink for PrintProgress {
 }
 
 /// Log fragments that mean "the main menu is up" for old versions.
-const READY: &[&str] = &[
-    "Sound engine started",
-    "OpenAL initialized",
-    "successfully loaded",
-];
+const READY: &[&str] = &["Sound engine started", "OpenAL initialized", "successfully loaded"];
 const FATAL: &[&str] = &[
     "There were errors during initial FML setup",
     "A CRITICAL PROBLEM OCCURED",
-    "Minecraft has crashed!", "#@!@# Game crashed!",
+    "Minecraft has crashed!",
+    "#@!@# Game crashed!",
     "Exception in thread \"Minecraft main thread\"",
     "java.lang.ExceptionInInitializerError",
 ];
@@ -67,7 +64,13 @@ fn screenshot(pid: u32, name: &str) -> Option<PathBuf> {
     screenshot_after(pid, name, &[], 0, &[])
 }
 
-fn screenshot_after(pid: u32, name: &str, clicks: &[(i32, i32)], settle_secs: u32, then_keys: &[u8]) -> Option<PathBuf> {
+fn screenshot_after(
+    pid: u32,
+    name: &str,
+    clicks: &[(i32, i32)],
+    settle_secs: u32,
+    then_keys: &[u8],
+) -> Option<PathBuf> {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/impl").join(format!("legacy-{name}.png"));
     std::fs::create_dir_all(out.parent()?).ok()?;
     let script = format!(
@@ -134,10 +137,12 @@ Write-Output "OK $w x $hh"
                 a.push_str(&format!("Start-Sleep -Seconds {settle_secs}\n"));
                 // Versions that pause when the window is not active (1.2.5): mark it active and
                 // press "Back to Game".
-                a.push_str("[W]::Activate($t); Start-Sleep -Milliseconds 500
+                a.push_str(
+                    "[W]::Activate($t); Start-Sleep -Milliseconds 500
 [W]::Click($t, 427, 155); Start-Sleep -Milliseconds 1500
 [W]::Activate($t)
-");
+",
+                );
             }
             for k in then_keys {
                 a.push_str(&format!("[W]::Key($t, {k}, 0x3F); Start-Sleep -Milliseconds 2500\n"));
@@ -145,7 +150,10 @@ Write-Output "OK $w x $hh"
             a
         }
     );
-    let o = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().ok()?;
+    let o = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&o.stdout);
     eprintln!("[screenshot] {} {}", text.trim(), String::from_utf8_lossy(&o.stderr).trim());
     text.contains("OK").then_some(out)
@@ -175,13 +183,31 @@ struct Case {
 }
 
 impl Case {
-    fn new(name: &'static str, game: &'static str, loader: LoaderKind, loader_version: Option<&'static str>, alive_ok: Option<Duration>) -> Self {
-        Self { name, game, loader, loader_version, alive_ok, player: "HermesE2E", setup: None, in_world: false, expect: &[], existing: None }
+    fn new(
+        name: &'static str,
+        game: &'static str,
+        loader: LoaderKind,
+        loader_version: Option<&'static str>,
+        alive_ok: Option<Duration>,
+    ) -> Self {
+        Self {
+            name,
+            game,
+            loader,
+            loader_version,
+            alive_ok,
+            player: "HermesE2E",
+            setup: None,
+            in_world: false,
+            expect: &[],
+            existing: None,
+        }
     }
 }
 
 fn context() -> (DataDirs, HttpClient, LaunchContext) {
-    let _ = tracing_subscriber::fmt().with_env_filter("hermes=debug,hermes_launch=debug,hermes_sandbox=info").try_init();
+    let _ =
+        tracing_subscriber::fmt().with_env_filter("hermes=debug,hermes_launch=debug,hermes_sandbox=info").try_init();
     let dirs = DataDirs::at(data_root());
     dirs.ensure().unwrap();
     let http = HttpClient::new(HttpClientConfig::default()).unwrap();
@@ -190,7 +216,13 @@ fn context() -> (DataDirs, HttpClient, LaunchContext) {
 }
 
 /// Creates the instance, launches it, waits for the main menu, screenshots and kills.
-async fn run_case(name: &'static str, game: &'static str, loader: LoaderKind, loader_version: Option<&'static str>, alive_ok: Option<Duration>) {
+async fn run_case(
+    name: &'static str,
+    game: &'static str,
+    loader: LoaderKind,
+    loader_version: Option<&'static str>,
+    alive_ok: Option<Duration>,
+) {
     run(Case::new(name, game, loader, loader_version, alive_ok)).await;
 }
 
@@ -208,7 +240,8 @@ async fn run(case: Case) {
     let inst = match existing {
         Some(id) => repo.load(&id).unwrap(),
         None => {
-            let mut spec = NewInstance::vanilla(format!("legacy {name} {}", uuid::Uuid::new_v4().simple()), game.to_owned());
+            let mut spec =
+                NewInstance::vanilla(format!("legacy {name} {}", uuid::Uuid::new_v4().simple()), game.to_owned());
             spec.loader = loader;
             spec.loader_version = loader_version.map(str::to_owned);
             repo.create(spec).unwrap()
@@ -227,20 +260,40 @@ async fn run(case: Case) {
         // The window does not get focus (input is posted to it): do not pause on lost focus.
         let gd = inst.dir.join(".minecraft");
         std::fs::create_dir_all(&gd).unwrap();
-        std::fs::write(gd.join("options.txt"), "pauseOnLostFocus:false
+        std::fs::write(
+            gd.join("options.txt"),
+            "pauseOnLostFocus:false
 music:0.0
-").unwrap();
+",
+        )
+        .unwrap();
     }
     repo.save(&cfg).unwrap();
-    eprintln!("[e2e] {name}: Minecraft {} {:?} {:?} instance {} ({:?}) jar mods {:?}", cfg.game.version, cfg.loader.kind, cfg.loader.version, inst.id, cfg.sandbox.profile, cfg.jar_mods);
+    eprintln!(
+        "[e2e] {name}: Minecraft {} {:?} {:?} instance {} ({:?}) jar mods {:?}",
+        cfg.game.version, cfg.loader.kind, cfg.loader.version, inst.id, cfg.sandbox.profile, cfg.jar_mods
+    );
 
     let t0 = Instant::now();
     let progress: Arc<dyn ProgressSink> = Arc::new(PrintProgress);
-    let prepared = prepare(&ctx, LaunchRequest::new(inst.id.clone(), Credentials::offline(player)), progress, &CancellationToken::new())
+    let prepared = prepare(
+        &ctx,
+        LaunchRequest::new(inst.id.clone(), Credentials::offline(player)),
+        progress,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{name}: prepare failed: {e} ({e:?})"));
+    eprintln!(
+        "[e2e] prepared in {:?}: java {} ({}), warnings {:?}",
+        t0.elapsed(),
+        prepared.java.major,
+        prepared.java.path.display(),
+        prepared.warnings
+    );
+    let mut session = launch(prepared, LaunchOptions::default())
         .await
-        .unwrap_or_else(|e| panic!("{name}: prepare failed: {e} ({e:?})"));
-    eprintln!("[e2e] prepared in {:?}: java {} ({}), warnings {:?}", t0.elapsed(), prepared.java.major, prepared.java.path.display(), prepared.warnings);
-    let mut session = launch(prepared, LaunchOptions::default()).await.unwrap_or_else(|e| panic!("{name}: launch failed: {e} ({e:?})"));
+        .unwrap_or_else(|e| panic!("{name}: launch failed: {e} ({e:?})"));
     eprintln!("[e2e] pid {} report {:?}", session.pid(), session.report());
     eprintln!("[e2e] command: {}", session.display_command());
     let mut events = session.take_events().unwrap();
@@ -285,7 +338,9 @@ music:0.0
         }
     }
     // Drain the log while the screenshot (and the in-world automation) runs.
-    let drain = |events: &mut tokio::sync::mpsc::UnboundedReceiver<GameEvent>, seen: &mut Vec<String>, exited: &mut Option<hermes_launch::ExitInfo>| {
+    let drain = |events: &mut tokio::sync::mpsc::UnboundedReceiver<GameEvent>,
+                 seen: &mut Vec<String>,
+                 exited: &mut Option<hermes_launch::ExitInfo>| {
         while let Ok(ev) = events.try_recv() {
             match ev {
                 GameEvent::Log(l) => {
@@ -307,7 +362,9 @@ music:0.0
             let pid = session.pid();
             let shot = if in_world {
                 // 854x480 client, GUI scale 2: Singleplayer, Create New World, Create New World.
-                let task = tokio::task::spawn_blocking(move || screenshot_after(pid, name, &[(427, 236), (584, 396), (266, 444)], 30, &[0x74]));
+                let task = tokio::task::spawn_blocking(move || {
+                    screenshot_after(pid, name, &[(427, 236), (584, 396), (266, 444)], 30, &[0x74])
+                });
                 loop {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     drain(&mut events, &mut seen, &mut exited);
@@ -327,7 +384,11 @@ music:0.0
     }
     let info = session.wait().await;
     eprintln!("[e2e] exit: {info:?}");
-    assert!(ready.is_some() && exited.is_none(), "{name}: did not reach the main menu; exit {exited:?}; errors {errors:#?}; log {}", info.log_file.display());
+    assert!(
+        ready.is_some() && exited.is_none(),
+        "{name}: did not reach the main menu; exit {exited:?}; errors {errors:#?}; log {}",
+        info.log_file.display()
+    );
     assert!(info.killed, "{name}: game exited by itself: {info:?}");
     for e in expect {
         assert!(seen.iter().any(|l| l.contains(e)), "{name}: log never showed {e:?}");
@@ -340,7 +401,12 @@ async fn fixture(url: &str, sha256: &str, file: &str) -> PathBuf {
     let (dirs, http, _) = context();
     let dest = dirs.root.join("e2e-fixtures").join(file);
     let downloader = hermes_net::Downloader::new(http, 2);
-    let spec = hermes_net::DownloadSpec { url: url.into(), dest: dest.clone(), hash: Some(hermes_net::Hash::Sha256(sha256.into())), size: None };
+    let spec = hermes_net::DownloadSpec {
+        url: url.into(),
+        dest: dest.clone(),
+        hash: Some(hermes_net::Hash::Sha256(sha256.into())),
+        size: None,
+    };
     downloader.download(&spec, &CancellationToken::new()).await.unwrap();
     dest
 }
@@ -444,13 +510,24 @@ async fn legacy_forge_1_2_5_early_with_modloader() {
     }
     let ml = fixture(ML_125.0, ML_125.1, "ModLoader 1.2.5.zip").await;
     let (_, http, _) = context();
-    let mut case = Case::new("forge-1.2.5-early-modloader", "1.2.5", LoaderKind::Forge, Some("3.2.3.108"), Some(Duration::from_secs(60)));
+    let mut case = Case::new(
+        "forge-1.2.5-early-modloader",
+        "1.2.5",
+        LoaderKind::Forge,
+        Some("3.2.3.108"),
+        Some(Duration::from_secs(60)),
+    );
     case.setup = Some(Box::new(move |dir: &Path, cfg: &mut hermes_core::instance::InstanceConfig| {
         add_jar(ml)(dir, cfg);
         let downloader = hermes_net::Downloader::new(http, 2);
         let rt = tokio::runtime::Handle::current();
         let added = tokio::task::block_in_place(|| {
-            rt.block_on(hermes_launch::legacy::modloader::install_modloader_mp(&downloader, dir, cfg, &CancellationToken::new()))
+            rt.block_on(hermes_launch::legacy::modloader::install_modloader_mp(
+                &downloader,
+                dir,
+                cfg,
+                &CancellationToken::new(),
+            ))
         })
         .unwrap();
         eprintln!("[e2e] added {:?} {:?}", added.jar_mod, added.notices);
@@ -474,10 +551,20 @@ async fn legacy_technic_tekkit_classic() {
     let info = client.modpack(&solder, "tekkit").await.unwrap();
     let recommended = info.recommended.clone().expect("recommended build");
     let build = client.build(&solder, "tekkit", &recommended).await.unwrap();
-    eprintln!("[e2e] Tekkit Classic {recommended} (platform says {:?}, Solder build says {}), {} mods", pack.minecraft, build.minecraft, build.mods.len());
+    eprintln!(
+        "[e2e] Tekkit Classic {recommended} (platform says {:?}, Solder build says {}), {} mods",
+        pack.minecraft,
+        build.minecraft,
+        build.mods.len()
+    );
 
     let repo = InstanceRepo::new(dirs.clone());
-    let li = repo.create(NewInstance::vanilla(format!("legacy tekkit {}", uuid::Uuid::new_v4().simple()), pack.minecraft.clone().unwrap_or_else(|| build.minecraft.clone()))).unwrap();
+    let li = repo
+        .create(NewInstance::vanilla(
+            format!("legacy tekkit {}", uuid::Uuid::new_v4().simple()),
+            pack.minecraft.clone().unwrap_or_else(|| build.minecraft.clone()),
+        ))
+        .unwrap();
     let cache = dirs.root.join("e2e-fixtures").join("tekkit");
     let downloader = hermes_net::Downloader::new(http, 4);
     for m in &build.mods {
@@ -488,7 +575,9 @@ async fn legacy_technic_tekkit_classic() {
         let mut z = zip::ZipArchive::new(std::fs::File::open(&spec.dest).unwrap()).unwrap();
         for i in 0..z.len() {
             let mut e = z.by_index(i).unwrap();
-            let Some(rel) = hermes_launch::legacy::jarmod::normalize_entry_name(e.name()) else { panic!("unsafe entry in {}", m.name) };
+            let Some(rel) = hermes_launch::legacy::jarmod::normalize_entry_name(e.name()) else {
+                panic!("unsafe entry in {}", m.name)
+            };
             if rel.ends_with('/') {
                 continue;
             }
@@ -500,7 +589,8 @@ async fn legacy_technic_tekkit_classic() {
     let found = hermes_launch::legacy::technic::finalize_technic_import(&repo, &li.id, Some(&build.minecraft)).unwrap();
     eprintln!("[e2e] Technic layout: {:?} {:?} jar mod {:?}", found.minecraft, found.loader, found.jar_mod);
     assert_eq!(found.minecraft.as_deref(), Some("1.2.5"));
-    let mut case = Case::new("technic-tekkit-classic", "1.2.5", LoaderKind::Vanilla, None, Some(Duration::from_secs(120)));
+    let mut case =
+        Case::new("technic-tekkit-classic", "1.2.5", LoaderKind::Vanilla, None, Some(Duration::from_secs(120)));
     case.existing = Some(li.id.clone());
     case.expect = &["[hermes-legacyfix] legacy fixes active"];
     run(case).await;
@@ -514,7 +604,12 @@ async fn legacy_fixes_skins_1_5_2() {
     let mut case = Case::new("fixes-skins-1.5.2", "1.5.2", LoaderKind::Vanilla, None, Some(Duration::from_secs(30)));
     case.player = "jeb_";
     case.in_world = true;
-    case.expect = &["[hermes-legacyfix] legacy fixes active", "redirected http://s3.amazonaws.com/MinecraftResources/", "skin for jeb_: served", "cape for jeb_: served"];
+    case.expect = &[
+        "[hermes-legacyfix] legacy fixes active",
+        "redirected http://s3.amazonaws.com/MinecraftResources/",
+        "skin for jeb_: served",
+        "cape for jeb_: served",
+    ];
     run(case).await;
 }
 
@@ -548,7 +643,10 @@ async fn legacy_mmc_import_forge_1_2_5() {
             z.start_file(name, o).unwrap();
             z.write_all(data).unwrap();
         };
-        put("Old Forge Pack/instance.cfg", b"InstanceType=OneSix\nname=Old Forge Pack\nOverrideMemory=true\nMaxMemAlloc=2048\nMinMemAlloc=512\n");
+        put(
+            "Old Forge Pack/instance.cfg",
+            b"InstanceType=OneSix\nname=Old Forge Pack\nOverrideMemory=true\nMaxMemAlloc=2048\nMinMemAlloc=512\n",
+        );
         let pack = format!(
             r#"{{"components":[{{"uid":"org.lwjgl","version":"2.9.0","dependencyOnly":true}},{{"uid":"net.minecraft","version":"1.2.5","important":true}},
             {{"cachedName":"ModLoader 1.2.5","uid":"org.multimc.jarmod.{id}"}},{{"uid":"net.minecraftforge","version":"3.2.3.108"}}],"formatVersion":1}}"#
@@ -568,7 +666,13 @@ async fn legacy_mmc_import_forge_1_2_5() {
     let li = repo.load(&imported.id).unwrap();
     assert_eq!(li.config.loader.version.as_deref(), Some("3.2.3.108"));
     assert!(li.config.jar_mods[0].before_loader);
-    let mut case = Case::new("mmc-import-forge-1.2.5", "1.2.5", LoaderKind::Forge, Some("3.2.3.108"), Some(Duration::from_secs(60)));
+    let mut case = Case::new(
+        "mmc-import-forge-1.2.5",
+        "1.2.5",
+        LoaderKind::Forge,
+        Some("3.2.3.108"),
+        Some(Duration::from_secs(60)),
+    );
     case.existing = Some(imported.id);
     case.expect = &["ModLoader 1.2.5 Initializing...", "mod_MinecraftForge 3.2.3.108"];
     run(case).await;

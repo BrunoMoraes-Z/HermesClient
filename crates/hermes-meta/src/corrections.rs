@@ -91,10 +91,8 @@ impl LibraryCorrections {
             }
         }
         for mut f in doc.fml_libraries {
-            let safe = !f.file.is_empty()
-                && !f.file.contains(['/', '\\', ':', '\0'])
-                && f.file != "."
-                && f.file != "..";
+            let safe =
+                !f.file.is_empty() && !f.file.contains(['/', '\\', ':', '\0']) && f.file != "." && f.file != "..";
             if !safe || !is_sha1(&f.sha1) || !f.url.starts_with("https://") {
                 return Err(format!("invalid FML entry {}", f.file));
             }
@@ -194,10 +192,12 @@ mod tests {
         assert_eq!(l.sha1.as_deref(), Some("0e11da23da3eabab9f4777b9220e60d44c1aab6a"));
         assert_eq!(l.size, Some(5_538_130));
 
-        let mut same = resolved("org.scala-lang:scala-library:2.11.1", Some("0E11DA23DA3EABAB9F4777B9220E60D44C1AAB6A"));
+        let mut same =
+            resolved("org.scala-lang:scala-library:2.11.1", Some("0E11DA23DA3EABAB9F4777B9220E60D44C1AAB6A"));
         assert!(t.apply(&mut same));
 
-        let mut other = resolved("org.scala-lang:scala-library:2.11.1", Some("0000000000000000000000000000000000000000"));
+        let mut other =
+            resolved("org.scala-lang:scala-library:2.11.1", Some("0000000000000000000000000000000000000000"));
         assert!(!t.apply(&mut other));
         assert_eq!(other.url.as_deref(), Some("http://files.minecraftforge.net/maven/x.jar"));
 

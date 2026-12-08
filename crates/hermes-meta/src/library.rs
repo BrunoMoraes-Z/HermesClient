@@ -73,27 +73,15 @@ impl MavenCoord {
     }
 
     pub fn with_classifier(&self, classifier: impl Into<String>) -> Self {
-        Self {
-            classifier: Some(classifier.into()),
-            ..self.clone()
-        }
+        Self { classifier: Some(classifier.into()), ..self.clone() }
     }
 
     /// Relative path in the Maven layout, with `/`:
     /// `group/as/dirs/artifact/version/artifact-version[-classifier].ext`.
     pub fn path(&self) -> String {
         let group = self.group.replace('.', "/");
-        let classifier = self
-            .classifier
-            .as_deref()
-            .map(|c| format!("-{c}"))
-            .unwrap_or_default();
-        format!(
-            "{group}/{a}/{v}/{a}-{v}{classifier}.{ext}",
-            a = self.artifact,
-            v = self.version,
-            ext = self.extension
-        )
+        let classifier = self.classifier.as_deref().map(|c| format!("-{c}")).unwrap_or_default();
+        format!("{group}/{a}/{v}/{a}-{v}{classifier}.{ext}", a = self.artifact, v = self.version, ext = self.extension)
     }
 
     /// Deduplication key: `group:artifact[:classifier]` (no version).
@@ -174,11 +162,7 @@ pub fn resolve_library(lib: &Library, ctx: &RuleContext) -> Result<Vec<ResolvedL
 
 fn resolve_library_uncorrected(lib: &Library, ctx: &RuleContext) -> Result<Vec<ResolvedLibrary>> {
     let coord = MavenCoord::parse(&lib.name)?;
-    let excludes = lib
-        .extract
-        .as_ref()
-        .map(|e| e.exclude.clone())
-        .unwrap_or_default();
+    let excludes = lib.extract.as_ref().map(|e| e.exclude.clone()).unwrap_or_default();
     let mut out = Vec::new();
 
     if let Some(natives) = &lib.natives {
@@ -194,11 +178,7 @@ fn resolve_library_uncorrected(lib: &Library, ctx: &RuleContext) -> Result<Vec<R
         };
         let classifier = classifier.replace("${arch}", ctx.arch.bits());
         let native_coord = coord.with_classifier(&classifier);
-        let declared = lib
-            .downloads
-            .as_ref()
-            .and_then(|d| d.classifiers.as_ref())
-            .and_then(|c| c.get(&classifier));
+        let declared = lib.downloads.as_ref().and_then(|d| d.classifiers.as_ref()).and_then(|c| c.get(&classifier));
         let resolved = match declared {
             Some(artifact) => from_artifact(&native_coord, artifact, true, false, excludes)?,
             None if lib.downloads.is_some() => {
@@ -213,15 +193,9 @@ fn resolve_library_uncorrected(lib: &Library, ctx: &RuleContext) -> Result<Vec<R
     }
 
     // New format / regular libraries.
-    let is_native = coord
-        .classifier
-        .as_deref()
-        .is_some_and(|c| c.starts_with("natives-"));
+    let is_native = coord.classifier.as_deref().is_some_and(|c| c.starts_with("natives-"));
     if is_native
-        && let Some(arch) = coord
-            .classifier
-            .as_deref()
-            .and_then(Arch::from_classifier_suffix)
+        && let Some(arch) = coord.classifier.as_deref().and_then(Arch::from_classifier_suffix)
         && arch != ctx.arch
     {
         // E.g. `natives-windows-x86` on Windows x86_64: Mojang's rules only filter by OS.
@@ -236,11 +210,7 @@ fn resolve_library_uncorrected(lib: &Library, ctx: &RuleContext) -> Result<Vec<R
 }
 
 fn checked_path(path: String) -> Result<String> {
-    if is_safe_relative_path(&path) {
-        Ok(path)
-    } else {
-        Err(MetaError::UnsafePath(path))
-    }
+    if is_safe_relative_path(&path) { Ok(path) } else { Err(MetaError::UnsafePath(path)) }
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -278,11 +248,7 @@ fn from_maven(
     extract_excludes: Vec<String>,
 ) -> Result<ResolvedLibrary> {
     let path = checked_path(coord.path())?;
-    let base = lib
-        .url
-        .as_deref()
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or(MOJANG_LIBRARIES);
+    let base = lib.url.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or(MOJANG_LIBRARIES);
     let url = format!("{}{path}", ensure_trailing_slash(base));
     // The library-level hash does not apply to the native jar derived from `natives`.
     let main = !(is_native && lib.natives.is_some());
@@ -304,10 +270,7 @@ mod tests {
 
     #[test]
     fn maven_paths() {
-        assert_eq!(
-            maven_path("org.ow2.asm:asm:9.7.1").unwrap(),
-            "org/ow2/asm/asm/9.7.1/asm-9.7.1.jar"
-        );
+        assert_eq!(maven_path("org.ow2.asm:asm:9.7.1").unwrap(), "org/ow2/asm/asm/9.7.1/asm-9.7.1.jar");
         assert_eq!(
             maven_path("org.lwjgl:lwjgl-glfw:3.3.3:natives-windows").unwrap(),
             "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3-natives-windows.jar"
@@ -333,12 +296,7 @@ mod tests {
 
     #[test]
     fn display_roundtrip() {
-        for n in [
-            "a.b:c:1",
-            "a.b:c:1:natives-linux",
-            "a.b:c:1@zip",
-            "a.b:c:1:x@zip",
-        ] {
+        for n in ["a.b:c:1", "a.b:c:1:natives-linux", "a.b:c:1@zip", "a.b:c:1:x@zip"] {
             assert_eq!(MavenCoord::parse(n).unwrap().to_string(), n);
         }
     }

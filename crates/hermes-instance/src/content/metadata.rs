@@ -90,7 +90,11 @@ pub fn read_mod_metadata_with(path: &Path, limits: MetadataLimits) -> Result<Vec
     Ok(out)
 }
 
-fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, limits: MetadataLimits) -> Result<Option<String>> {
+fn read_entry<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+    limits: MetadataLimits,
+) -> Result<Option<String>> {
     let mut entry = match zip.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
@@ -332,10 +336,7 @@ mod tests {
                     "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlogoFile=\"logo.png\"\n[[mods]]\nmodId=\"create\"\nversion=\"${file.jarVersion}\"\ndisplayName=\"Create\"\nauthors=\"simibubi, Others\"\ndescription='''\nContraption\n'''\n",
                 ),
                 ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nImplementation-Version: 0.5.1.f\r\n"),
-                (
-                    "META-INF/neoforge.mods.toml",
-                    "[[mods]]\nmodId=\"neo\"\nversion=\"2.0\"\ndisplayName=\"Neo\"\n",
-                ),
+                ("META-INF/neoforge.mods.toml", "[[mods]]\nmodId=\"neo\"\nversion=\"2.0\"\ndisplayName=\"Neo\"\n"),
                 (
                     "mcmod.info",
                     "[\n{\n \"modid\": \"oldmod\",\n \"name\": \"Old Mod\",\n \"description\": \"line 1\nline 2\",\n \"version\": \"1.7.10-1\",\n \"authorList\": [\"Bob\",],\n \"logoFile\": \"logo.png\",\n}\n]",

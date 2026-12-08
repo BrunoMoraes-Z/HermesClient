@@ -24,19 +24,41 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
     let level: SharedString = effective_log_level().into();
     let open_logs = {
         let p = logs.clone();
-        activatable(button("adv-open-logs", ButtonKind::Secondary, Some(IconName::ScrollText), t(cx, "settings-advanced-open-logs"), true, cx), cx, move |_, _, cx| {
-            if !mock {
-                let _ = std::fs::create_dir_all(&p);
-                cx.open_with_system(&p);
-            }
-        })
+        activatable(
+            button(
+                "adv-open-logs",
+                ButtonKind::Secondary,
+                Some(IconName::ScrollText),
+                t(cx, "settings-advanced-open-logs"),
+                true,
+                cx,
+            ),
+            cx,
+            move |_, _, cx| {
+                if !mock {
+                    let _ = std::fs::create_dir_all(&p);
+                    cx.open_with_system(&p);
+                }
+            },
+        )
     };
     let data = root.clone();
-    let open_data = activatable(button("adv-open-data", ButtonKind::Secondary, Some(IconName::FolderOpen), t(cx, "settings-downloads-open"), true, cx), cx, move |_, _, cx| {
-        if !mock {
-            cx.open_with_system(&data);
-        }
-    });
+    let open_data = activatable(
+        button(
+            "adv-open-data",
+            ButtonKind::Secondary,
+            Some(IconName::FolderOpen),
+            t(cx, "settings-downloads-open"),
+            true,
+            cx,
+        ),
+        cx,
+        move |_, _, cx| {
+            if !mock {
+                cx.open_with_system(&data);
+            }
+        },
+    );
     div()
         .flex()
         .flex_col()
@@ -59,17 +81,30 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
                 .child(setting_row(
                     t(cx, "settings-downloads-data"),
                     None,
-                    div().flex().items_center().gap(px(10.)).child(mono(root.display().to_string(), cx)).child(open_data),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(mono(root.display().to_string(), cx))
+                        .child(open_data),
                     &c,
                 )),
         )
         .child(
-            section(t(cx, "settings-advanced-env"), Some(t(cx, "settings-advanced-env-desc")), &c)
-                .child(div().flex().flex_col().gap(px(6.)).text_color(c.muted).children(
-                    ["HERMES_DATA_DIR", "HERMES_MOCK", "HERMES_MSA_CLIENT_ID", "HERMES_CURSEFORGE_API_KEY", "HERMES_JAVA_PATHS", "RUST_LOG"]
-                        .into_iter()
-                        .map(|v| mono(v, cx)),
-                )),
+            section(t(cx, "settings-advanced-env"), Some(t(cx, "settings-advanced-env-desc")), &c).child(
+                div().flex().flex_col().gap(px(6.)).text_color(c.muted).children(
+                    [
+                        "HERMES_DATA_DIR",
+                        "HERMES_MOCK",
+                        "HERMES_MSA_CLIENT_ID",
+                        "HERMES_CURSEFORGE_API_KEY",
+                        "HERMES_JAVA_PATHS",
+                        "RUST_LOG",
+                    ]
+                    .into_iter()
+                    .map(|v| mono(v, cx)),
+                ),
+            ),
         )
         .into_any_element()
 }

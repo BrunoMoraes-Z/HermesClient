@@ -57,10 +57,6 @@ pub(crate) fn java_homes() -> Vec<PathBuf> {
 
 fn read_home(key: &RegKey) -> Option<PathBuf> {
     VALUES.iter().find_map(|v| {
-        key.get_value::<String, _>(v)
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
+        key.get_value::<String, _>(v).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).map(PathBuf::from)
     })
 }

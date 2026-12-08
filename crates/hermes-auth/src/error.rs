@@ -109,11 +109,17 @@ impl std::fmt::Display for XboxError {
 /// Reason a skin was rejected (locally or by the server).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkinProblem {
-    TooLarge { bytes: usize, max: usize },
+    TooLarge {
+        bytes: usize,
+        max: usize,
+    },
     NotPng,
     Corrupt(String),
     Animated,
-    BadDimensions { width: u32, height: u32 },
+    BadDimensions {
+        width: u32,
+        height: u32,
+    },
     BadUrl,
     /// Rejected by the Minecraft services (`errorMessage`, English, may be empty).
     Rejected(String),
@@ -232,7 +238,9 @@ impl AuthError {
                 actions.push(ErrorAction::OpenUrl("https://www.minecraft.net/msaprofile/mygames/editprofile".into()));
             }
             Self::NoGame => {
-                actions.push(ErrorAction::OpenUrl("https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc".into()));
+                actions.push(ErrorAction::OpenUrl(
+                    "https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc".into(),
+                ));
             }
             _ => {}
         }
@@ -275,9 +283,9 @@ impl Localize for AuthError {
                 SkinProblem::NotPng => Message::new("auth-skin-not-png"),
                 SkinProblem::Corrupt(_) => Message::new("auth-skin-corrupt"),
                 SkinProblem::Animated => Message::new("auth-skin-animated"),
-                SkinProblem::BadDimensions { width, height } => Message::new("auth-skin-bad-dimensions")
-                    .arg("width", *width)
-                    .arg("height", *height),
+                SkinProblem::BadDimensions { width, height } => {
+                    Message::new("auth-skin-bad-dimensions").arg("width", *width).arg("height", *height)
+                }
                 SkinProblem::BadUrl => Message::new("auth-skin-bad-url"),
                 SkinProblem::Rejected(_) => Message::new("auth-skin-rejected"),
             },

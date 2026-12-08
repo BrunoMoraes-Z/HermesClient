@@ -13,8 +13,8 @@ use hermes_core::{LoaderKind, SecretString};
 use hermes_net::{HttpClient, NetError};
 use serde::{Deserialize, Serialize};
 
-pub use crate::hashes::{curseforge_fingerprint, curseforge_fingerprint_reader};
 use crate::hashes::FileHashes;
+pub use crate::hashes::{curseforge_fingerprint, curseforge_fingerprint_reader};
 use crate::model::{
     Dependency, DependencyKind, ManualDownload, Platform, ProjectDetails, ProjectType, ProjectVersion, ReleaseChannel,
     SearchHit, SearchQuery, SearchResults, SearchSort, SideSupport, VersionFile, VersionFilter, loader_from_str,
@@ -386,9 +386,9 @@ impl ContentProvider for CurseForgeClient {
     }
 
     async fn version_by_hash(&self, hashes: &FileHashes) -> Result<Option<ProjectVersion>> {
-        let fp = hashes
-            .murmur2
-            .ok_or_else(|| PlatformError::InvalidInput("CurseForge needs the murmur2 fingerprint of the file".into()))?;
+        let fp = hashes.murmur2.ok_or_else(|| {
+            PlatformError::InvalidInput("CurseForge needs the murmur2 fingerprint of the file".into())
+        })?;
         Ok(self.versions_from_fingerprints(&[fp]).await?.remove(&fp))
     }
 }
@@ -678,7 +678,12 @@ pub(crate) mod wire {
                             6 => DependencyKind::Include,
                             _ => return None,
                         };
-                        Some(Dependency { project_id: Some(d.mod_id.to_string()), version_id: None, file_name: None, kind })
+                        Some(Dependency {
+                            project_id: Some(d.mod_id.to_string()),
+                            version_id: None,
+                            file_name: None,
+                            kind,
+                        })
                     })
                     .collect(),
                 changelog: None,

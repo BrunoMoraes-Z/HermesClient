@@ -48,7 +48,9 @@ impl AclLedger {
 
     pub fn load(path: &Path) -> Result<Self, SandboxError> {
         match std::fs::metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self { version: Self::VERSION, grants: vec![] }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self { version: Self::VERSION, grants: vec![] });
+            }
             Err(e) => return Err(e.into()),
             Ok(m) if m.len() > Self::MAX_BYTES => {
                 return Err(SandboxError::InvalidPlan(format!("ACL ledger too large: {}", path.display())));
@@ -94,7 +96,12 @@ mod tests {
     fn merge_is_idempotent_and_roundtrips() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("acl.json");
-        let g = AclGrant { path: "C:/x".into(), sid: "S-1-15-2-1".into(), access: GrantAccess::ReadWrite, low_label: false };
+        let g = AclGrant {
+            path: "C:/x".into(),
+            sid: "S-1-15-2-1".into(),
+            access: GrantAccess::ReadWrite,
+            low_label: false,
+        };
         let mut l = AclLedger::load(&file).unwrap();
         l.merge(std::slice::from_ref(&g));
         l.merge(&[AclGrant { low_label: true, ..g.clone() }]);

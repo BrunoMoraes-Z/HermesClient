@@ -174,9 +174,9 @@ async fn appcontainer_lists_drive_root_but_not_siblings() {
         java: PathBuf::from(system_root()).join("System32").join("cmd.exe"),
         jvm_args: vec![],
         main_class: "/c".into(),
-        game_args: [
-            format!(r"dir /b {l}:\ & dir /b {l}:\instances & type {l}:\instances\other-instance\secret.txt & echo done"),
-        ]
+        game_args: [format!(
+            r"dir /b {l}:\ & dir /b {l}:\instances & type {l}:\instances\other-instance\secret.txt & echo done"
+        )]
         .into_iter()
         .map(Arg::Plain)
         .collect(),
@@ -201,7 +201,10 @@ async fn appcontainer_lists_drive_root_but_not_siblings() {
     let ledger_data = AclLedger::load(&ledger).unwrap();
     let drive_prefix = format!("{l}:");
     let host_root = strip(root.path().canonicalize().unwrap());
-    assert!(ledger_data.grants.iter().all(|g| !g.path.to_string_lossy().starts_with(&drive_prefix)), "ledger keeps host paths");
+    assert!(
+        ledger_data.grants.iter().all(|g| !g.path.to_string_lossy().starts_with(&drive_prefix)),
+        "ledger keeps host paths"
+    );
     assert!(ledger_data.grants.iter().any(|g| g.access == GrantAccess::ListOnly && g.path == host_root));
     assert!(ledger_data.grants.iter().all(|g| g.path.starts_with(&host_root)));
     hermes_sandbox::revoke_ledger(&ledger).unwrap();

@@ -20,8 +20,7 @@ pub(crate) fn is_safe_component(s: &str) -> bool {
         && !s.starts_with('.')
         && !s.ends_with(' ')
         && !s.ends_with('.')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ' '))
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ' '))
 }
 
 /// Relative path with `/` separators: no `..`, no root, no `\` and no `:`.
@@ -49,11 +48,7 @@ pub(crate) fn encode_path_segment(s: &str) -> String {
 }
 
 pub(crate) fn ensure_trailing_slash(base: &str) -> String {
-    if base.ends_with('/') {
-        base.to_owned()
-    } else {
-        format!("{base}/")
-    }
+    if base.ends_with('/') { base.to_owned() } else { format!("{base}/") }
 }
 
 #[cfg(test)]
@@ -73,9 +68,7 @@ mod tests {
 
     #[test]
     fn relative_paths() {
-        assert!(is_safe_relative_path(
-            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar"
-        ));
+        assert!(is_safe_relative_path("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar"));
         assert!(!is_safe_relative_path("../x.jar"));
         assert!(!is_safe_relative_path("/abs.jar"));
         assert!(!is_safe_relative_path("a//b"));
@@ -84,10 +77,7 @@ mod tests {
 
     #[test]
     fn encode() {
-        assert_eq!(
-            encode_path_segment("1.14 Pre-Release 1"),
-            "1.14%20Pre-Release%201"
-        );
+        assert_eq!(encode_path_segment("1.14 Pre-Release 1"), "1.14%20Pre-Release%201");
         assert_eq!(encode_path_segment("0.16.10"), "0.16.10");
     }
 }

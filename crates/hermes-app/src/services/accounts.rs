@@ -87,7 +87,8 @@ impl AccountStore {
         let task = crate::rt::spawn(cx, async move { m.remove(&id).await.map_err(|e| user_error(&e)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |s, cx| s.finish(result.unwrap_or_else(|e| Err(super::errors::internal_error(e))), cx));
+            let _ =
+                this.update(cx, |s, cx| s.finish(result.unwrap_or_else(|e| Err(super::errors::internal_error(e))), cx));
         })
         .detach();
     }
@@ -97,7 +98,8 @@ impl AccountStore {
         let task = crate::rt::spawn_blocking(cx, f);
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |s, cx| s.finish(result.unwrap_or_else(|e| Err(super::errors::internal_error(e))), cx));
+            let _ =
+                this.update(cx, |s, cx| s.finish(result.unwrap_or_else(|e| Err(super::errors::internal_error(e))), cx));
         })
         .detach();
     }

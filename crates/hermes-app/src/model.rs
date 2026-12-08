@@ -23,10 +23,16 @@ pub struct InstanceArt {
 pub enum InstanceStatus {
     Idle,
     Running,
-    UpdateAvailable { version: String },
+    UpdateAvailable {
+        version: String,
+    },
     /// 0.0..=1.0
-    Installing { progress: f32 },
-    Alerts { count: u32 },
+    Installing {
+        progress: f32,
+    },
+    Alerts {
+        count: u32,
+    },
 }
 
 #[derive(Debug, Clone)]

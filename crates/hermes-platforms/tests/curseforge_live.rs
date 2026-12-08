@@ -62,7 +62,12 @@ fn http() -> HttpClient {
 async fn live_search_modpacks_and_mods() {
     let Some(cf) = client() else { return };
     let packs = cf
-        .search(&SearchQuery { project_type: ProjectType::Modpack, limit: 10, sort: SearchSort::Downloads, ..Default::default() })
+        .search(&SearchQuery {
+            project_type: ProjectType::Modpack,
+            limit: 10,
+            sort: SearchSort::Downloads,
+            ..Default::default()
+        })
         .await
         .unwrap();
     eprintln!("modpacks: {} of {}", packs.hits.len(), packs.total);
@@ -121,7 +126,12 @@ async fn live_project_files_and_dependencies() {
     let gens = cf.files(MEKANISM_GENERATORS, &VersionFilter::default()).await.unwrap();
     let newest = gens.first().unwrap();
     eprintln!("{} deps: {:?}", newest.name, newest.dependencies);
-    assert!(newest.dependencies.iter().any(|d| d.kind == DependencyKind::Required && d.project_id.as_deref() == Some(&MEKANISM.to_string())));
+    assert!(
+        newest
+            .dependencies
+            .iter()
+            .any(|d| d.kind == DependencyKind::Required && d.project_id.as_deref() == Some(&MEKANISM.to_string()))
+    );
 
     // Files by id round-trip.
     let ids: Vec<u64> = files.iter().take(3).map(|f| f.id.parse().unwrap()).collect();
@@ -134,7 +144,10 @@ async fn live_project_files_and_dependencies() {
 async fn live_fingerprint_matches() {
     let Some(cf) = client() else { return };
     // A small JEI jar (< 3 MB).
-    let files = cf.files(JEI, &VersionFilter { game_version: Some("1.20.1".into()), loader: Some(LoaderKind::Forge) }).await.unwrap();
+    let files = cf
+        .files(JEI, &VersionFilter { game_version: Some("1.20.1".into()), loader: Some(LoaderKind::Forge) })
+        .await
+        .unwrap();
     let v = files.iter().find(|v| v.primary_file().and_then(|f| f.size).is_some_and(|s| s < 3_000_000)).unwrap();
     let file = v.primary_file().unwrap();
     let bytes = http().get_bytes(file.url.as_deref().unwrap()).await.unwrap();
@@ -164,14 +177,20 @@ async fn live_distribution_disabled_is_manual() {
     let p = cf.project_raw(id).await.unwrap();
     eprintln!("{} allowModDistribution={:?}", p.details.title, p.details.allow_distribution);
     assert_eq!(p.details.allow_distribution, Some(false));
-    let files = cf.files(id, &VersionFilter { game_version: Some("1.20.1".into()), loader: Some(LoaderKind::Fabric) }).await.unwrap();
+    let files = cf
+        .files(id, &VersionFilter { game_version: Some("1.20.1".into()), loader: Some(LoaderKind::Fabric) })
+        .await
+        .unwrap();
     let v = files.first().expect("a Fabric 1.20.1 file");
     let f = v.primary_file().unwrap();
     assert!(f.url.is_none());
     let manual = f.manual.as_ref().expect("manual download data");
     eprintln!("manual: {} -> {}", manual.file_name, manual.page_url);
     assert_eq!(manual.platform, Platform::CurseForge);
-    assert!(manual.page_url.starts_with("https://www.curseforge.com/") && manual.page_url.ends_with(&format!("/download/{}", v.id)));
+    assert!(
+        manual.page_url.starts_with("https://www.curseforge.com/")
+            && manual.page_url.ends_with(&format!("/download/{}", v.id))
+    );
     assert!(manual.hashes.sha1.is_some() && manual.hashes.murmur2.is_some());
     assert!(matches!(f.download_url(), Err(PlatformError::ManualDownload(_))));
     assert_eq!(cf.download_url(id, v.id.parse().unwrap()).await.unwrap(), None);
@@ -185,8 +204,10 @@ async fn live_distribution_disabled_is_manual() {
 #[ignore = "live CurseForge API (needs HERMES_CURSEFORGE_API_KEY)"]
 async fn live_download_and_resolve_modpack() {
     let Some(cf) = client() else { return };
-    let project: u64 = std::env::var("HERMES_LIVE_CF_PACK").ok().and_then(|v| v.parse().ok()).unwrap_or(FABULOUSLY_OPTIMIZED);
-    let file_id: u64 = std::env::var("HERMES_LIVE_CF_PACK_FILE").ok().and_then(|v| v.parse().ok()).unwrap_or(FO_1_21_1_FILE);
+    let project: u64 =
+        std::env::var("HERMES_LIVE_CF_PACK").ok().and_then(|v| v.parse().ok()).unwrap_or(FABULOUSLY_OPTIMIZED);
+    let file_id: u64 =
+        std::env::var("HERMES_LIVE_CF_PACK_FILE").ok().and_then(|v| v.parse().ok()).unwrap_or(FO_1_21_1_FILE);
     let versions = cf.files_by_id(&[file_id]).await.unwrap();
     let v = versions.first().unwrap();
     assert_eq!(v.project_id, project.to_string());
@@ -195,7 +216,9 @@ async fn live_download_and_resolve_modpack() {
     let bytes = http().get_bytes(file.download_url().unwrap()).await.unwrap();
     assert_eq!(FileHashes::compute(&bytes).sha1, file.hashes.sha1);
 
-    let OpenedPack::CurseForge { pack, .. } = open_pack(Cursor::new(bytes), PackLimits::default(), &Default::default()).unwrap() else {
+    let OpenedPack::CurseForge { pack, .. } =
+        open_pack(Cursor::new(bytes), PackLimits::default(), &Default::default()).unwrap()
+    else {
         panic!("not a CurseForge pack")
     };
     let plan = resolve_curseforge_pack(&cf, &pack).await.unwrap();
@@ -219,6 +242,10 @@ async fn live_download_and_resolve_modpack() {
     for d in &plan.downloads {
         assert!(d.urls[0].starts_with("https://"), "{}", d.dest_rel);
         assert!(d.hashes.sha1.is_some(), "{}", d.dest_rel);
-        assert!(["mods/", "resourcepacks/", "shaderpacks/"].iter().any(|p| d.dest_rel.starts_with(p)), "{}", d.dest_rel);
+        assert!(
+            ["mods/", "resourcepacks/", "shaderpacks/"].iter().any(|p| d.dest_rel.starts_with(p)),
+            "{}",
+            d.dest_rel
+        );
     }
 }

@@ -173,12 +173,7 @@ pub struct RuleContext {
 
 impl RuleContext {
     pub fn new(os: OsName, arch: Arch) -> Self {
-        Self {
-            os,
-            os_version: None,
-            arch,
-            features: Features::default(),
-        }
+        Self { os, os_version: None, arch, features: Features::default() }
     }
 
     /// OS and architecture of the current process, no features and no OS version.
@@ -226,9 +221,7 @@ impl Rule {
             }
         }
         if let Some(features) = &self.features
-            && features
-                .iter()
-                .any(|(name, wanted)| ctx.features.get(name) != *wanted)
+            && features.iter().any(|(name, wanted)| ctx.features.get(name) != *wanted)
         {
             return false;
         }
@@ -260,27 +253,15 @@ mod tests {
 
     #[test]
     fn empty_allows() {
-        assert!(rules_allow(
-            &[],
-            &RuleContext::new(OsName::Linux, Arch::X86_64)
-        ));
+        assert!(rules_allow(&[], &RuleContext::new(OsName::Linux, Arch::X86_64)));
     }
 
     #[test]
     fn allow_then_disallow_osx() {
         let r = rules(r#"[{"action":"allow"},{"action":"disallow","os":{"name":"osx"}}]"#);
-        assert!(rules_allow(
-            &r,
-            &RuleContext::new(OsName::Windows, Arch::X86_64)
-        ));
-        assert!(rules_allow(
-            &r,
-            &RuleContext::new(OsName::Linux, Arch::X86_64)
-        ));
-        assert!(!rules_allow(
-            &r,
-            &RuleContext::new(OsName::Osx, Arch::Aarch64)
-        ));
+        assert!(rules_allow(&r, &RuleContext::new(OsName::Windows, Arch::X86_64)));
+        assert!(rules_allow(&r, &RuleContext::new(OsName::Linux, Arch::X86_64)));
+        assert!(!rules_allow(&r, &RuleContext::new(OsName::Osx, Arch::Aarch64)));
     }
 
     #[test]
@@ -295,14 +276,8 @@ mod tests {
     #[test]
     fn arch_x86() {
         let r = rules(r#"[{"action":"allow","os":{"arch":"x86"}}]"#);
-        assert!(rules_allow(
-            &r,
-            &RuleContext::new(OsName::Windows, Arch::X86)
-        ));
-        assert!(!rules_allow(
-            &r,
-            &RuleContext::new(OsName::Windows, Arch::X86_64)
-        ));
+        assert!(rules_allow(&r, &RuleContext::new(OsName::Windows, Arch::X86)));
+        assert!(!rules_allow(&r, &RuleContext::new(OsName::Windows, Arch::X86_64)));
     }
 
     #[test]
@@ -310,10 +285,7 @@ mod tests {
         let r = rules(r#"[{"action":"allow","features":{"has_custom_resolution":true}}]"#);
         let ctx = RuleContext::new(OsName::Linux, Arch::X86_64);
         assert!(!rules_allow(&r, &ctx));
-        let ctx = ctx.with_features(Features {
-            has_custom_resolution: true,
-            ..Default::default()
-        });
+        let ctx = ctx.with_features(Features { has_custom_resolution: true, ..Default::default() });
         assert!(rules_allow(&r, &ctx));
         let unknown = rules(r#"[{"action":"allow","features":{"future_thing":true}}]"#);
         assert!(!rules_allow(&unknown, &ctx));

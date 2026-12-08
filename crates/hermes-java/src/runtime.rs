@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use sha1::Digest;
 use tokio_util::sync::CancellationToken;
 
-use crate::extract::{ExtractLimits, create_symlinks, extract_tar_gz, extract_zip, flatten_single_dir, safe_relative_path, set_executable};
+use crate::extract::{
+    ExtractLimits, create_symlinks, extract_tar_gz, extract_zip, flatten_single_dir, safe_relative_path, set_executable,
+};
 use crate::model::{Arch, OsKind, java_in_bin, launch_binary_for, parse_major};
 use crate::{JavaError, Result, io_err};
 
@@ -352,10 +354,8 @@ pub(crate) fn unix_now() -> u64 {
 }
 
 pub(crate) fn unique_suffix() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
     format!("{}-{nanos}", std::process::id())
 }
 
@@ -461,8 +461,10 @@ impl RuntimeInstaller {
         progress: &dyn ProgressSink,
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
-        let platform = mojang_platform(req.os, req.arch)
-            .ok_or_else(|| JavaError::NoRuntime { major: req.major, platform: format!("{}-{}", req.os.slug(), req.arch) })?;
+        let platform = mojang_platform(req.os, req.arch).ok_or_else(|| JavaError::NoRuntime {
+            major: req.major,
+            platform: format!("{}-{}", req.os.slug(), req.arch),
+        })?;
         let index: MojangIndex = self.http.get_json(&self.urls.mojang_index).await?;
         let no_runtime = || JavaError::NoRuntime { major: req.major, platform: platform.to_owned() };
         let comps = index.get(platform).ok_or_else(no_runtime)?;
@@ -576,7 +578,8 @@ impl RuntimeInstaller {
     /// Queries the Adoptium API for the latest `jre` (then `jdk`) build of a major.
     pub(crate) async fn adoptium_asset(&self, req: &RuntimeRequest) -> Result<(AdoptiumAsset, AdoptiumPackage)> {
         let platform = format!("{}-{}", adoptium_os(req.os), req.arch);
-        let arch = adoptium_arch(req.arch).ok_or_else(|| JavaError::NoRuntime { major: req.major, platform: platform.clone() })?;
+        let arch = adoptium_arch(req.arch)
+            .ok_or_else(|| JavaError::NoRuntime { major: req.major, platform: platform.clone() })?;
         for image in ["jre", "jdk"] {
             let url = format!(
                 "{}/v3/assets/latest/{}/hotspot?architecture={arch}&image_type={image}&os={}&vendor=eclipse",

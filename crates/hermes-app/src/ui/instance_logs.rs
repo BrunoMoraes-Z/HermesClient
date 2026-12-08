@@ -9,9 +9,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    UniformListScrollHandle, Window, div, point, px, uniform_list,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, UniformListScrollHandle, Window, div, point, px, uniform_list,
 };
 
 use crate::app::HermesApp;
@@ -167,13 +167,23 @@ impl HermesApp {
         let (live_lines, revision, running, pid, started, sandbox_events, has_live) = {
             let s = sessions.read(cx);
             match s.for_logs(&inst.id) {
-                Some(g) => (Some(g.logs.clone()), g.revision, g.is_running(), g.pid, g.started_label.clone(), g.sandbox_events, true),
+                Some(g) => (
+                    Some(g.logs.clone()),
+                    g.revision,
+                    g.is_running(),
+                    g.pid,
+                    g.started_label.clone(),
+                    g.sandbox_events,
+                    true,
+                ),
                 None => (None, 0, false, None, String::new(), 0, false),
             }
         };
         // Without a session in this run, show the newest log file (usually latest.log).
         st.update(cx, |s, cx| {
-            if !has_live && !s.auto_opened && s.source == LogSource::Live
+            if !has_live
+                && !s.auto_opened
+                && s.source == LogSource::Live
                 && let Some(f) = s.files.first().cloned()
             {
                 s.auto_opened = true;
@@ -248,9 +258,11 @@ impl HermesApp {
                     let st_r = st_menu.clone();
                     let inst_r = inst_menu.clone();
                     entries.push(MenuEntry::Separator);
-                    entries.push(MenuEntry::item(IconName::RefreshCw, t(cx, "logs-refresh-history"), move |_, _, cx| {
-                        st_r.update(cx, |s, cx| s.refresh_files(&inst_r, cx))
-                    }));
+                    entries.push(MenuEntry::item(
+                        IconName::RefreshCw,
+                        t(cx, "logs-refresh-history"),
+                        move |_, _, cx| st_r.update(cx, |s, cx| s.refresh_files(&inst_r, cx)),
+                    ));
                     this.open_menu(point(ev.position.x, ev.position.y + px(16.)), entries, cx);
                 }),
             );
@@ -276,7 +288,13 @@ impl HermesApp {
                 .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .border_1()
-                .map(|d| if active { d.bg(c.surface2).border_color(c.border_strong).text_color(c.text) } else { d.border_color(c.border).text_color(c.subtle) })
+                .map(|d| {
+                    if active {
+                        d.bg(c.surface2).border_color(c.border_strong).text_color(c.text)
+                    } else {
+                        d.border_color(c.border).text_color(c.subtle)
+                    }
+                })
                 .child(div().size(px(6.)).rounded(px(3.)).bg(dot))
                 .child(kind.label())
                 .on_click(move |_, _, cx| {
@@ -316,7 +334,15 @@ impl HermesApp {
                         .rounded(px(4.))
                         .when_some(row_bg, |d, bg| d.bg(bg))
                         .child(div().w(px(64.)).flex_none().text_color(c.subtle).child(l.time.clone()))
-                        .child(div().w(px(64.)).flex_none().text_size(px(10.)).font_weight(FontWeight::BOLD).text_color(level_fg).child(if l.time.is_empty() { "" } else { l.kind.label() }))
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_none()
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(level_fg)
+                                .child(if l.time.is_empty() { "" } else { l.kind.label() }),
+                        )
                         .child(div().w(px(110.)).flex_none().truncate().text_color(c.subtle).child(l.thread.clone()))
                         .child(div().flex_1().min_w_0().truncate().text_color(text_fg).child(match &l.message {
                             Some(m) => i18n.message(m),
@@ -342,7 +368,8 @@ impl HermesApp {
         } else {
             None
         };
-        let simulated = crate::services::launch::SIMULATED && has_live && matches!(source, LogSource::Live) && inst.dir.is_some();
+        let simulated =
+            crate::services::launch::SIMULATED && has_live && matches!(source, LogSource::Live) && inst.dir.is_some();
         div()
             .flex()
             .flex_col()
@@ -357,7 +384,11 @@ impl HermesApp {
                     .child(selector)
                     .child(div().w(px(6.)))
                     .children(chips)
-                    .child(div().w(px(220.)).ml(px(6.)).child(Input::new(&st.read(cx).query.clone()).prefix(icon(IconName::Search, 14., c.muted))))
+                    .child(div().w(px(220.)).ml(px(6.)).child(Input::new(&st.read(cx).query.clone()).prefix(icon(
+                        IconName::Search,
+                        14.,
+                        c.muted,
+                    ))))
                     .child(div().flex_1())
                     .child(
                         icon_button("logs-follow", IconName::ArrowDownToLine, 30., false, cx)
@@ -366,10 +397,12 @@ impl HermesApp {
                                 let tip = t(cx, "logs-follow");
                                 move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                             })
-                            .on_click(move |_, _, cx| st_follow.update(cx, |s, cx| {
-                                s.follow = !s.follow;
-                                cx.notify();
-                            })),
+                            .on_click(move |_, _, cx| {
+                                st_follow.update(cx, |s, cx| {
+                                    s.follow = !s.follow;
+                                    cx.notify();
+                                })
+                            }),
                     )
                     .child(
                         icon_button("logs-copy", IconName::Copy, 30., false, cx)
@@ -378,7 +411,11 @@ impl HermesApp {
                                 move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                             })
                             .on_click(move |_, _, cx| {
-                                let text = copy_lines.iter().map(|l| format!("[{}] [{}/{}]: {}", l.time, l.thread, l.kind.label(), l.text)).collect::<Vec<_>>().join("\n");
+                                let text = copy_lines
+                                    .iter()
+                                    .map(|l| format!("[{}] [{}/{}]: {}", l.time, l.thread, l.kind.label(), l.text))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
                                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                             }),
                     )
@@ -440,10 +477,18 @@ impl HermesApp {
                     } else {
                         t(cx, "logs-not-running")
                     })
-                    .child(div().text_color(c.subtle).child(ta(cx, "logs-line-count", crate::args![("count", filtered.len() as i64)])))
+                    .child(div().text_color(c.subtle).child(ta(
+                        cx,
+                        "logs-line-count",
+                        crate::args![("count", filtered.len() as i64)],
+                    )))
                     .child(div().flex_1())
                     .when(sandbox_events > 0, |d| {
-                        d.child(div().text_color(c.accent).child(ta(cx, "logs-sandbox-events", crate::args![("count", i64::from(sandbox_events))])))
+                        d.child(div().text_color(c.accent).child(ta(
+                            cx,
+                            "logs-sandbox-events",
+                            crate::args![("count", i64::from(sandbox_events))],
+                        )))
                     })
                     .when(running, |d| {
                         d.child(
@@ -460,7 +505,9 @@ impl HermesApp {
                                 .hover(move |s| s.bg(c.surface2))
                                 .child(div().size(px(10.)).rounded(px(2.)).border_1().border_color(c.danger))
                                 .child(t(cx, "action-stop"))
-                                .on_click(move |_, _, cx| AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&iid, cx))),
+                                .on_click(move |_, _, cx| {
+                                    AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&iid, cx))
+                                }),
                         )
                     }),
             )

@@ -180,7 +180,10 @@ pub fn skin_canvas(
             let origin = bounds.origin;
             let mut paint = |gx: f32, gy: f32, c: Hsla| {
                 window.paint_quad(fill(
-                    Bounds::new(point(origin.x + px(gx * scale), origin.y + px(gy * scale)), size(px(scale), px(scale))),
+                    Bounds::new(
+                        point(origin.x + px(gx * scale), origin.y + px(gy * scale)),
+                        size(px(scale), px(scale)),
+                    ),
                     c,
                 ));
             };

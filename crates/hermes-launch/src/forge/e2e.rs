@@ -31,9 +31,7 @@ impl ProgressSink for PrintProgress {
 }
 
 fn java(env: &str, default: &str) -> PathBuf {
-    std::env::var_os(env)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(default))
+    std::env::var_os(env).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(default))
 }
 
 async fn install_real(
@@ -44,24 +42,14 @@ async fn install_real(
     game: &str,
     java: PathBuf,
 ) -> std::result::Result<InstalledLoader, String> {
-    let versions = meta
-        .loader_versions(kind, game, CachePolicy::Normal)
-        .await
-        .map_err(|e| e.to_string())?;
+    let versions = meta.loader_versions(kind, game, CachePolicy::Normal).await.map_err(|e| e.to_string())?;
     let chosen = versions
         .iter()
         .find(|v| v.recommended)
         .or_else(|| versions.iter().find(|v| v.stable))
         .ok_or("no loader version")?;
-    eprintln!(
-        "== {kind} {} for {game} (java {})",
-        chosen.maven_version,
-        java.display()
-    );
-    let vanilla = meta
-        .version_json_by_id(game, CachePolicy::Normal)
-        .await
-        .map_err(|e| e.to_string())?;
+    eprintln!("== {kind} {} for {game} (java {})", chosen.maven_version, java.display());
+    let vanilla = meta.version_json_by_id(game, CachePolicy::Normal).await.map_err(|e| e.to_string())?;
     let req = ForgeInstallRequest {
         kind,
         game_version: game.into(),
@@ -71,9 +59,7 @@ async fn install_real(
         java,
     };
     let started = Instant::now();
-    let result = installer
-        .install(&req, Arc::new(PrintProgress), &CancellationToken::new())
-        .await;
+    let result = installer.install(&req, Arc::new(PrintProgress), &CancellationToken::new()).await;
     let elapsed = started.elapsed();
     match result {
         Ok(out) => {
@@ -84,15 +70,9 @@ async fn install_real(
                 out.profile_path.display()
             );
             // The cached profile is what hermes-meta serves, merged on top of vanilla.
-            let merged = meta
-                .resolved_loader_version(kind, game, &chosen.maven_version)
-                .await
-                .map_err(|e| e.to_string())?;
-            eprintln!(
-                "   merged: mainClass={:?} libraries={}",
-                merged.main_class,
-                merged.libraries.len()
-            );
+            let merged =
+                meta.resolved_loader_version(kind, game, &chosen.maven_version).await.map_err(|e| e.to_string())?;
+            eprintln!("   merged: mainClass={:?} libraries={}", merged.main_class, merged.libraries.len());
             let again = Instant::now();
             let cached = installer
                 .install(&req, Arc::new(PrintProgress), &CancellationToken::new())
@@ -123,10 +103,7 @@ async fn real_forge_and_neoforge_install_in_sandbox() {
         .with_env_filter("info,hermes_sandbox=info,hermes_launch=info")
         .with_test_writer()
         .try_init();
-    let tmp = tempfile::Builder::new()
-        .prefix("hermes-forge-e2e-")
-        .tempdir()
-        .unwrap();
+    let tmp = tempfile::Builder::new().prefix("hermes-forge-e2e-").tempdir().unwrap();
     let root = tmp.path().to_owned();
     eprintln!("data root: {}", root.display());
     let dirs = DataDirs::at(&root);
@@ -147,10 +124,7 @@ async fn real_forge_and_neoforge_install_in_sandbox() {
         &dirs,
         LoaderKind::Forge,
         "1.20.1",
-        java(
-            "HERMES_E2E_JAVA17",
-            r"C:\Program Files\Java\jdk-17\bin\java.exe",
-        ),
+        java("HERMES_E2E_JAVA17", r"C:\Program Files\Java\jdk-17\bin\java.exe"),
     )
     .await;
     let neo = install_real(
@@ -159,10 +133,7 @@ async fn real_forge_and_neoforge_install_in_sandbox() {
         &dirs,
         LoaderKind::NeoForge,
         "1.21.1",
-        java(
-            "HERMES_E2E_JAVA21",
-            r"C:\Program Files\Java\jdk-21\bin\java.exe",
-        ),
+        java("HERMES_E2E_JAVA21", r"C:\Program Files\Java\jdk-21\bin\java.exe"),
     )
     .await;
     eprintln!("total: {:.1?}", total.elapsed());

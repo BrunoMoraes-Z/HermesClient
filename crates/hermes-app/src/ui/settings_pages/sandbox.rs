@@ -34,9 +34,18 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
         .enumerate()
         .map(|(i, (p, glyph, title, desc))| {
             let p = *p;
-            radio_card(("sandbox-profile", i), Some(*glyph), t(cx, title), t(cx, desc), p == current, 92., cx, move |_, _, cx| {
-                AppModels::get(cx).settings.update(cx, |s, cx| s.edit(cx, |c| c.sandbox.profile = p));
-            })
+            radio_card(
+                ("sandbox-profile", i),
+                Some(*glyph),
+                t(cx, title),
+                t(cx, desc),
+                p == current,
+                92.,
+                cx,
+                move |_, _, cx| {
+                    AppModels::get(cx).settings.update(cx, |s, cx| s.edit(cx, |c| c.sandbox.profile = p));
+                },
+            )
             .into_any_element()
         })
         .collect();
@@ -53,10 +62,30 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
     };
     let rows = [
         (IconName::Globe, "settings-sandbox-perm-network", "settings-sandbox-perm-network-desc", network),
-        (IconName::Mic, "settings-sandbox-perm-microphone", "settings-sandbox-perm-microphone-desc", permission(policy.microphone, &c, cx)),
-        (IconName::Package, "settings-sandbox-perm-packs", "settings-sandbox-perm-packs-desc", permission(policy.server_resource_packs, &c, cx)),
-        (IconName::Clipboard, "settings-sandbox-perm-clipboard", "settings-sandbox-perm-clipboard-desc", permission(policy.clipboard, &c, cx)),
-        (IconName::ExternalLink, "settings-sandbox-perm-links", "settings-sandbox-perm-links-desc", permission(policy.open_links, &c, cx)),
+        (
+            IconName::Mic,
+            "settings-sandbox-perm-microphone",
+            "settings-sandbox-perm-microphone-desc",
+            permission(policy.microphone, &c, cx),
+        ),
+        (
+            IconName::Package,
+            "settings-sandbox-perm-packs",
+            "settings-sandbox-perm-packs-desc",
+            permission(policy.server_resource_packs, &c, cx),
+        ),
+        (
+            IconName::Clipboard,
+            "settings-sandbox-perm-clipboard",
+            "settings-sandbox-perm-clipboard-desc",
+            permission(policy.clipboard, &c, cx),
+        ),
+        (
+            IconName::ExternalLink,
+            "settings-sandbox-perm-links",
+            "settings-sandbox-perm-links-desc",
+            permission(policy.open_links, &c, cx),
+        ),
         (IconName::Cpu, "settings-sandbox-perm-processes", "settings-sandbox-perm-processes-desc", children),
     ];
     let perm_rows: Vec<AnyElement> = rows
@@ -69,7 +98,16 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
                 .py(px(10.))
                 .border_b_1()
                 .border_color(c.border)
-                .child(div().flex().items_center().justify_center().size(px(32.)).rounded(px(8.)).bg(c.surface2).child(icon(glyph, 15., c.muted)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(32.))
+                        .rounded(px(8.))
+                        .bg(c.surface2)
+                        .child(icon(glyph, 15., c.muted)),
+                )
                 .child(
                     div()
                         .flex()
@@ -87,10 +125,16 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
         .flex_col()
         .gap(px(16.))
         .child(page_title(t(cx, "settings-sandbox"), Some(t(cx, "settings-sandbox-subtitle")), &c))
-        .child(section(t(cx, "settings-sandbox-profile"), Some(t(cx, "settings-sandbox-profile-desc")), &c).child(div().flex().gap(px(10.)).children(cards)));
+        .child(
+            section(t(cx, "settings-sandbox-profile"), Some(t(cx, "settings-sandbox-profile-desc")), &c)
+                .child(div().flex().gap(px(10.)).children(cards)),
+        );
     if current == SandboxProfile::Off {
         col = col.child(banner(Tone::Danger, t(cx, "settings-sandbox-off-warning"), None, &c));
     }
-    col.child(section(t(cx, "settings-sandbox-permissions"), Some(t(cx, "settings-sandbox-permissions-desc")), &c).children(perm_rows))
-        .into_any_element()
+    col.child(
+        section(t(cx, "settings-sandbox-permissions"), Some(t(cx, "settings-sandbox-permissions-desc")), &c)
+            .children(perm_rows),
+    )
+    .into_any_element()
 }

@@ -51,18 +51,16 @@ impl Rgba {
     /// Composites this color (with alpha) over an opaque background.
     pub fn over(self, bg: Rgba) -> Rgba {
         let a = f64::from(self.a) / 255.0;
-        let mix = |f: u8, b: u8| -> u8 {
-            (f64::from(f) * a + f64::from(b) * (1.0 - a)).round().clamp(0.0, 255.0) as u8
-        };
+        let mix =
+            |f: u8, b: u8| -> u8 { (f64::from(f) * a + f64::from(b) * (1.0 - a)).round().clamp(0.0, 255.0) as u8 };
         Rgba::rgb(mix(self.r, bg.r), mix(self.g, bg.g), mix(self.b, bg.b))
     }
 
     /// Linear interpolation towards `other` (t in 0..=1), ignoring alpha.
     pub fn mix(self, other: Rgba, t: f64) -> Rgba {
         let t = t.clamp(0.0, 1.0);
-        let m = |x: u8, y: u8| -> u8 {
-            (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round().clamp(0.0, 255.0) as u8
-        };
+        let m =
+            |x: u8, y: u8| -> u8 { (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round().clamp(0.0, 255.0) as u8 };
         Rgba::new(m(self.r, other.r), m(self.g, other.g), m(self.b, other.b), self.a)
     }
 
@@ -70,11 +68,7 @@ impl Rgba {
     pub fn relative_luminance(self) -> f64 {
         fn channel(c: u8) -> f64 {
             let c = f64::from(c) / 255.0;
-            if c <= 0.039_28 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
+            if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         }
         0.2126 * channel(self.r) + 0.7152 * channel(self.g) + 0.0722 * channel(self.b)
     }

@@ -92,9 +92,15 @@ pub fn extract_natives(
         let jar = libraries_dir.join(&jna.path);
         let prefix = format!("com/sun/jna/{platform}/");
         let before = report.files.len();
-        extract_jar(&jar, &[], std::slice::from_ref(&natives_root.to_path_buf()), &mut seen, &mut total, &mut report.files, |name| {
-            name.starts_with(&prefix) && is_native_file(name)
-        })?;
+        extract_jar(
+            &jar,
+            &[],
+            std::slice::from_ref(&natives_root.to_path_buf()),
+            &mut seen,
+            &mut total,
+            &mut report.files,
+            |name| name.starts_with(&prefix) && is_native_file(name),
+        )?;
         report.jna_dispatch = report.files.len() > before;
     }
     Ok(report)
@@ -187,7 +193,10 @@ mod tests {
             &libs_dir.join("lwjgl-platform.jar"),
             &[("lwjgl64.dll", b"a"), ("META-INF/evil.dll", b"x"), ("README.txt", b"r"), ("../../escape.dll", b"e")],
         );
-        jar(&libs_dir.join("glfw.jar"), &[("windows/x64/org/lwjgl/glfw/glfw.dll", b"g"), ("org/lwjgl/glfw/GLFW.class", b"c")]);
+        jar(
+            &libs_dir.join("glfw.jar"),
+            &[("windows/x64/org/lwjgl/glfw/glfw.dll", b"g"), ("org/lwjgl/glfw/GLFW.class", b"c")],
+        );
         let libs = vec![
             lib("org.lwjgl.lwjgl:lwjgl-platform:2.9.4:natives-windows", "lwjgl-platform.jar", false, &["META-INF/"]),
             lib("org.lwjgl:lwjgl-glfw:3.3.3:natives-windows", "glfw.jar", true, &[]),
@@ -195,7 +204,8 @@ mod tests {
         let natives = d.path().join("inst").join("natives");
         std::fs::create_dir_all(&natives).unwrap();
         std::fs::write(natives.join("stale.dll"), b"old").unwrap();
-        let r = extract_natives(&libs, &libs_dir, &natives, &[PathBuf::from("lwjgl")], &[PathBuf::from("jna")]).unwrap();
+        let r =
+            extract_natives(&libs, &libs_dir, &natives, &[PathBuf::from("lwjgl")], &[PathBuf::from("jna")]).unwrap();
         assert!(!natives.join("stale.dll").exists(), "folder is recreated");
         assert_eq!(std::fs::read(natives.join("lwjgl64.dll")).unwrap(), b"a");
         assert_eq!(std::fs::read(natives.join("glfw.dll")).unwrap(), b"g");
@@ -219,7 +229,9 @@ mod tests {
             &[("com/sun/jna/win32-x86-64/jnidispatch.dll", b"j"), ("com/sun/jna/linux-x86-64/libjnidispatch.so", b"l")],
         );
         let natives = d.path().join("natives");
-        let r = extract_natives(&[lib("net.java.dev.jna:jna:5.14.0", "jna.jar", true, &[])], &libs_dir, &natives, &[], &[]).unwrap();
+        let r =
+            extract_natives(&[lib("net.java.dev.jna:jna:5.14.0", "jna.jar", true, &[])], &libs_dir, &natives, &[], &[])
+                .unwrap();
         assert!(r.jna_dispatch);
         assert!(natives.join("jnidispatch.dll").exists());
         assert!(!natives.join("libjnidispatch.so").exists());

@@ -110,19 +110,12 @@ pub fn parse_theme_toml(src: &str) -> Result<LoadedTheme, ThemeError> {
     let mut colors: ThemeColors = base.colors;
     let mut unknown = Vec::new();
     for (token, value) in &raw.colors {
-        let parsed: Rgba = value.parse().map_err(|source| ThemeError::Color {
-            token: token.clone(),
-            source,
-        })?;
+        let parsed: Rgba = value.parse().map_err(|source| ThemeError::Color { token: token.clone(), source })?;
         if !colors.set(token, parsed) {
             unknown.push(token.clone());
         }
     }
-    let inherited = ThemeColors::TOKEN_NAMES
-        .iter()
-        .copied()
-        .filter(|n| !raw.colors.contains_key(*n))
-        .collect();
+    let inherited = ThemeColors::TOKEN_NAMES.iter().copied().filter(|n| !raw.colors.contains_key(*n)).collect();
     let name = meta.name.trim();
     let theme = Theme {
         name: if name.is_empty() { meta.id.clone() } else { name.chars().take(64).collect() },
@@ -267,18 +260,9 @@ glow = "#FFFFFF"
 
     #[test]
     fn errors() {
-        assert!(matches!(
-            parse_theme_toml("[meta]\nname='x'\nid='hermes'\n"),
-            Err(ThemeError::ReservedId(_))
-        ));
-        assert!(matches!(
-            parse_theme_toml("[meta]\nname='x'\nid='Bad Id'\n"),
-            Err(ThemeError::InvalidId(_))
-        ));
-        assert!(matches!(
-            parse_theme_toml("[meta]\nname='x'\nid='x'\nbase='nope'\n"),
-            Err(ThemeError::UnknownBase(_))
-        ));
+        assert!(matches!(parse_theme_toml("[meta]\nname='x'\nid='hermes'\n"), Err(ThemeError::ReservedId(_))));
+        assert!(matches!(parse_theme_toml("[meta]\nname='x'\nid='Bad Id'\n"), Err(ThemeError::InvalidId(_))));
+        assert!(matches!(parse_theme_toml("[meta]\nname='x'\nid='x'\nbase='nope'\n"), Err(ThemeError::UnknownBase(_))));
         assert!(matches!(
             parse_theme_toml("[meta]\nname='x'\nid='x'\nschema=2\n"),
             Err(ThemeError::UnsupportedSchema(2))

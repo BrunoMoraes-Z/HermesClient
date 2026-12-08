@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
+    SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use hermes_core::Message;
 use hermes_core::jobs::ErrorAction;
@@ -24,7 +24,11 @@ use crate::ui::instance_content::size_text;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, tag};
 
 /// Small text button used for actions inside rows, toasts and the tasks panel.
-pub fn text_action(id: impl Into<gpui_kit::ElementId>, label: SharedString, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+pub fn text_action(
+    id: impl Into<gpui_kit::ElementId>,
+    label: SharedString,
+    cx: &App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let c = colors(cx);
     div()
         .id(id)
@@ -71,14 +75,16 @@ impl HermesApp {
         } else {
             ta(cx, "missing-title-optional", crate::args![("count", files.len() as i64)])
         };
-        let folder_name = folder.map(|f| f.display().to_string()).unwrap_or_else(|| t(cx, "missing-downloads-folder").to_string());
+        let folder_name =
+            folder.map(|f| f.display().to_string()).unwrap_or_else(|| t(cx, "missing-downloads-folder").to_string());
         let watch_line: SharedString = if watching {
             ta(cx, "missing-watching", crate::args![("folder", folder_name)])
         } else {
             t(cx, "missing-not-watching")
         };
         let iid = inst.id.clone();
-        let rows: Vec<AnyElement> = files.iter().enumerate().map(|(i, f)| self.render_missing_row(&inst.id, i, f, locked, cx)).collect();
+        let rows: Vec<AnyElement> =
+            files.iter().enumerate().map(|(i, f)| self.render_missing_row(&inst.id, i, f, locked, cx)).collect();
         let check = button(
             "missing-check",
             ButtonKind::Secondary,
@@ -93,15 +99,22 @@ impl HermesApp {
                 AppModels::get(cx).missing.update(cx, |m, cx| m.check_now(&iid, cx));
             })
         });
-        let urls: Vec<String> = files.iter().map(|f| f.download.page_url.clone()).filter(|u| u.starts_with("https://")).collect();
+        let urls: Vec<String> =
+            files.iter().map(|f| f.download.page_url.clone()).filter(|u| u.starts_with("https://")).collect();
         let open_all = (urls.len() > 1).then(|| {
-            button("missing-open-all", ButtonKind::Ghost, Some(IconName::ExternalLink), t(cx, "missing-open-all"), true, cx).on_click(
-                move |_, _, cx| {
-                    for u in &urls {
-                        cx.open_url(u);
-                    }
-                },
+            button(
+                "missing-open-all",
+                ButtonKind::Ghost,
+                Some(IconName::ExternalLink),
+                t(cx, "missing-open-all"),
+                true,
+                cx,
             )
+            .on_click(move |_, _, cx| {
+                for u in &urls {
+                    cx.open_url(u);
+                }
+            })
         });
         Some(
             div()
@@ -132,7 +145,13 @@ impl HermesApp {
                                 .min_w_0()
                                 .gap(px(2.))
                                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                                .child(div().text_size(px(12.)).text_color(c.muted).line_clamp(2).child(t(cx, "missing-desc")))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(c.muted)
+                                        .line_clamp(2)
+                                        .child(t(cx, "missing-desc")),
+                                )
                                 .child(
                                     div()
                                         .flex()
@@ -140,7 +159,11 @@ impl HermesApp {
                                         .gap(px(6.))
                                         .text_size(px(12.))
                                         .text_color(c.muted)
-                                        .child(div().size(px(7.)).rounded(px(4.)).bg(if watching { c.success } else { c.subtle }))
+                                        .child(div().size(px(7.)).rounded(px(4.)).bg(if watching {
+                                            c.success
+                                        } else {
+                                            c.subtle
+                                        }))
                                         .child(div().truncate().child(watch_line)),
                                 ),
                         )
@@ -152,7 +175,14 @@ impl HermesApp {
         )
     }
 
-    fn render_missing_row(&self, instance_id: &str, index: usize, f: &PendingFile, locked: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_missing_row(
+        &self,
+        instance_id: &str,
+        index: usize,
+        f: &PendingFile,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let size = f.download.size.map(|s| size_text(s, cx));
         let meta: SharedString = match size {
@@ -198,16 +228,30 @@ impl HermesApp {
                 tag(t(cx, "missing-optional"), None, c.muted, c.surface2)
             })
             .child(
-                button(("missing-open", index), ButtonKind::Ghost, Some(IconName::ExternalLink), t(cx, "missing-open-page"), true, cx)
-                    .on_click(move |_, _, cx| {
-                        if url.starts_with("https://") {
-                            cx.open_url(&url);
-                        }
-                    }),
+                button(
+                    ("missing-open", index),
+                    ButtonKind::Ghost,
+                    Some(IconName::ExternalLink),
+                    t(cx, "missing-open-page"),
+                    true,
+                    cx,
+                )
+                .on_click(move |_, _, cx| {
+                    if url.starts_with("https://") {
+                        cx.open_url(&url);
+                    }
+                }),
             )
             .child(
-                button(("missing-locate", index), ButtonKind::Secondary, Some(IconName::FolderSearch), t(cx, "missing-locate"), true, cx)
-                    .when(!locked, |b| b.on_click(click(cx, move |_, _, cx| locate_file(id_locate.clone(), index, cx)))),
+                button(
+                    ("missing-locate", index),
+                    ButtonKind::Secondary,
+                    Some(IconName::FolderSearch),
+                    t(cx, "missing-locate"),
+                    true,
+                    cx,
+                )
+                .when(!locked, |b| b.on_click(click(cx, move |_, _, cx| locate_file(id_locate.clone(), index, cx)))),
             )
             .child(
                 icon_button(("missing-dismiss", index), IconName::X, 28., false, cx)
@@ -283,18 +327,24 @@ pub fn error_action_buttons(
                 );
             }
             ErrorAction::OpenFolder => {
-                let Some(dir) = instance.as_deref().and_then(|i| AppModels::get(cx).instances.read(cx).get(i).and_then(|v| v.dir.clone()))
+                let Some(dir) = instance
+                    .as_deref()
+                    .and_then(|i| AppModels::get(cx).instances.read(cx).get(i).and_then(|v| v.dir.clone()))
                 else {
                     continue;
                 };
                 buttons.push(
-                    text_action(id, t(cx, "action-open-folder"), cx).on_click(move |_, _, cx| cx.open_with_system(&dir)).into_any_element(),
+                    text_action(id, t(cx, "action-open-folder"), cx)
+                        .on_click(move |_, _, cx| cx.open_with_system(&dir))
+                        .into_any_element(),
                 );
             }
             ErrorAction::OpenUrl(url) if url.starts_with("https://") => {
                 let url = url.clone();
                 buttons.push(
-                    text_action(id, t(cx, "error-action-open-link"), cx).on_click(move |_, _, cx| cx.open_url(&url)).into_any_element(),
+                    text_action(id, t(cx, "error-action-open-link"), cx)
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                        .into_any_element(),
                 );
             }
             ErrorAction::OpenUrl(_) => {}
@@ -310,13 +360,17 @@ pub fn error_action_buttons(
                 }
                 if let Some(iid) = instance.clone() {
                     buttons.push(
-                        text_action(SharedString::from(format!("job-action-{job}-{i}-show")), t(cx, "missing-action-show"), cx)
-                            .on_click(click(cx, move |this, _, cx| {
-                                this.overlay = crate::app::Overlay::None;
-                                this.content_kind = crate::app::ContentKind::Mods;
-                                this.navigate(Route::Instance { id: iid.clone(), tab: InstanceTab::Content }, cx)
-                            }))
-                            .into_any_element(),
+                        text_action(
+                            SharedString::from(format!("job-action-{job}-{i}-show")),
+                            t(cx, "missing-action-show"),
+                            cx,
+                        )
+                        .on_click(click(cx, move |this, _, cx| {
+                            this.overlay = crate::app::Overlay::None;
+                            this.content_kind = crate::app::ContentKind::Mods;
+                            this.navigate(Route::Instance { id: iid.clone(), tab: InstanceTab::Content }, cx)
+                        }))
+                        .into_any_element(),
                     );
                 }
             }

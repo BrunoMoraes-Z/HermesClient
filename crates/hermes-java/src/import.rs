@@ -198,7 +198,9 @@ pub(crate) fn plan_copy(root: &Path) -> Result<(Vec<PlannedFile>, Vec<String>)> 
             let meta = std::fs::symlink_metadata(&path).map_err(io_err(&path))?;
             let size = if meta.file_type().is_symlink() {
                 match std::fs::canonicalize(&path) {
-                    Ok(t) if t.starts_with(&canon_root) && t.is_file() => std::fs::metadata(&t).map(|m| m.len()).unwrap_or(0),
+                    Ok(t) if t.starts_with(&canon_root) && t.is_file() => {
+                        std::fs::metadata(&t).map(|m| m.len()).unwrap_or(0)
+                    }
                     _ => {
                         skipped.push(rel);
                         continue;
@@ -216,10 +218,16 @@ pub(crate) fn plan_copy(root: &Path) -> Result<(Vec<PlannedFile>, Vec<String>)> 
             total += size;
             files.push(PlannedFile { src: path, rel, size });
             if files.len() > IMPORT_MAX_FILES {
-                return Err(JavaError::LimitExceeded(format!("more than {IMPORT_MAX_FILES} files in {}", root.display())));
+                return Err(JavaError::LimitExceeded(format!(
+                    "more than {IMPORT_MAX_FILES} files in {}",
+                    root.display()
+                )));
             }
             if total > IMPORT_MAX_BYTES {
-                return Err(JavaError::LimitExceeded(format!("more than {IMPORT_MAX_BYTES} bytes in {}", root.display())));
+                return Err(JavaError::LimitExceeded(format!(
+                    "more than {IMPORT_MAX_BYTES} bytes in {}",
+                    root.display()
+                )));
             }
         }
     }
@@ -245,7 +253,10 @@ pub async fn import_runtime(
     if let (Ok(src), Ok(managed)) = (std::fs::canonicalize(source_home), std::fs::canonicalize(java_dir))
         && src.starts_with(&managed)
     {
-        return Err(JavaError::UnsafePath(format!("{} is already inside the managed Java folder", source_home.display())));
+        return Err(JavaError::UnsafePath(format!(
+            "{} is already inside the managed Java folder",
+            source_home.display()
+        )));
     }
     let arch = probe.arch();
     let name = import_dir_name(&probe.vendor, probe.major, arch);
@@ -296,7 +307,9 @@ pub async fn import_runtime(
             let _ = std::fs::remove_dir_all(&staging);
             return Err(match other {
                 Err(e) => e,
-                Ok(p) => JavaError::BadOutput { path: staging.clone(), reason: format!("copy reports Java {}", p.version) },
+                Ok(p) => {
+                    JavaError::BadOutput { path: staging.clone(), reason: format!("copy reports Java {}", p.version) }
+                }
             });
         }
     }
@@ -369,9 +382,8 @@ mod tests {
 
         let dst = tempfile::tempdir().unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let files = rt
-            .block_on(copy_all(&plan, dst.path(), &hermes_core::NullProgress, &CancellationToken::new()))
-            .unwrap();
+        let files =
+            rt.block_on(copy_all(&plan, dst.path(), &hermes_core::NullProgress, &CancellationToken::new())).unwrap();
         assert_eq!(files[0].sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         let manifest = ImportManifest {
             source: src.path().to_path_buf(),

@@ -306,14 +306,20 @@ impl PreparedLaunch {
             && !self.quick_play_native
         {
             let (host, port) = split_server(addr);
-            game.extend([Arg::plain("--server"), Arg::Plain(host), Arg::plain("--port"), Arg::Plain(port.unwrap_or(25565).to_string())]);
+            game.extend([
+                Arg::plain("--server"),
+                Arg::Plain(host),
+                Arg::plain("--port"),
+                Arg::Plain(port.unwrap_or(25565).to_string()),
+            ]);
         }
         game.extend(self.extra_game.iter().cloned().map(Arg::Plain));
         let game = drop_empty_options(game);
 
         // ---- check the command line for Java 8
         let java = map(&self.java.path);
-        let len = command_line_len(&java, jvm.iter().chain(&game).map(|a| a.expose().len()).chain([self.main_class.len()]));
+        let len =
+            command_line_len(&java, jvm.iter().chain(&game).map(|a| a.expose().len()).chain([self.main_class.len()]));
         if len > COMMAND_LINE_BUDGET + 2_000 {
             return Err(LaunchError::CommandLineTooLong { len, major: self.java.major });
         }
@@ -335,7 +341,8 @@ impl PreparedLaunch {
         // `natives/` stays read-only: if the game could overwrite our (Medium-labelled) DLLs it
         // could bypass the IMAGE_LOAD_NO_LOW_LABEL mitigation. LWJGL is pointed at the
         // pre-extracted files with `org.lwjgl.librarypath` instead (see `prepare`).
-        let mut read_only = vec![map(&self.dirs.libraries()), map(&self.dirs.assets()), map(&l.natives), map(&l.launch)];
+        let mut read_only =
+            vec![map(&self.dirs.libraries()), map(&self.dirs.assets()), map(&l.natives), map(&l.launch)];
         if let Some(parent) = self.files.client_jar.parent() {
             read_only.push(map(parent));
         }
@@ -380,7 +387,13 @@ pub fn base_env(home: &str, tmp: &str) -> BTreeMap<String, String> {
         env.insert("LOCALAPPDATA".into(), format!(r"{home}\AppData\Local"));
         env.insert("TEMP".into(), tmp.to_owned());
         env.insert("TMP".into(), tmp.to_owned());
-        for k in ["NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"] {
+        for k in [
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+            "PROCESSOR_IDENTIFIER",
+            "PROCESSOR_LEVEL",
+            "PROCESSOR_REVISION",
+        ] {
             if let Ok(v) = std::env::var(k) {
                 env.insert(k.into(), v);
             }
@@ -389,7 +402,16 @@ pub fn base_env(home: &str, tmp: &str) -> BTreeMap<String, String> {
         env.insert("HOME".into(), home.to_owned());
         env.insert("TMPDIR".into(), tmp.to_owned());
         env.insert("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into());
-        for k in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "LANG", "LC_ALL", "PULSE_SERVER", "__GL_THREADED_OPTIMIZATIONS"] {
+        for k in [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "XDG_SESSION_TYPE",
+            "LANG",
+            "LC_ALL",
+            "PULSE_SERVER",
+            "__GL_THREADED_OPTIMIZATIONS",
+        ] {
             if let Ok(v) = std::env::var(k) {
                 env.insert(k.into(), v);
             }

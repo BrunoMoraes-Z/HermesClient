@@ -114,9 +114,10 @@ fn natives_dirs(raw_jvm: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut subdirs = Vec::new();
     for a in raw_jvm {
         let Some(r) = rel(a) else { continue };
-        let is_target = ["-Djava.library.path=", "-Dorg.lwjgl.system.SharedLibraryExtractPath=", "-Dorg.lwjgl.librarypath="]
-            .iter()
-            .any(|p| a.starts_with(p));
+        let is_target =
+            ["-Djava.library.path=", "-Dorg.lwjgl.system.SharedLibraryExtractPath=", "-Dorg.lwjgl.librarypath="]
+                .iter()
+                .any(|p| a.starts_with(p));
         if is_target && !targets.contains(&r) {
             targets.push(r.clone());
         }
@@ -134,7 +135,8 @@ pub(crate) const RUNTIME_NATIVES_DIR: &str = "runtime";
 /// JNA (`Native.extractFromResourcePath`, used by SDL/hidapi bindings, OSHI, Discord RPC...),
 /// LWJGL 3's `SharedLibraryLoader` (LWJGL modules a mod bundles that we did not pre-extract)
 /// and Netty's native transports.
-pub(crate) const RUNTIME_EXTRACT_PROPERTIES: &[&str] = &["jna.tmpdir", "org.lwjgl.system.SharedLibraryExtractPath", "io.netty.native.workdir"];
+pub(crate) const RUNTIME_EXTRACT_PROPERTIES: &[&str] =
+    &["jna.tmpdir", "org.lwjgl.system.SharedLibraryExtractPath", "io.netty.native.workdir"];
 
 /// Redirects the run-time extraction folders away from the read-only natives root.
 ///
@@ -148,14 +150,21 @@ fn redirect_runtime_extraction(raw_jvm: &mut Vec<String>) -> Vec<&'static str> {
     const ROOT: &str = "${natives_directory}";
     let root_value = |v: &str| matches!(v.strip_prefix(ROOT), Some("" | "/" | "\\"));
     raw_jvm.retain(|a| {
-        !RUNTIME_EXTRACT_PROPERTIES
-            .iter()
-            .any(|p| a.strip_prefix("-D").and_then(|a| a.strip_prefix(p)).and_then(|a| a.strip_prefix('=')).is_some_and(root_value))
+        !RUNTIME_EXTRACT_PROPERTIES.iter().any(|p| {
+            a.strip_prefix("-D")
+                .and_then(|a| a.strip_prefix(p))
+                .and_then(|a| a.strip_prefix('='))
+                .is_some_and(root_value)
+        })
     });
     RUNTIME_EXTRACT_PROPERTIES
         .iter()
         .copied()
-        .filter(|p| !raw_jvm.iter().any(|a| a.strip_prefix("-D").and_then(|a| a.strip_prefix(p)).is_some_and(|a| a.starts_with('='))))
+        .filter(|p| {
+            !raw_jvm
+                .iter()
+                .any(|a| a.strip_prefix("-D").and_then(|a| a.strip_prefix(p)).is_some_and(|a| a.starts_with('=')))
+        })
         .collect()
 }
 
@@ -198,8 +207,17 @@ pub async fn prepare(
             let installer = ctx.loader_installer.clone().ok_or_else(|| unsupported(kind))?;
             let v = loader_version()?;
             let required = required_major(&vanilla, &cfg, java8_only);
-            let java = select_java(ctx, &cfg.java, required, component(&vanilla, &cfg), java8_only, &progress, cancel, &mut warnings)
-                .await?;
+            let java = select_java(
+                ctx,
+                &cfg.java,
+                required,
+                component(&vanilla, &cfg),
+                java8_only,
+                &progress,
+                cancel,
+                &mut warnings,
+            )
+            .await?;
             progress.stage(Stage::InstallingLoader);
             let r = LoaderInstallRequest {
                 kind,
@@ -214,18 +232,26 @@ pub async fn prepare(
         }
     };
     crate::check_cancelled(cancel)?;
-    let main_class = merged
-        .main_class
-        .clone()
-        .filter(|m| !m.trim().is_empty())
-        .ok_or_else(|| LaunchError::InvalidVersion { version: merged.id.clone(), detail: "missing mainClass".into() })?;
+    let main_class = merged.main_class.clone().filter(|m| !m.trim().is_empty()).ok_or_else(|| {
+        LaunchError::InvalidVersion { version: merged.id.clone(), detail: "missing mainClass".into() }
+    })?;
 
     // ---- Java
     let required = required_major(&merged, &cfg, java8_only);
     let java = match early_java {
         Some(j) if j.major >= required => j,
         _ => {
-            select_java(ctx, &cfg.java, required, component(&merged, &cfg), java8_only, &progress, cancel, &mut warnings).await?
+            select_java(
+                ctx,
+                &cfg.java,
+                required,
+                component(&merged, &cfg),
+                java8_only,
+                &progress,
+                cancel,
+                &mut warnings,
+            )
+            .await?
         }
     };
     // A system JDK 24+ outside the data root is not refused here: when sandboxed, `launch`
@@ -262,10 +288,28 @@ pub async fn prepare(
 
     // ---- files
     let libs = resolve_libraries(&merged, &RuleContext::current())?;
-    let mut files = crate::send_boxed(ensure_game_files(ctx, &merged, &game, &libs, &layout.game_dir, &progress, cancel, &mut warnings)).await?;
+    let mut files = crate::send_boxed(ensure_game_files(
+        ctx,
+        &merged,
+        &game,
+        &libs,
+        &layout.game_dir,
+        &progress,
+        cancel,
+        &mut warnings,
+    ))
+    .await?;
     // Jar mods / Forge ≤ 1.5.2 / FML runtime files: the patched jar replaces the vanilla one.
-    if let Some(l) =
-        crate::send_boxed(crate::legacy::prepare_legacy(ctx, &cfg, &instance.dir, &layout.game_dir, &files.client_jar, &progress, cancel)).await?
+    if let Some(l) = crate::send_boxed(crate::legacy::prepare_legacy(
+        ctx,
+        &cfg,
+        &instance.dir,
+        &layout.game_dir,
+        &files.client_jar,
+        &progress,
+        cancel,
+    ))
+    .await?
     {
         files.client_jar = l.client_jar;
     }
@@ -327,7 +371,8 @@ pub async fn prepare(
     // libraries; the vanilla jar on the classpath becomes a second module exporting the same
     // packages ("Module minecraft contains package net.minecraft.server"). LaunchWrapper-era
     // Forge (≤ 1.12.2) still needs it.
-    let modern_forge = matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge) && main_class != "net.minecraft.launchwrapper.Launch";
+    let modern_forge =
+        matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge) && main_class != "net.minecraft.launchwrapper.Launch";
     if !modern_forge && !classpath.contains(&files.client_jar) {
         classpath.push(files.client_jar.clone());
     }
@@ -384,7 +429,6 @@ pub async fn prepare(
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,7 +475,8 @@ mod tests {
         assert!(redirect_runtime_extraction(&mut raw).is_empty());
         assert_eq!(raw, before);
         // Legacy / pre-1.19 versions set none of them; a prefix-sharing property is not one.
-        let mut raw = strings(&["-Djna.tmpdirx=${natives_directory}", "-Dio.netty.native.workdir=${natives_directory}/netty"]);
+        let mut raw =
+            strings(&["-Djna.tmpdirx=${natives_directory}", "-Dio.netty.native.workdir=${natives_directory}/netty"]);
         assert_eq!(redirect_runtime_extraction(&mut raw), ["jna.tmpdir", "org.lwjgl.system.SharedLibraryExtractPath"]);
         assert_eq!(raw.len(), 2);
     }

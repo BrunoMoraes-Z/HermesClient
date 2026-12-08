@@ -75,10 +75,12 @@ pub enum MmcNotice {
 impl Localize for MmcNotice {
     fn message(&self) -> Message {
         match self {
-            Self::UnsupportedComponent { uid, name } => {
-                Message::new("launch-legacy-mmc-unsupported-component").arg("name", name.as_str()).arg("uid", uid.as_str())
+            Self::UnsupportedComponent { uid, name } => Message::new("launch-legacy-mmc-unsupported-component")
+                .arg("name", name.as_str())
+                .arg("uid", uid.as_str()),
+            Self::MissingJarMod { file } => {
+                Message::new("launch-legacy-mmc-missing-jar-mod").arg("file", file.as_str())
             }
-            Self::MissingJarMod { file } => Message::new("launch-legacy-mmc-missing-jar-mod").arg("file", file.as_str()),
             Self::JarModOrderGuessed => Message::new("launch-legacy-mmc-order-guessed"),
             Self::CustomJar => Message::new("launch-legacy-mmc-custom-jar"),
             Self::ExtraLoader { uid } => Message::new("launch-legacy-mmc-extra-loader").arg("uid", uid.as_str()),
@@ -192,10 +194,15 @@ fn open(path: &Path) -> Result<Archive> {
 fn index(archive: &mut Archive, path: &Path) -> Result<BTreeMap<String, usize>> {
     let mut out = BTreeMap::new();
     for i in 0..archive.len() {
-        let e = archive.by_index_raw(i).map_err(|e| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() })?;
+        let e = archive
+            .by_index_raw(i)
+            .map_err(|e| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() })?;
         let raw = e.name().to_owned();
         let Some(n) = normalize_entry_name(&raw) else {
-            return Err(LegacyError::InvalidArchive { path: path.to_owned(), detail: format!("unsafe entry name {raw:?}") });
+            return Err(LegacyError::InvalidArchive {
+                path: path.to_owned(),
+                detail: format!("unsafe entry name {raw:?}"),
+            });
         };
         out.insert(n, i);
     }
@@ -203,7 +210,9 @@ fn index(archive: &mut Archive, path: &Path) -> Result<BTreeMap<String, usize>> 
 }
 
 fn read_text(archive: &mut Archive, path: &Path, idx: usize) -> Result<String> {
-    let mut e = archive.by_index(idx).map_err(|e| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() })?;
+    let mut e = archive
+        .by_index(idx)
+        .map_err(|e| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() })?;
     let mut buf = Vec::new();
     (&mut e).take(MAX_TEXT_BYTES + 1).read_to_end(&mut buf).map_err(io_err(path))?;
     if buf.len() as u64 > MAX_TEXT_BYTES {
@@ -296,10 +305,18 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
                         notices.push(MmcNotice::MissingJarMod { file });
                         continue;
                     }
-                    jar_mods.push(MmcJarMod { entry, display: shown, enabled: !c.disabled, before_loader: !loader_seen });
+                    jar_mods.push(MmcJarMod {
+                        entry,
+                        display: shown,
+                        enabled: !c.disabled,
+                        before_loader: !loader_seen,
+                    });
                 }
             } else if c.uid == "customjar" {
-                let entry = names.keys().find(|n| n.starts_with(&format!("{root}libraries/customjar")) && n.ends_with(".jar")).cloned();
+                let entry = names
+                    .keys()
+                    .find(|n| n.starts_with(&format!("{root}libraries/customjar")) && n.ends_with(".jar"))
+                    .cloned();
                 match entry {
                     Some(entry) => {
                         jar_mods.insert(0, MmcJarMod { entry, display, enabled: !c.disabled, before_loader: true });
@@ -332,10 +349,13 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
         .iter()
         .map(|d| format!("{root}{d}"))
         .find(|d| names.keys().any(|n| n.starts_with(d.as_str())));
-    let game_files = game_dir.as_ref().map_or(0, |d| names.keys().filter(|n| n.starts_with(d.as_str()) && !n.ends_with('/')).count());
+    let game_files = game_dir
+        .as_ref()
+        .map_or(0, |d| names.keys().filter(|n| n.starts_with(d.as_str()) && !n.ends_with('/')).count());
     let flag = |k: &str| get(k).is_some_and(|v| v.eq_ignore_ascii_case("true"));
     let mem = |k: &str| get(k).and_then(|v| v.parse::<u32>().ok()).filter(|m| *m >= 256);
-    let (max_memory_mb, min_memory_mb) = if flag("OverrideMemory") { (mem("MaxMemAlloc"), mem("MinMemAlloc")) } else { (None, None) };
+    let (max_memory_mb, min_memory_mb) =
+        if flag("OverrideMemory") { (mem("MaxMemAlloc"), mem("MinMemAlloc")) } else { (None, None) };
     let jvm_args = if flag("OverrideJavaArgs") {
         get("JvmArgs").map(|a| a.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
     } else {
@@ -378,7 +398,9 @@ pub struct MmcImported {
 }
 
 fn copy_entry(archive: &mut Archive, zip: &Path, idx: usize, dest: &Path, total: &mut u64) -> Result<()> {
-    let mut e = archive.by_index(idx).map_err(|e| LegacyError::InvalidArchive { path: zip.to_owned(), detail: e.to_string() })?;
+    let mut e = archive
+        .by_index(idx)
+        .map_err(|e| LegacyError::InvalidArchive { path: zip.to_owned(), detail: e.to_string() })?;
     if e.size() > MAX_ENTRY_BYTES {
         return Err(LegacyError::TooLarge { path: zip.to_owned(), what: "entry size", limit: MAX_ENTRY_BYTES });
     }
@@ -423,7 +445,13 @@ pub fn import_mmc_zip(repo: &InstanceRepo, zip: &Path, opts: &MmcImportOptions) 
     result.map(|technic| MmcImported { id: created.id.clone(), pack, technic })
 }
 
-fn fill(repo: &InstanceRepo, created: &hermes_instance::LoadedInstance, zip: &Path, pack: &MmcPack, opts: &MmcImportOptions) -> Result<bool> {
+fn fill(
+    repo: &InstanceRepo,
+    created: &hermes_instance::LoadedInstance,
+    zip: &Path,
+    pack: &MmcPack,
+    opts: &MmcImportOptions,
+) -> Result<bool> {
     let mut archive = open(zip)?;
     let names = index(&mut archive, zip)?;
     let game_dir = created.game_dir();
@@ -524,12 +552,20 @@ mod tests {
         let p = inspect_mmc_zip(&export(d.path())).unwrap();
         assert_eq!(p.root, "Old Pack/");
         assert_eq!(p.name.as_deref(), Some("Old \"Pack\""));
-        assert_eq!((p.game_version.as_str(), p.loader, p.loader_version.as_deref()), ("1.2.5", LoaderKind::Forge, Some("3.2.3.108")));
-        let mods: Vec<(&str, bool, bool)> = p.jar_mods.iter().map(|j| (j.entry.as_str(), j.enabled, j.before_loader)).collect();
+        assert_eq!(
+            (p.game_version.as_str(), p.loader, p.loader_version.as_deref()),
+            ("1.2.5", LoaderKind::Forge, Some("3.2.3.108"))
+        );
+        let mods: Vec<(&str, bool, bool)> =
+            p.jar_mods.iter().map(|j| (j.entry.as_str(), j.enabled, j.before_loader)).collect();
         assert_eq!(mods, [("Old Pack/jarmods/aaaa.jar", true, true), ("Old Pack/jarmods/bbbb.jar", true, false)]);
         assert_eq!(p.jar_mods[0].display, "ModLoader 1.2.5");
         assert!(p.notices.contains(&MmcNotice::MissingJarMod { file: "cccc.jar".into() }));
-        assert!(p.notices.iter().any(|n| matches!(n, MmcNotice::UnsupportedComponent { uid, .. } if uid == "com.mumfrey.liteloader")));
+        assert!(
+            p.notices
+                .iter()
+                .any(|n| matches!(n, MmcNotice::UnsupportedComponent { uid, .. } if uid == "com.mumfrey.liteloader"))
+        );
         assert_eq!(p.game_dir.as_deref(), Some("Old Pack/.minecraft/"));
         assert_eq!(p.game_files, 2);
         assert_eq!((p.max_memory_mb, p.min_memory_mb), (Some(3072), Some(512)));
@@ -563,7 +599,12 @@ mod tests {
         let zip = d.path().join("legacy.zip");
         write_zip(
             &zip,
-            &[("instance.cfg", b"InstanceType=Legacy\nIntendedVersion=1.5.2\nname=Legacy\n"), ("instMods/b.zip", b"b"), ("instMods/a.zip", b"a"), ("minecraft/saves/w/level.dat", b"x")],
+            &[
+                ("instance.cfg", b"InstanceType=Legacy\nIntendedVersion=1.5.2\nname=Legacy\n"),
+                ("instMods/b.zip", b"b"),
+                ("instMods/a.zip", b"a"),
+                ("minecraft/saves/w/level.dat", b"x"),
+            ],
         );
         let p = inspect_mmc_zip(&zip).unwrap();
         assert_eq!(p.game_version, "1.5.2");

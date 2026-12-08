@@ -62,7 +62,13 @@ pub fn running_lock_banner(instance_id: &str, cx: &mut Context<HermesApp>) -> Op
 }
 
 impl HermesApp {
-    pub fn render_instance(&mut self, id: &str, tab: InstanceTab, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_instance(
+        &mut self,
+        id: &str,
+        tab: InstanceTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(inst) = AppModels::get(cx).instances.read(cx).get(id).cloned() else {
             let loaded = AppModels::get(cx).instances.read(cx).loaded;
             return under_construction(t(cx, if loaded { "instance-not-found" } else { "library-loading" }), "", cx);
@@ -158,7 +164,8 @@ impl HermesApp {
         let last_session: SharedString = if inst.sessions == 0 {
             t(cx, "time-never")
         } else {
-            format!("{} · {}", duration_text(inst.last_session_secs, cx), last_played_text(inst.last_played_days, cx)).into()
+            format!("{} · {}", duration_text(inst.last_session_secs, cx), last_played_text(inst.last_played_days, cx))
+                .into()
         };
         let models = AppModels::get(cx);
         let running = models.sessions.read(cx).is_running(&inst.id);
@@ -197,7 +204,9 @@ impl HermesApp {
                             move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                         })
                         .child(icon(IconName::Pencil, 12., c.text))
-                        .on_click(click(cx, move |this, _, cx| this.navigate(Route::IconPicker { instance: icon_id.clone() }, cx))),
+                        .on_click(click(cx, move |this, _, cx| {
+                            this.navigate(Route::IconPicker { instance: icon_id.clone() }, cx)
+                        })),
                 ),
             )
             .child(
@@ -211,9 +220,21 @@ impl HermesApp {
                         div()
                             .flex()
                             .gap(px(6.))
-                            .child(header_chip(IconName::Box, format!("Minecraft {}", inst.mc_version).into(), c.muted, c.surface2, c.border))
+                            .child(header_chip(
+                                IconName::Box,
+                                format!("Minecraft {}", inst.mc_version).into(),
+                                c.muted,
+                                c.surface2,
+                                c.border,
+                            ))
                             .child(header_chip(IconName::Layers, loader.into(), c.muted, c.surface2, c.border))
-                            .child(header_chip(IconName::Coffee, format!("Java {}", inst.java).into(), c.muted, c.surface2, c.border))
+                            .child(header_chip(
+                                IconName::Coffee,
+                                format!("Java {}", inst.java).into(),
+                                c.muted,
+                                c.surface2,
+                                c.border,
+                            ))
                             .child(header_chip(
                                 IconName::ShieldCheck,
                                 ta(cx, "instance-sandbox-chip", crate::args![("profile", sandbox_label.to_string())]),
@@ -222,7 +243,13 @@ impl HermesApp {
                                 sb_bg,
                             ))
                             .when(inst.read_only, |d| {
-                                d.child(header_chip(IconName::Lock, t(cx, "instance-read-only"), c.warning, c.warning_soft, c.warning_soft))
+                                d.child(header_chip(
+                                    IconName::Lock,
+                                    t(cx, "instance-read-only"),
+                                    c.warning,
+                                    c.warning_soft,
+                                    c.warning_soft,
+                                ))
                             }),
                     ),
             )
@@ -236,7 +263,10 @@ impl HermesApp {
                     .border_color(c.border)
                     .child(stat(duration_text(inst.play_secs.unwrap_or(0), cx), t(cx, "instance-stat-play-time")))
                     .child(stat(last_session, t(cx, "instance-stat-last-session")))
-                    .child(stat(cx.global::<I18n>().number(inst.sessions as f64, 0).into(), t(cx, "instance-stat-sessions"))),
+                    .child(stat(
+                        cx.global::<I18n>().number(inst.sessions as f64, 0).into(),
+                        t(cx, "instance-stat-sessions"),
+                    )),
             )
             .child(
                 icon_button("instance-folder", IconName::FolderOpen, 34., true, cx)
@@ -277,9 +307,15 @@ impl HermesApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .map(|d| {
                                 if running {
-                                    d.bg(c.danger).text_color(c.accent_fg).child(icon(IconName::Square, 14., c.accent_fg)).child(t(cx, "action-stop"))
+                                    d.bg(c.danger)
+                                        .text_color(c.accent_fg)
+                                        .child(icon(IconName::Square, 14., c.accent_fg))
+                                        .child(t(cx, "action-stop"))
                                 } else if busy {
-                                    d.bg(c.surface3).text_color(c.muted).child(icon(IconName::LoaderCircle, 15., c.muted)).child(t(cx, "action-preparing"))
+                                    d.bg(c.surface3)
+                                        .text_color(c.muted)
+                                        .child(icon(IconName::LoaderCircle, 15., c.muted))
+                                        .child(t(cx, "action-preparing"))
                                 } else {
                                     d.bg(c.accent)
                                         .hover(move |s| s.bg(c.accent_hover))
@@ -307,14 +343,24 @@ impl HermesApp {
                             .h(px(38.))
                             .ml(px(1.))
                             .cursor_pointer()
-                            .bg(if running { c.danger } else if busy { c.surface3 } else { c.accent })
+                            .bg(if running {
+                                c.danger
+                            } else if busy {
+                                c.surface3
+                            } else {
+                                c.accent
+                            })
                             .hover(move |s| s.bg(c.accent_hover))
                             .child(icon(IconName::ChevronDown, 15., c.accent_fg))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                     let entries = this.play_menu(&menu_id, cx);
-                                    this.open_menu(point(ev.position.x - px(210.), ev.position.y + px(18.)), entries, cx);
+                                    this.open_menu(
+                                        point(ev.position.x - px(210.), ev.position.y + px(18.)),
+                                        entries,
+                                        cx,
+                                    );
                                 }),
                             ),
                     ),

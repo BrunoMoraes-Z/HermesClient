@@ -111,7 +111,8 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
             ));
         }
     };
-    let launch_ctx = LaunchContext::new(req.dirs.clone(), req.http.clone()).with_global_config(&req.global).with_forge_installer();
+    let launch_ctx =
+        LaunchContext::new(req.dirs.clone(), req.http.clone()).with_global_config(&req.global).with_forge_installer();
     let mut request = hermes_launch::LaunchRequest::new(instance, credentials);
     if let Some(server) = &req.options.server {
         request.quick_play = Some(QuickPlay::Multiplayer(server.clone()));

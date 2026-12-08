@@ -7,8 +7,8 @@ use hermes_core::UpdateChannel;
 use hermes_net::{HttpClient, HttpClientConfig, NetError};
 use hermes_update::semver::Version;
 use hermes_update::{
-    Asset, CheckOutcome, Manifest, PackageKind, PlatformAssets, ReleaseEndpoints, SecretKey,
-    SignatureError, UpdateError, Updater, UpdaterConfig,
+    Asset, CheckOutcome, Manifest, PackageKind, PlatformAssets, ReleaseEndpoints, SecretKey, SignatureError,
+    UpdateError, Updater, UpdaterConfig,
 };
 use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
@@ -44,11 +44,7 @@ impl Fixture {
                 channel,
                 platform: PLATFORM.into(),
                 public_key: self.key.public_key(),
-                endpoints: ReleaseEndpoints::with_hosts(
-                    &self.server.uri(),
-                    &self.server.uri(),
-                    REPO,
-                ),
+                endpoints: ReleaseEndpoints::with_hosts(&self.server.uri(), &self.server.uri(), REPO),
                 staging_dir: self.staging.path().join("updates"),
             },
         )
@@ -69,19 +65,9 @@ impl Fixture {
     }
 
     fn manifest(&self, version: &str, installer: Option<Asset>) -> Manifest {
-        let channel = if version.contains('-') {
-            UpdateChannel::Prerelease
-        } else {
-            UpdateChannel::Stable
-        };
+        let channel = if version.contains('-') { UpdateChannel::Prerelease } else { UpdateChannel::Stable };
         let mut platforms = BTreeMap::new();
-        platforms.insert(
-            PLATFORM.to_owned(),
-            PlatformAssets {
-                installer,
-                portable: None,
-            },
-        );
+        platforms.insert(PLATFORM.to_owned(), PlatformAssets { installer, portable: None });
         Manifest {
             schema: 1,
             version: version.into(),
@@ -99,11 +85,7 @@ impl Fixture {
         let bytes = serde_json::to_vec_pretty(manifest).unwrap();
         let sig = signer.sign(&bytes, "file:latest.json");
         self.serve(route, bytes).await;
-        self.serve(
-            &format!("{route}.minisig"),
-            sig.to_file_string().into_bytes(),
-        )
-        .await;
+        self.serve(&format!("{route}.minisig"), sig.to_file_string().into_bytes()).await;
     }
 
     async fn serve(&self, route: &str, body: Vec<u8>) {
@@ -120,37 +102,19 @@ async fn finds_newer_version_downloads_and_stages_verified_package() {
     let f = Fixture::new().await;
     let body = b"fake installer bytes".repeat(100);
     let asset = f.package("/download/setup.exe", &body).await;
-    f.publish(STABLE, &f.manifest("0.2.0", Some(asset)), &f.key)
-        .await;
+    f.publish(STABLE, &f.manifest("0.2.0", Some(asset)), &f.key).await;
 
     let up = f.updater(UpdateChannel::Stable, "0.1.0");
-    let CheckOutcome::Available(info) = up.check().await.unwrap() else {
-        panic!("expected an update")
-    };
+    let CheckOutcome::Available(info) = up.check().await.unwrap() else { panic!("expected an update") };
     assert_eq!(info.version, Version::new(0, 2, 0));
     assert_eq!(info.notes, "Release 0.2.0");
 
     let mut last = (0, 0);
-    let staged = up
-        .download(
-            &info,
-            PackageKind::Installer,
-            &CancellationToken::new(),
-            &mut |d, t| last = (d, t),
-        )
-        .await
-        .unwrap();
+    let staged =
+        up.download(&info, PackageKind::Installer, &CancellationToken::new(), &mut |d, t| last = (d, t)).await.unwrap();
     assert_eq!(last, (body.len() as u64, body.len() as u64));
     assert_eq!(std::fs::read(&staged.file).unwrap(), body);
-    assert!(
-        staged
-            .file
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .ends_with("0.2.0-setup.exe")
-    );
+    assert!(staged.file.file_name().unwrap().to_str().unwrap().ends_with("0.2.0-setup.exe"));
     staged.verify().unwrap();
     assert_eq!(up.staged(), Some(staged.clone()));
 
@@ -165,33 +129,17 @@ async fn finds_newer_version_downloads_and_stages_verified_package() {
 async fn same_or_older_version_is_never_offered() {
     let f = Fixture::new().await;
     let asset = f.package("/download/setup.exe", b"x").await;
-    f.publish(STABLE, &f.manifest("0.2.0", Some(asset)), &f.key)
-        .await;
+    f.publish(STABLE, &f.manifest("0.2.0", Some(asset)), &f.key).await;
 
     let same = f.updater(UpdateChannel::Stable, "0.2.0");
-    assert_eq!(
-        same.check().await.unwrap(),
-        CheckOutcome::UpToDate {
-            latest: Version::new(0, 2, 0)
-        }
-    );
+    assert_eq!(same.check().await.unwrap(), CheckOutcome::UpToDate { latest: Version::new(0, 2, 0) });
 
     let newer = f.updater(UpdateChannel::Stable, "0.3.0");
-    assert!(matches!(
-        newer.check().await.unwrap(),
-        CheckOutcome::UpToDate { .. }
-    ));
+    assert!(matches!(newer.check().await.unwrap(), CheckOutcome::UpToDate { .. }));
     // Even when asked explicitly, a downgrade is refused before any download.
     let info = newer.fetch_manifest().await.unwrap();
-    let err = newer
-        .download(
-            &info,
-            PackageKind::Installer,
-            &CancellationToken::new(),
-            &mut |_, _| {},
-        )
-        .await
-        .unwrap_err();
+    let err =
+        newer.download(&info, PackageKind::Installer, &CancellationToken::new(), &mut |_, _| {}).await.unwrap_err();
     assert!(matches!(err, UpdateError::Downgrade { .. }), "{err:?}");
 }
 
@@ -201,74 +149,34 @@ async fn tampered_manifest_is_rejected() {
     let m = f.manifest("0.2.0", None);
     let bytes = serde_json::to_vec_pretty(&m).unwrap();
     let sig = f.key.sign(&bytes, "file:latest.json");
-    let tampered = String::from_utf8(bytes)
-        .unwrap()
-        .replace("0.2.0", "9.9.9")
-        .into_bytes();
+    let tampered = String::from_utf8(bytes).unwrap().replace("0.2.0", "9.9.9").into_bytes();
     f.serve(STABLE, tampered).await;
     f.serve(STABLE_SIG, sig.to_file_string().into_bytes()).await;
 
-    let err = f
-        .updater(UpdateChannel::Stable, "0.1.0")
-        .check()
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, UpdateError::Signature(SignatureError::Invalid)),
-        "{err:?}"
-    );
+    let err = f.updater(UpdateChannel::Stable, "0.1.0").check().await.unwrap_err();
+    assert!(matches!(err, UpdateError::Signature(SignatureError::Invalid)), "{err:?}");
 }
 
 #[tokio::test]
 async fn manifest_signed_by_another_key_is_rejected() {
     let f = Fixture::new().await;
     let attacker = SecretKey::generate().unwrap();
-    f.publish(STABLE, &f.manifest("0.2.0", None), &attacker)
-        .await;
-    let err = f
-        .updater(UpdateChannel::Stable, "0.1.0")
-        .check()
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            UpdateError::Signature(SignatureError::KeyIdMismatch { .. })
-        ),
-        "{err:?}"
-    );
+    f.publish(STABLE, &f.manifest("0.2.0", None), &attacker).await;
+    let err = f.updater(UpdateChannel::Stable, "0.1.0").check().await.unwrap_err();
+    assert!(matches!(err, UpdateError::Signature(SignatureError::KeyIdMismatch { .. })), "{err:?}");
 }
 
 #[tokio::test]
 async fn unsigned_manifest_is_rejected() {
     let f = Fixture::new().await;
-    f.serve(
-        STABLE,
-        serde_json::to_vec(&f.manifest("0.2.0", None)).unwrap(),
-    )
-    .await;
-    let err = f
-        .updater(UpdateChannel::Stable, "0.1.0")
-        .check()
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, UpdateError::Net(NetError::Status { status: 404, .. })),
-        "{err:?}"
-    );
+    f.serve(STABLE, serde_json::to_vec(&f.manifest("0.2.0", None)).unwrap()).await;
+    let err = f.updater(UpdateChannel::Stable, "0.1.0").check().await.unwrap_err();
+    assert!(matches!(err, UpdateError::Net(NetError::Status { status: 404, .. })), "{err:?}");
 
     // A garbage signature file is not accepted either.
-    f.serve(STABLE_SIG, b"untrusted comment: nope\n".to_vec())
-        .await;
-    let err = f
-        .updater(UpdateChannel::Stable, "0.1.0")
-        .check()
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, UpdateError::Signature(SignatureError::Malformed(_))),
-        "{err:?}"
-    );
+    f.serve(STABLE_SIG, b"untrusted comment: nope\n".to_vec()).await;
+    let err = f.updater(UpdateChannel::Stable, "0.1.0").check().await.unwrap_err();
+    assert!(matches!(err, UpdateError::Signature(SignatureError::Malformed(_))), "{err:?}");
 }
 
 #[tokio::test]
@@ -276,37 +184,15 @@ async fn package_with_wrong_hash_is_discarded() {
     let f = Fixture::new().await;
     let mut asset = f.package("/download/setup.exe", b"real bytes").await;
     asset.sha256 = hex::encode(sha2::Sha256::digest(b"other bytes"));
-    f.publish(STABLE, &f.manifest("0.2.0", Some(asset)), &f.key)
-        .await;
+    f.publish(STABLE, &f.manifest("0.2.0", Some(asset)), &f.key).await;
 
     let up = f.updater(UpdateChannel::Stable, "0.1.0");
-    let CheckOutcome::Available(info) = up.check().await.unwrap() else {
-        panic!()
-    };
-    let err = up
-        .download(
-            &info,
-            PackageKind::Installer,
-            &CancellationToken::new(),
-            &mut |_, _| {},
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, UpdateError::Net(NetError::HashMismatch { .. })),
-        "{err:?}"
-    );
+    let CheckOutcome::Available(info) = up.check().await.unwrap() else { panic!() };
+    let err = up.download(&info, PackageKind::Installer, &CancellationToken::new(), &mut |_, _| {}).await.unwrap_err();
+    assert!(matches!(err, UpdateError::Net(NetError::HashMismatch { .. })), "{err:?}");
     assert_eq!(up.staged(), None);
     // No portable package in this release.
-    let err = up
-        .download(
-            &info,
-            PackageKind::Portable,
-            &CancellationToken::new(),
-            &mut |_, _| {},
-        )
-        .await
-        .unwrap_err();
+    let err = up.download(&info, PackageKind::Portable, &CancellationToken::new(), &mut |_, _| {}).await.unwrap_err();
     assert!(matches!(err, UpdateError::NoPackage), "{err:?}");
 }
 
@@ -316,11 +202,7 @@ async fn expired_manifest_is_rejected() {
     let mut m = f.manifest("0.2.0", None);
     m.expires = Some("2020-01-01T00:00:00Z".into());
     f.publish(STABLE, &m, &f.key).await;
-    let err = f
-        .updater(UpdateChannel::Stable, "0.1.0")
-        .check()
-        .await
-        .unwrap_err();
+    let err = f.updater(UpdateChannel::Stable, "0.1.0").check().await.unwrap_err();
     assert!(matches!(err, UpdateError::ManifestExpired), "{err:?}");
 }
 
@@ -328,14 +210,8 @@ async fn expired_manifest_is_rejected() {
 async fn prerelease_channel_picks_the_newest_release_and_stable_refuses_it() {
     let f = Fixture::new().await;
     let base = f.server.uri();
-    f.publish("/dl/v0.2.0/latest.json", &f.manifest("0.2.0", None), &f.key)
-        .await;
-    f.publish(
-        "/dl/v0.3.0-beta.2/latest.json",
-        &f.manifest("0.3.0-beta.2", None),
-        &f.key,
-    )
-    .await;
+    f.publish("/dl/v0.2.0/latest.json", &f.manifest("0.2.0", None), &f.key).await;
+    f.publish("/dl/v0.3.0-beta.2/latest.json", &f.manifest("0.3.0-beta.2", None), &f.key).await;
     let release = |tag: &str, draft: bool| {
         serde_json::json!({
             "tag_name": tag,
@@ -353,27 +229,16 @@ async fn prerelease_channel_picks_the_newest_release_and_stable_refuses_it() {
         release("v0.3.0-beta.2", false),
         {"tag_name": "nightly", "assets": []},
     ]);
-    f.serve(
-        "/repos/owner/repo/releases",
-        serde_json::to_vec(&list).unwrap(),
-    )
-    .await;
+    f.serve("/repos/owner/repo/releases", serde_json::to_vec(&list).unwrap()).await;
 
     let pre = f.updater(UpdateChannel::Prerelease, "0.2.0");
-    let CheckOutcome::Available(info) = pre.check().await.unwrap() else {
-        panic!("expected the beta")
-    };
+    let CheckOutcome::Available(info) = pre.check().await.unwrap() else { panic!("expected the beta") };
     assert_eq!(info.version, Version::parse("0.3.0-beta.2").unwrap());
     assert_eq!(info.channel, UpdateChannel::Prerelease);
 
     // A stable client served a pre-release manifest refuses it.
-    f.publish(STABLE, &f.manifest("0.3.0-beta.2", None), &f.key)
-        .await;
-    let err = f
-        .updater(UpdateChannel::Stable, "0.2.0")
-        .check()
-        .await
-        .unwrap_err();
+    f.publish(STABLE, &f.manifest("0.3.0-beta.2", None), &f.key).await;
+    let err = f.updater(UpdateChannel::Stable, "0.2.0").check().await.unwrap_err();
     assert!(matches!(err, UpdateError::ChannelMismatch), "{err:?}");
 }
 
@@ -381,10 +246,6 @@ async fn prerelease_channel_picks_the_newest_release_and_stable_refuses_it() {
 async fn prerelease_channel_without_releases_reports_it() {
     let f = Fixture::new().await;
     f.serve("/repos/owner/repo/releases", b"[]".to_vec()).await;
-    let err = f
-        .updater(UpdateChannel::Prerelease, "0.1.0")
-        .check()
-        .await
-        .unwrap_err();
+    let err = f.updater(UpdateChannel::Prerelease, "0.1.0").check().await.unwrap_err();
     assert!(matches!(err, UpdateError::NoRelease), "{err:?}");
 }

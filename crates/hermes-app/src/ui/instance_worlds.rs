@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, img,
-    point, px,
+    MouseButton, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    img, point, px,
 };
 use hermes_core::Message;
 use hermes_core::jobs::JobKind;
@@ -56,7 +56,15 @@ pub struct WorldsState {
 
 impl WorldsState {
     fn new() -> Self {
-        Self { instance_id: String::new(), worlds: Vec::new(), loaded: false, selected: None, datapacks: None, backups: Vec::new(), tasks: Vec::new() }
+        Self {
+            instance_id: String::new(),
+            worlds: Vec::new(),
+            loaded: false,
+            selected: None,
+            datapacks: None,
+            backups: Vec::new(),
+            tasks: Vec::new(),
+        }
     }
 
     fn ensure(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
@@ -314,7 +322,9 @@ fn backup_job(inst: &InstanceVm, world: &WorldInfo, st: Entity<WorldsState>, cx:
             },
             move |zip: PathBuf, cx| {
                 let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                AppModels::get(cx).toasts.update(cx, |t, cx| t.push(ToastKind::Success, Message::new("worlds-backup-done").arg("file", name), None, cx));
+                AppModels::get(cx).toasts.update(cx, |t, cx| {
+                    t.push(ToastKind::Success, Message::new("worlds-backup-done").arg("file", name), None, cx)
+                });
                 st.update(cx, |s, cx| s.reload(&inst2, cx));
             },
             cx,
@@ -342,7 +352,14 @@ fn restore_job(inst: &InstanceVm, zip: PathBuf, st: Entity<WorldsState>, cx: &mu
             },
             move |dest: PathBuf, cx| {
                 let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                AppModels::get(cx).toasts.update(cx, |t, cx| t.push(ToastKind::Success, Message::new("worlds-restore-done").arg("name", folder.clone()), None, cx));
+                AppModels::get(cx).toasts.update(cx, |t, cx| {
+                    t.push(
+                        ToastKind::Success,
+                        Message::new("worlds-restore-done").arg("name", folder.clone()),
+                        None,
+                        cx,
+                    )
+                });
                 st.update(cx, |s, cx| {
                     s.selected = Some(folder);
                     s.reload(&inst2, cx)
@@ -372,9 +389,14 @@ fn copy_job(world: &WorldInfo, target: &InstanceVm, cx: &mut App) {
                 }
             },
             move |_dest: PathBuf, cx| {
-                AppModels::get(cx)
-                    .toasts
-                    .update(cx, |t, cx| t.push(ToastKind::Success, Message::new("worlds-copy-done").arg("instance", target_name.clone()), None, cx));
+                AppModels::get(cx).toasts.update(cx, |t, cx| {
+                    t.push(
+                        ToastKind::Success,
+                        Message::new("worlds-copy-done").arg("instance", target_name.clone()),
+                        None,
+                        cx,
+                    )
+                });
             },
             cx,
         );
@@ -399,10 +421,14 @@ fn delete_world(inst: &InstanceVm, world: &WorldInfo, st: &Entity<WorldsState>, 
                     run: std::rc::Rc::new(move |cx: &mut App| {
                         let (trash, trashed, original) = (trash.clone(), trashed.clone(), original.clone());
                         let inst3 = inst2.clone();
-                        st2.update(cx, |s, cx| s.run(&inst3, move || trash.restore(&trashed, &original), |_, _, _| {}, cx));
+                        st2.update(cx, |s, cx| {
+                            s.run(&inst3, move || trash.restore(&trashed, &original), |_, _, _| {}, cx)
+                        });
                     }),
                 };
-                AppModels::get(cx).toasts.update(cx, |t, cx| t.push(ToastKind::Info, Message::new("worlds-deleted").arg("name", name), Some(undo), cx));
+                AppModels::get(cx).toasts.update(cx, |t, cx| {
+                    t.push(ToastKind::Info, Message::new("worlds-deleted").arg("name", name), Some(undo), cx)
+                });
             },
             cx,
         );
@@ -423,7 +449,15 @@ impl HermesApp {
         let total: u64 = vms.iter().map(|w| w.info.size_bytes).sum();
         let mut rows: Vec<AnyElement> = Vec::new();
         for (i, w) in vms.iter().enumerate() {
-            rows.push(self.render_world_row(inst, &st, i, w, selected.as_deref() == Some(w.info.folder.as_str()), locked || busy, cx));
+            rows.push(self.render_world_row(
+                inst,
+                &st,
+                i,
+                w,
+                selected.as_deref() == Some(w.info.folder.as_str()),
+                locked || busy,
+                cx,
+            ));
         }
         if loaded && vms.is_empty() {
             rows.push(
@@ -464,45 +498,82 @@ impl HermesApp {
                         crate::args![("count", vms.len() as i64), ("size", format_bytes(total, cx))],
                     )))
                     .child(div().flex_1())
-                    .child(button("worlds-refresh", ButtonKind::Ghost, Some(IconName::RefreshCw), t(cx, "worlds-refresh"), false, cx).on_click(
-                        move |_, _, cx| st_refresh.update(cx, |s, cx| s.reload(&inst_refresh, cx)),
-                    ))
                     .child(
-                        button("worlds-open-saves", ButtonKind::Ghost, Some(IconName::FolderOpen), t(cx, "worlds-open-saves"), false, cx).on_click(
-                            move |_, _, cx| {
-                                if let Some(s) = &saves {
-                                    let _ = std::fs::create_dir_all(s);
-                                    cx.open_with_system(s);
-                                }
-                            },
-                        ),
+                        button(
+                            "worlds-refresh",
+                            ButtonKind::Ghost,
+                            Some(IconName::RefreshCw),
+                            t(cx, "worlds-refresh"),
+                            false,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| st_refresh.update(cx, |s, cx| s.reload(&inst_refresh, cx))),
                     )
                     .child(
-                        button("worlds-restore", ButtonKind::Secondary, Some(IconName::ArchiveRestore), t(cx, "worlds-restore"), false, cx)
-                            .when(locked || busy, |b| b.opacity(0.5).cursor_default())
-                            .when(!(locked || busy), |b| {
-                                b.on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                        let mut entries: Vec<MenuEntry> = Vec::new();
-                                        if !backups_for_menu.is_empty() {
-                                            entries.push(MenuEntry::Header(t(cx, "worlds-restore-recent")));
-                                            for b in backups_for_menu.iter().take(10) {
-                                                let (zip, st, inst) = (b.path.clone(), st_restore.clone(), inst_restore.clone());
-                                                let label = backup_label(b, cx);
-                                                entries.push(MenuEntry::item(IconName::Archive, label, move |_, _, cx| {
-                                                    restore_job(&inst, zip.clone(), st.clone(), cx)
-                                                }));
-                                            }
-                                            entries.push(MenuEntry::Separator);
+                        button(
+                            "worlds-open-saves",
+                            ButtonKind::Ghost,
+                            Some(IconName::FolderOpen),
+                            t(cx, "worlds-open-saves"),
+                            false,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| {
+                            if let Some(s) = &saves {
+                                let _ = std::fs::create_dir_all(s);
+                                cx.open_with_system(s);
+                            }
+                        }),
+                    )
+                    .child(
+                        button(
+                            "worlds-restore",
+                            ButtonKind::Secondary,
+                            Some(IconName::ArchiveRestore),
+                            t(cx, "worlds-restore"),
+                            false,
+                            cx,
+                        )
+                        .when(locked || busy, |b| b.opacity(0.5).cursor_default())
+                        .when(!(locked || busy), |b| {
+                            b.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                    let mut entries: Vec<MenuEntry> = Vec::new();
+                                    if !backups_for_menu.is_empty() {
+                                        entries.push(MenuEntry::Header(t(cx, "worlds-restore-recent")));
+                                        for b in backups_for_menu.iter().take(10) {
+                                            let (zip, st, inst) =
+                                                (b.path.clone(), st_restore.clone(), inst_restore.clone());
+                                            let label = backup_label(b, cx);
+                                            entries.push(MenuEntry::item(IconName::Archive, label, move |_, _, cx| {
+                                                restore_job(&inst, zip.clone(), st.clone(), cx)
+                                            }));
                                         }
-                                        let (st, inst, title, filter) =
-                                            (st_restore.clone(), inst_restore.clone(), restore_title.clone(), zip_filter.clone());
-                                        let start = inst.dir.as_ref().map(|d| worlds::backups_dir(d));
-                                        entries.push(MenuEntry::item(IconName::FileArchive, t(cx, "worlds-restore-file"), move |_, _, cx| {
-                                            let (st, inst, title, filter, start) = (st.clone(), inst.clone(), title.clone(), filter.clone(), start.clone());
+                                        entries.push(MenuEntry::Separator);
+                                    }
+                                    let (st, inst, title, filter) = (
+                                        st_restore.clone(),
+                                        inst_restore.clone(),
+                                        restore_title.clone(),
+                                        zip_filter.clone(),
+                                    );
+                                    let start = inst.dir.as_ref().map(|d| worlds::backups_dir(d));
+                                    entries.push(MenuEntry::item(
+                                        IconName::FileArchive,
+                                        t(cx, "worlds-restore-file"),
+                                        move |_, _, cx| {
+                                            let (st, inst, title, filter, start) = (
+                                                st.clone(),
+                                                inst.clone(),
+                                                title.clone(),
+                                                filter.clone(),
+                                                start.clone(),
+                                            );
                                             cx.spawn(async move |_, cx| {
-                                                let mut dlg = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, &["zip"]);
+                                                let mut dlg = rfd::AsyncFileDialog::new()
+                                                    .set_title(title)
+                                                    .add_filter(filter, &["zip"]);
                                                 if let Some(s) = start.filter(|s| s.is_dir()) {
                                                     dlg = dlg.set_directory(s);
                                                 }
@@ -511,15 +582,22 @@ impl HermesApp {
                                                 cx.update(|cx| restore_job(&inst, p, st, cx));
                                             })
                                             .detach();
-                                        }));
-                                        this.open_menu(point(ev.position.x - px(200.), ev.position.y + px(16.)), entries, cx);
-                                    }),
-                                )
-                            }),
+                                        },
+                                    ));
+                                    this.open_menu(
+                                        point(ev.position.x - px(200.), ev.position.y + px(16.)),
+                                        entries,
+                                        cx,
+                                    );
+                                }),
+                            )
+                        }),
                     ),
             )
             .children(rows);
-        let detail = selected.and_then(|f| vms.iter().find(|w| w.info.folder == f).cloned()).map(|w| self.render_world_detail(inst, &st, &w, &backups, locked || busy, cx));
+        let detail = selected
+            .and_then(|f| vms.iter().find(|w| w.info.folder == f).cloned())
+            .map(|w| self.render_world_detail(inst, &st, &w, &backups, locked || busy, cx));
         div()
             .flex()
             .flex_col()
@@ -585,7 +663,11 @@ impl HermesApp {
                             .gap(px(8.))
                             .min_w_0()
                             .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(info.name.clone()))
-                            .when(info.name != info.folder, |d| d.child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(info.folder.clone())))
+                            .when(info.name != info.folder, |d| {
+                                d.child(
+                                    div().truncate().text_size(px(12.)).text_color(c.subtle).child(info.folder.clone()),
+                                )
+                            })
                             .when(info.damaged, |d| d.child(pill(t(cx, "worlds-damaged"), c.warning, c.warning_soft))),
                     )
                     .child(
@@ -607,8 +689,24 @@ impl HermesApp {
                     .gap(px(2.))
                     .w(px(130.))
                     .text_size(px(12.))
-                    .child(div().flex().items_center().gap(px(4.)).text_color(c.muted).child(icon(IconName::Clock, 12., c.muted)).child(last_played(info.last_played_ms, cx)))
-                    .child(div().flex().items_center().gap(px(4.)).text_color(c.subtle).child(icon(IconName::HardDrive, 12., c.subtle)).child(format_bytes(info.size_bytes, cx))),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(c.muted)
+                            .child(icon(IconName::Clock, 12., c.muted))
+                            .child(last_played(info.last_played_ms, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(c.subtle)
+                            .child(icon(IconName::HardDrive, 12., c.subtle))
+                            .child(format_bytes(info.size_bytes, cx)),
+                    ),
             )
             .child(
                 icon_button(("world-folder", i), IconName::FolderOpen, 30., false, cx)
@@ -656,17 +754,25 @@ impl HermesApp {
                 .child(div().text_color(c.muted).child(k))
                 .child(div().truncate().child(v))
         };
-        let world_backups: Vec<BackupInfo> = backups.iter().filter(|b| b.world_folder == info.folder).cloned().collect();
-        let last_backup: SharedString = world_backups.first().map(|b| backup_label(b, cx)).unwrap_or_else(|| t(cx, "worlds-backup-none"));
+        let world_backups: Vec<BackupInfo> =
+            backups.iter().filter(|b| b.world_folder == info.folder).cloned().collect();
+        let last_backup: SharedString =
+            world_backups.first().map(|b| backup_label(b, cx)).unwrap_or_else(|| t(cx, "worlds-backup-none"));
         let pack_rows: Vec<AnyElement> = match &packs {
-            None => vec![div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "discover-loading")).into_any_element()],
-            Some(list) if list.is_empty() => vec![div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "worlds-datapacks-empty")).into_any_element()],
+            None => {
+                vec![div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "discover-loading")).into_any_element()]
+            }
+            Some(list) if list.is_empty() => vec![
+                div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "worlds-datapacks-empty")).into_any_element(),
+            ],
             Some(list) => list
                 .iter()
                 .enumerate()
                 .map(|(i, p)| {
-                    let (st_t, inst_t, path_t, name_t) = (st.clone(), inst.clone(), info.path.clone(), p.file_name.clone());
-                    let (st_r, inst_r, path_r, name_r) = (st.clone(), inst.clone(), info.path.clone(), p.file_name.clone());
+                    let (st_t, inst_t, path_t, name_t) =
+                        (st.clone(), inst.clone(), info.path.clone(), p.file_name.clone());
+                    let (st_r, inst_r, path_r, name_r) =
+                        (st.clone(), inst.clone(), info.path.clone(), p.file_name.clone());
                     div()
                         .flex()
                         .items_center()
@@ -682,16 +788,27 @@ impl HermesApp {
                                 .flex_1()
                                 .min_w_0()
                                 .child(div().truncate().font_weight(FontWeight::MEDIUM).child(p.file_name.clone()))
-                                .when_some(p.description.clone(), |d, desc| d.child(div().truncate().text_size(px(11.)).text_color(c.subtle).child(desc))),
+                                .when_some(p.description.clone(), |d, desc| {
+                                    d.child(div().truncate().text_size(px(11.)).text_color(c.subtle).child(desc))
+                                }),
                         )
-                        .child(Switch::new(("datapack-toggle", i)).checked(p.enabled).disabled(locked).on_click(move |on, _, cx| {
-                            let on = *on;
-                            if Services::get(cx).mock {
-                                return;
-                            }
-                            let (path, name) = (path_t.clone(), name_t.clone());
-                            st_t.update(cx, |s, cx| s.run(&inst_t, move || worlds::set_datapack_enabled(&path, &name, on), |_, _, _| {}, cx));
-                        }))
+                        .child(Switch::new(("datapack-toggle", i)).checked(p.enabled).disabled(locked).on_click(
+                            move |on, _, cx| {
+                                let on = *on;
+                                if Services::get(cx).mock {
+                                    return;
+                                }
+                                let (path, name) = (path_t.clone(), name_t.clone());
+                                st_t.update(cx, |s, cx| {
+                                    s.run(
+                                        &inst_t,
+                                        move || worlds::set_datapack_enabled(&path, &name, on),
+                                        |_, _, _| {},
+                                        cx,
+                                    )
+                                });
+                            },
+                        ))
                         .child(
                             icon_button(("datapack-remove", i), IconName::Trash, 26., false, cx)
                                 .when(locked, |b| b.opacity(0.4))
@@ -711,7 +828,14 @@ impl HermesApp {
                                             &inst_r,
                                             move || worlds::remove_datapack(&path, &name, &trash),
                                             move |_, _, cx| {
-                                                AppModels::get(cx).toasts.update(cx, |t, cx| t.push(ToastKind::Info, Message::new("worlds-datapack-removed").arg("name", shown), None, cx));
+                                                AppModels::get(cx).toasts.update(cx, |t, cx| {
+                                                    t.push(
+                                                        ToastKind::Info,
+                                                        Message::new("worlds-datapack-removed").arg("name", shown),
+                                                        None,
+                                                        cx,
+                                                    )
+                                                });
                                             },
                                             cx,
                                         )
@@ -743,74 +867,100 @@ impl HermesApp {
             .border_1()
             .border_color(c.border)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(world_icon(w.icon.as_ref(), 48., cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(info.name.clone()))
-                            .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(info.folder.clone())),
-                    ),
+                div().flex().items_center().gap(px(12.)).child(world_icon(w.icon.as_ref(), 48., cx)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(info.name.clone()),
+                        )
+                        .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(info.folder.clone())),
+                ),
             )
             .child(fact(t(cx, "worlds-field-mode"), mode))
-            .child(fact(t(cx, "worlds-field-version"), info.version.clone().map(Into::into).unwrap_or_else(|| "—".into())))
+            .child(fact(
+                t(cx, "worlds-field-version"),
+                info.version.clone().map(Into::into).unwrap_or_else(|| "—".into()),
+            ))
             .child(fact(t(cx, "worlds-field-played"), played))
             .child(fact(t(cx, "worlds-field-size"), size.into()))
             .child(fact(t(cx, "worlds-field-backup"), last_backup))
             .child(
                 div().flex().gap(px(8.)).pt(px(4.)).child(
-                    button("world-backup", ButtonKind::Primary, Some(IconName::Archive), t(cx, "worlds-backup"), false, cx)
-                        .when(locked, |b| b.opacity(0.5).cursor_default())
-                        .when(!locked, |b| b.on_click(move |_, _, cx| backup_job(&inst_backup, &info_backup, st_backup.clone(), cx))),
+                    button(
+                        "world-backup",
+                        ButtonKind::Primary,
+                        Some(IconName::Archive),
+                        t(cx, "worlds-backup"),
+                        false,
+                        cx,
+                    )
+                    .when(locked, |b| b.opacity(0.5).cursor_default())
+                    .when(!locked, |b| {
+                        b.on_click(move |_, _, cx| backup_job(&inst_backup, &info_backup, st_backup.clone(), cx))
+                    }),
                 ),
             )
             .when(locked, |d| d.child(banner(Tone::Warning, t(cx, "worlds-locked"), None, &c)))
             .child(div().h(px(6.)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().child(label(t(cx, "worlds-datapacks"))))
-                    .child(
-                        button("datapack-add", ButtonKind::Ghost, Some(IconName::Plus), t(cx, "worlds-datapack-add"), true, cx)
-                            .when(locked, |b| b.opacity(0.5).cursor_default())
-                            .when(!locked, |b| {
-                                b.on_click(move |_, _, cx| {
-                                    if Services::get(cx).mock {
-                                        return;
-                                    }
-                                    let (st, inst, path, title, filter) =
-                                        (st_add.clone(), inst_add.clone(), path_add.clone(), add_title.clone(), add_filter.clone());
-                                    cx.spawn(async move |cx| {
-                                        let Some(files) = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, &["zip"]).pick_files().await else {
-                                            return;
-                                        };
-                                        let sources: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
-                                        cx.update(|cx| {
-                                            st.update(cx, |s, cx| {
-                                                s.run(
-                                                    &inst,
-                                                    move || {
-                                                        for src in &sources {
-                                                            worlds::add_datapack(&path, src)?;
-                                                        }
-                                                        Ok(())
-                                                    },
-                                                    |_, _, _| {},
-                                                    cx,
-                                                )
-                                            })
-                                        });
+                div().flex().items_center().child(div().flex_1().child(label(t(cx, "worlds-datapacks")))).child(
+                    button(
+                        "datapack-add",
+                        ButtonKind::Ghost,
+                        Some(IconName::Plus),
+                        t(cx, "worlds-datapack-add"),
+                        true,
+                        cx,
+                    )
+                    .when(locked, |b| b.opacity(0.5).cursor_default())
+                    .when(!locked, |b| {
+                        b.on_click(move |_, _, cx| {
+                            if Services::get(cx).mock {
+                                return;
+                            }
+                            let (st, inst, path, title, filter) = (
+                                st_add.clone(),
+                                inst_add.clone(),
+                                path_add.clone(),
+                                add_title.clone(),
+                                add_filter.clone(),
+                            );
+                            cx.spawn(async move |cx| {
+                                let Some(files) = rfd::AsyncFileDialog::new()
+                                    .set_title(title)
+                                    .add_filter(filter, &["zip"])
+                                    .pick_files()
+                                    .await
+                                else {
+                                    return;
+                                };
+                                let sources: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+                                cx.update(|cx| {
+                                    st.update(cx, |s, cx| {
+                                        s.run(
+                                            &inst,
+                                            move || {
+                                                for src in &sources {
+                                                    worlds::add_datapack(&path, src)?;
+                                                }
+                                                Ok(())
+                                            },
+                                            |_, _, _| {},
+                                            cx,
+                                        )
                                     })
-                                    .detach();
-                                })
-                            }),
-                    ),
+                                });
+                            })
+                            .detach();
+                        })
+                    }),
+                ),
             )
             .children(pack_rows)
             .child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "worlds-datapacks-hint")))
@@ -831,7 +981,13 @@ fn backup_label(b: &BackupInfo, cx: &App) -> SharedString {
 }
 
 /// "More" menu of a world row.
-fn world_menu(inst: &InstanceVm, w: &WorldInfo, st: &Entity<WorldsState>, locked: bool, cx: &mut Context<HermesApp>) -> Vec<MenuEntry> {
+fn world_menu(
+    inst: &InstanceVm,
+    w: &WorldInfo,
+    st: &Entity<WorldsState>,
+    locked: bool,
+    cx: &mut Context<HermesApp>,
+) -> Vec<MenuEntry> {
     let mock = Services::get(cx).mock;
     let mut entries = Vec::new();
     let path = w.path.clone();
@@ -842,9 +998,19 @@ fn world_menu(inst: &InstanceVm, w: &WorldInfo, st: &Entity<WorldsState>, locked
     }));
     let (i1, w1, s1) = (inst.clone(), w.clone(), st.clone());
     entries.push(
-        MenuEntry::item(IconName::Archive, t(cx, "worlds-backup"), move |_, _, cx| backup_job(&i1, &w1, s1.clone(), cx)).disabled(locked || mock),
+        MenuEntry::item(IconName::Archive, t(cx, "worlds-backup"), move |_, _, cx| {
+            backup_job(&i1, &w1, s1.clone(), cx)
+        })
+        .disabled(locked || mock),
     );
-    let others: Vec<InstanceVm> = AppModels::get(cx).instances.read(cx).instances.iter().filter(|o| o.id != inst.id && o.dir.is_some()).cloned().collect();
+    let others: Vec<InstanceVm> = AppModels::get(cx)
+        .instances
+        .read(cx)
+        .instances
+        .iter()
+        .filter(|o| o.id != inst.id && o.dir.is_some())
+        .cloned()
+        .collect();
     if !others.is_empty() {
         entries.push(MenuEntry::Header(t(cx, "worlds-copy-to")));
         for o in others.into_iter().take(8) {

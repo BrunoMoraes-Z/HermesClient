@@ -181,7 +181,16 @@ impl JavaInstall {
     /// Known vendor (well-known OpenJDK distributions or the Mojang runtime).
     pub fn known_vendor(&self) -> bool {
         const KNOWN: [&str; 11] = [
-            "oracle", "adoptium", "adoptopenjdk", "azul", "microsoft", "bellsoft", "ibm", "amazon", "red hat", "mojang",
+            "oracle",
+            "adoptium",
+            "adoptopenjdk",
+            "azul",
+            "microsoft",
+            "bellsoft",
+            "ibm",
+            "amazon",
+            "red hat",
+            "mojang",
             "eclipse",
         ];
         let v = self.vendor.to_ascii_lowercase();
@@ -201,11 +210,8 @@ pub fn parse_major(version: &str) -> Option<u32> {
 }
 
 pub(crate) fn version_key(version: &str) -> Vec<u32> {
-    let mut out: Vec<u32> = version
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse().ok())
-        .collect();
+    let mut out: Vec<u32> =
+        version.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
     if out.first() == Some(&1) && out.len() > 1 {
         out.remove(0);
     }
@@ -218,10 +224,7 @@ fn exe_name(base: &str) -> String {
 
 /// Given `java`/`javaw`, returns the validation binary (`java.exe` on Windows).
 pub fn probe_binary_for(path: &Path) -> PathBuf {
-    let is_javaw = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case("javaw"));
+    let is_javaw = path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("javaw"));
     if is_javaw {
         let candidate = path.with_file_name(exe_name("java"));
         if candidate.is_file() {

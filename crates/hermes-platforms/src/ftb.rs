@@ -105,12 +105,8 @@ impl FtbModpack {
 
 /// `https://www.feed-the-beast.com/modpacks/<id>-<slug>` (the site resolves the id alone too).
 pub fn website_url(id: i64, slug: Option<&str>) -> String {
-    let slug: String = slug
-        .unwrap_or("")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .take(120)
-        .collect();
+    let slug: String =
+        slug.unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(120).collect();
     if slug.is_empty() {
         format!("https://www.feed-the-beast.com/modpacks/{id}")
     } else {
@@ -122,7 +118,10 @@ pub fn website_url(id: i64, slug: Option<&str>) -> String {
 mod website_tests {
     #[test]
     fn website_urls() {
-        assert_eq!(super::website_url(126, Some("ftb-presents-direwolf20-121")), "https://www.feed-the-beast.com/modpacks/126-ftb-presents-direwolf20-121");
+        assert_eq!(
+            super::website_url(126, Some("ftb-presents-direwolf20-121")),
+            "https://www.feed-the-beast.com/modpacks/126-ftb-presents-direwolf20-121"
+        );
         assert_eq!(super::website_url(5, Some("../x?y")), "https://www.feed-the-beast.com/modpacks/5-xy");
         assert_eq!(super::website_url(5, None), "https://www.feed-the-beast.com/modpacks/5");
     }
@@ -173,7 +172,8 @@ impl FtbClient {
                 message: status.message.unwrap_or_else(|| format!("status {:?}", status.status)),
             });
         }
-        serde_json::from_value(value).map_err(|e| PlatformError::InvalidResponse { platform: Platform::Ftb, message: e.to_string() })
+        serde_json::from_value(value)
+            .map_err(|e| PlatformError::InvalidResponse { platform: Platform::Ftb, message: e.to_string() })
     }
 
     /// Ids of all public packs.
@@ -184,7 +184,11 @@ impl FtbClient {
 
     /// Ids of packs matching `term`.
     pub async fn search(&self, term: &str, limit: u32) -> Result<Vec<i64>> {
-        let url = build_url(&self.base, &["modpack", "search", &limit.clamp(1, 100).to_string()], &[("term", term.to_owned())])?;
+        let url = build_url(
+            &self.base,
+            &["modpack", "search", &limit.clamp(1, 100).to_string()],
+            &[("term", term.to_owned())],
+        )?;
         Ok(self.get_checked::<PackList>(&url, term).await?.packs)
     }
 

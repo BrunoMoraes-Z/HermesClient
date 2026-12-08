@@ -46,10 +46,7 @@ impl HermesApp {
         el.window_control_area(WindowControlArea::Drag)
             .when(cfg!(target_os = "linux"), |d| {
                 d.on_double_click(|_, window, _| toggle_maximize(window))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.titlebar_pressed = true),
-                    )
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_pressed = true))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_pressed = false))
                     .on_mouse_move(cx.listener(|this, ev: &gpui_kit::MouseMoveEvent, window, _| {
                         if ev.pressed_button != Some(MouseButton::Left) {
@@ -85,14 +82,19 @@ impl HermesApp {
     fn caption_button(&self, kind: Caption, maximized: bool, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let (id, glyph, area, tip) = match kind {
-            Caption::Minimize => ("caption-minimize", IconName::WindowMinimize, WindowControlArea::Min, "window-minimize"),
+            Caption::Minimize => {
+                ("caption-minimize", IconName::WindowMinimize, WindowControlArea::Min, "window-minimize")
+            }
             Caption::MaximizeOrRestore if maximized => {
                 ("caption-maximize", IconName::WindowRestore, WindowControlArea::Max, "window-restore")
             }
-            Caption::MaximizeOrRestore => ("caption-maximize", IconName::WindowMaximize, WindowControlArea::Max, "window-maximize"),
+            Caption::MaximizeOrRestore => {
+                ("caption-maximize", IconName::WindowMaximize, WindowControlArea::Max, "window-maximize")
+            }
             Caption::Close => ("caption-close", IconName::WindowClose, WindowControlArea::Close, "window-close"),
         };
-        let (hover_bg, hover_fg) = if kind == Caption::Close { (c.danger, gpui_kit::white()) } else { (c.surface2, c.text) };
+        let (hover_bg, hover_fg) =
+            if kind == Caption::Close { (c.danger, gpui_kit::white()) } else { (c.surface2, c.text) };
         let tip = t(cx, tip);
         div()
             .id(id)

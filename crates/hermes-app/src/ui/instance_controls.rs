@@ -91,7 +91,12 @@ impl ControlsState {
             let mut c = Controls { codec: Some(KeyCodec::Named), writable: true, ..Default::default() };
             c.rows = hermes_instance::keys::vanilla_keys_for(&version)
                 .into_iter()
-                .map(|d| KeyRow { id: d.id.into(), category: Some(d.category), binding: d.default_binding(), default: Some(d.default_binding()) })
+                .map(|d| KeyRow {
+                    id: d.id.into(),
+                    category: Some(d.category),
+                    binding: d.default_binding(),
+                    default: Some(d.default_binding()),
+                })
                 .collect();
             c.rows.push(KeyRow {
                 id: "key.cobblemon.open_menu".into(),
@@ -197,7 +202,12 @@ fn keycap_text(b: &Binding, cx: &App) -> SharedString {
 }
 
 impl HermesApp {
-    pub fn render_controls_tab(&mut self, inst: &InstanceVm, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_controls_tab(
+        &mut self,
+        inst: &InstanceVm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let st = self.screen::<ControlsState>(cx, |cx| cx.new(|cx| ControlsState::new(window, cx)));
         st.update(cx, |s, cx| s.ensure(inst, cx));
@@ -248,7 +258,13 @@ impl HermesApp {
                     .when(active, |d| d.bg(c.surface2).font_weight(FontWeight::SEMIBOLD))
                     .when(!active, |d| d.text_color(c.muted).hover(move |s| s.bg(c.surface2)))
                     .child(div().flex_1().child(label))
-                    .when(cat.is_none(), |d| d.child(crate::ui::widgets::tag("BETA", None, c.warning, c.warning_soft).h(px(18.)).text_size(px(10.))))
+                    .when(cat.is_none(), |d| {
+                        d.child(
+                            crate::ui::widgets::tag("BETA", None, c.warning, c.warning_soft)
+                                .h(px(18.))
+                                .text_size(px(10.)),
+                        )
+                    })
                     .child(div().text_size(px(12.)).text_color(c.subtle).child(count.to_string()))
                     .on_click(move |_, _, cx| {
                         st2.update(cx, |s, cx| {
@@ -268,14 +284,24 @@ impl HermesApp {
                 if query.is_empty() {
                     r.category == category
                 } else {
-                    action_label(&r.id, cx).to_lowercase().contains(&query) || keycap_text(&r.binding, cx).to_lowercase().contains(&query)
+                    action_label(&r.id, cx).to_lowercase().contains(&query)
+                        || keycap_text(&r.binding, cx).to_lowercase().contains(&query)
                 }
             })
             .cloned()
             .collect();
         let mut row_els: Vec<AnyElement> = Vec::new();
         for (i, r) in rows.iter().enumerate() {
-            row_els.push(self.render_key_row(inst, &st, i, r, capturing.as_deref() == Some(r.id.as_str()), conflicted.contains(r.id.as_str()), &focus, cx));
+            row_els.push(self.render_key_row(
+                inst,
+                &st,
+                i,
+                r,
+                capturing.as_deref() == Some(r.id.as_str()),
+                conflicted.contains(r.id.as_str()),
+                &focus,
+                cx,
+            ));
         }
         if loaded && row_els.is_empty() {
             row_els.push(div().p(px(20.)).text_color(c.muted).child(t(cx, "controls-empty")).into_any_element());
@@ -298,7 +324,11 @@ impl HermesApp {
                 .child(div().flex_1().child(ta(
                     cx,
                     "controls-conflict",
-                    crate::args![("key", key.to_string()), ("actions", names.join(" · ")), ("count", conflicts.len() as i64)],
+                    crate::args![
+                        ("key", key.to_string()),
+                        ("actions", names.join(" · ")),
+                        ("count", conflicts.len() as i64)
+                    ],
                 )))
         });
         let pending_total = controls.pending.max(deferred);
@@ -349,7 +379,11 @@ impl HermesApp {
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .child(div().w(px(260.)).child(Input::new(&search).prefix(icon(IconName::Search, 15., c.muted))))
+                            .child(div().w(px(260.)).child(Input::new(&search).prefix(icon(
+                                IconName::Search,
+                                15.,
+                                c.muted,
+                            ))))
                             .child(
                                 div()
                                     .flex()
@@ -362,21 +396,28 @@ impl HermesApp {
                             )
                             .child(div().flex_1())
                             .child(
-                                button("controls-reset-all", ButtonKind::Secondary, Some(IconName::RotateCcw), t(cx, "controls-restore-defaults"), false, cx)
-                                    .when(!locked, |b| {
-                                        b.on_click(move |_, _, cx| {
-                                            st_reset.update(cx, |s, cx| {
-                                                let changes: Vec<(String, Binding)> = s
-                                                    .controls
-                                                    .rows
-                                                    .iter()
-                                                    .filter(|r| !r.is_default())
-                                                    .filter_map(|r| r.default.clone().map(|d| (r.id.clone(), d)))
-                                                    .collect();
-                                                s.apply(&inst_reset, changes, cx);
-                                            })
+                                button(
+                                    "controls-reset-all",
+                                    ButtonKind::Secondary,
+                                    Some(IconName::RotateCcw),
+                                    t(cx, "controls-restore-defaults"),
+                                    false,
+                                    cx,
+                                )
+                                .when(!locked, |b| {
+                                    b.on_click(move |_, _, cx| {
+                                        st_reset.update(cx, |s, cx| {
+                                            let changes: Vec<(String, Binding)> = s
+                                                .controls
+                                                .rows
+                                                .iter()
+                                                .filter(|r| !r.is_default())
+                                                .filter_map(|r| r.default.clone().map(|d| (r.id.clone(), d)))
+                                                .collect();
+                                            s.apply(&inst_reset, changes, cx);
                                         })
-                                    }),
+                                    })
+                                }),
                             ),
                     )
                     .when_some(conflict_banner, |d, b| d.child(b))
@@ -391,7 +432,9 @@ impl HermesApp {
                             .border_color(c.border)
                             .overflow_hidden()
                             .children(row_els)
-                            .when(!loaded, |d| d.child(div().p(px(20.)).text_color(c.muted).child(t(cx, "library-loading")))),
+                            .when(!loaded, |d| {
+                                d.child(div().p(px(20.)).text_color(c.muted).child(t(cx, "library-loading")))
+                            }),
                     )
                     .child(
                         div()
@@ -531,9 +574,20 @@ impl HermesApp {
             .border_color(c.border)
             .when(capturing, |d| d.bg(c.surface2))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(label))
-            .when(capturing, |d| d.child(div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "controls-capture-hint"))))
+            .when(capturing, |d| {
+                d.child(div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "controls-capture-hint")))
+            })
             .child(keycap)
-            .child(div().w(px(130.)).flex().justify_end().text_size(px(12.)).text_color(c.subtle).truncate().child(default_text))
+            .child(
+                div()
+                    .w(px(130.))
+                    .flex()
+                    .justify_end()
+                    .text_size(px(12.))
+                    .text_color(c.subtle)
+                    .truncate()
+                    .child(default_text),
+            )
             .child(
                 div()
                     .id(("key-reset", i))

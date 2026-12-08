@@ -309,7 +309,10 @@ pub fn sanitize_jvm_args(args: &[String], instance_dir: &Path) -> SanitizeReport
             };
             report.removed.push(RemovedArg { arg: shown, reason: R::OverridesClasspath });
             continue;
-        } else if starts_any(&lower, &["--class-path=", "--module-path=", "--upgrade-module-path=", "-djava.class.path="]) {
+        } else if starts_any(
+            &lower,
+            &["--class-path=", "--module-path=", "--upgrade-module-path=", "-djava.class.path="],
+        ) {
             Some(R::OverridesClasspath)
         } else if let Some(value) = native_path_value(arg) {
             (!paths_inside(value, &base)).then_some(R::NativePathOutsideInstance)
@@ -394,7 +397,8 @@ impl Localize for FlagConflict {
 pub fn find_conflicts(args: &[String], memory_managed: bool, gc_preset_active: bool) -> Vec<FlagConflict> {
     let mut v = Vec::new();
     if memory_managed {
-        let mem: Vec<String> = args.iter().filter(|a| a.starts_with("-Xmx") || a.starts_with("-Xms")).cloned().collect();
+        let mem: Vec<String> =
+            args.iter().filter(|a| a.starts_with("-Xmx") || a.starts_with("-Xms")).cloned().collect();
         if !mem.is_empty() {
             v.push(FlagConflict { args: mem, kind: ConflictKind::MemoryFlags });
         }

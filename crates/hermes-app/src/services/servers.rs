@@ -34,7 +34,12 @@ pub struct ServerVm {
 
 impl ServerVm {
     pub fn from_entry(e: &ServerEntry) -> Self {
-        Self { name: e.name().to_owned(), address: e.ip().to_owned(), textures: e.accept_textures(), icon: e.icon_png().map(Arc::new) }
+        Self {
+            name: e.name().to_owned(),
+            address: e.ip().to_owned(),
+            textures: e.accept_textures(),
+            icon: e.icon_png().map(Arc::new),
+        }
     }
 }
 
@@ -96,7 +101,12 @@ pub fn cached(instance_id: &str, cx: &App) -> Vec<(String, String)> {
 
 /// Mock servers (screenshots).
 pub fn mock() -> Vec<(ServerVm, PingState)> {
-    let s = |name: &str, address: &str| ServerVm { name: name.into(), address: address.into(), textures: TexturePolicy::Prompt, icon: None };
+    let s = |name: &str, address: &str| ServerVm {
+        name: name.into(),
+        address: address.into(),
+        textures: TexturePolicy::Prompt,
+        icon: None,
+    };
     let on = |p: (i64, i64), ms: u64, motd: &str| PingState::Online {
         players: p,
         latency_ms: Some(ms),

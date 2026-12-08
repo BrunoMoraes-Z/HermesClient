@@ -41,7 +41,13 @@ fn inst(
         }
         .into(),
         mc_version: mc.into(),
-        java: if mc.starts_with("1.21") { 21 } else if mc.starts_with("1.20") { 17 } else { 8 },
+        java: if mc.starts_with("1.21") {
+            21
+        } else if mc.starts_with("1.20") {
+            17
+        } else {
+            8
+        },
         art: InstanceArt { glyph, from: Rgba::hex(colors.0), to: Rgba::hex(colors.1), image: None },
         sandbox_ok: !matches!(status, InstanceStatus::Alerts { .. }),
         status,
@@ -148,14 +154,102 @@ pub fn instances() -> Vec<InstanceVm> {
             Some(7),
         ),
         cobblemon,
-        inst("fo", "Fabulously Optimized", "vanilla", Fabric, "1.21.1", IconName::Gauge, (0x3DBE7E, 0x23885A), Idle, Some(120), Some(10)),
-        inst("vanilla", "Vanilla 1.21", "vanilla", Vanilla, "1.21.4", IconName::Box, (0x7DA35A, 0x527538), Idle, Some(410), Some(21)),
-        inst("skyfactory", "SkyFactory 4", "archive", Forge, "1.12.2", IconName::TreePine, (0x5BA8E8, 0x2F6FB0), Idle, Some(2_210), Some(400)),
-        inst("rlcraft", "RLCraft", "archive", Forge, "1.12.2", IconName::Skull, (0x9C3B3B, 0x5E1E1E), Idle, Some(1_830), Some(380)),
-        inst("pixelmon", "Pixelmon Reforged", "archive", Forge, "1.16.5", IconName::Egg, (0xE0559F, 0xA8306E), Idle, Some(1_420), Some(300)),
-        inst("enigmatica", "Enigmatica 6", "archive", Forge, "1.16.5", IconName::FlaskConical, (0x4FB0A8, 0x2B7A74), Idle, Some(3_200), Some(200)),
-        inst("beta", "Beta 1.7.3", "archive", Vanilla, "b1.7.3", IconName::Pickaxe, (0x8C7355, 0x5E4A33), Idle, Some(1_356), Some(600)),
-        inst("classic125", "Old School 1.2.5", "archive", Vanilla, "1.2.5", IconName::Hammer, (0xA0784C, 0x6B4E2E), Idle, Some(212), Some(45)),
+        inst(
+            "fo",
+            "Fabulously Optimized",
+            "vanilla",
+            Fabric,
+            "1.21.1",
+            IconName::Gauge,
+            (0x3DBE7E, 0x23885A),
+            Idle,
+            Some(120),
+            Some(10),
+        ),
+        inst(
+            "vanilla",
+            "Vanilla 1.21",
+            "vanilla",
+            Vanilla,
+            "1.21.4",
+            IconName::Box,
+            (0x7DA35A, 0x527538),
+            Idle,
+            Some(410),
+            Some(21),
+        ),
+        inst(
+            "skyfactory",
+            "SkyFactory 4",
+            "archive",
+            Forge,
+            "1.12.2",
+            IconName::TreePine,
+            (0x5BA8E8, 0x2F6FB0),
+            Idle,
+            Some(2_210),
+            Some(400),
+        ),
+        inst(
+            "rlcraft",
+            "RLCraft",
+            "archive",
+            Forge,
+            "1.12.2",
+            IconName::Skull,
+            (0x9C3B3B, 0x5E1E1E),
+            Idle,
+            Some(1_830),
+            Some(380),
+        ),
+        inst(
+            "pixelmon",
+            "Pixelmon Reforged",
+            "archive",
+            Forge,
+            "1.16.5",
+            IconName::Egg,
+            (0xE0559F, 0xA8306E),
+            Idle,
+            Some(1_420),
+            Some(300),
+        ),
+        inst(
+            "enigmatica",
+            "Enigmatica 6",
+            "archive",
+            Forge,
+            "1.16.5",
+            IconName::FlaskConical,
+            (0x4FB0A8, 0x2B7A74),
+            Idle,
+            Some(3_200),
+            Some(200),
+        ),
+        inst(
+            "beta",
+            "Beta 1.7.3",
+            "archive",
+            Vanilla,
+            "b1.7.3",
+            IconName::Pickaxe,
+            (0x8C7355, 0x5E4A33),
+            Idle,
+            Some(1_356),
+            Some(600),
+        ),
+        inst(
+            "classic125",
+            "Old School 1.2.5",
+            "archive",
+            Vanilla,
+            "1.2.5",
+            IconName::Hammer,
+            (0xA0784C, 0x6B4E2E),
+            Idle,
+            Some(212),
+            Some(45),
+        ),
     ]
 }
 
@@ -181,7 +275,12 @@ fn m(
         sha512: None,
         size: 0,
         update: (status == ContentStatus::UpdateAvailable).then(|| ModUpdate {
-            version_number: match name { "Fabric API" => "0.116.1+1.21.1", "Iris Shaders" => "1.8.4", _ => "latest" }.into(),
+            version_number: match name {
+                "Fabric API" => "0.116.1+1.21.1",
+                "Iris Shaders" => "1.8.4",
+                _ => "latest",
+            }
+            .into(),
             version_id: String::new(),
             file_name: String::new(),
             url: String::new(),
@@ -204,8 +303,26 @@ pub fn mods() -> Vec<ModVm> {
     use ContentSource::*;
     use ContentStatus::*;
     vec![
-        m("Cobblemon", Some("The Cobblemon Team"), Some("1.6.1"), Modrinth, Verified, true, IconName::Sparkles, 0xF2B33D),
-        m("Fabric API", Some("modmuss50"), Some("0.115.0+1.21.1"), Modrinth, UpdateAvailable, true, IconName::Box, 0xD9B48A),
+        m(
+            "Cobblemon",
+            Some("The Cobblemon Team"),
+            Some("1.6.1"),
+            Modrinth,
+            Verified,
+            true,
+            IconName::Sparkles,
+            0xF2B33D,
+        ),
+        m(
+            "Fabric API",
+            Some("modmuss50"),
+            Some("0.115.0+1.21.1"),
+            Modrinth,
+            UpdateAvailable,
+            true,
+            IconName::Box,
+            0xD9B48A,
+        ),
         m("Sodium", Some("jellysquid3"), Some("0.6.5"), Modrinth, Verified, true, IconName::Gauge, 0x3DBE7E),
         m("Iris Shaders", Some("coderbot"), Some("1.8.1"), Modrinth, UpdateAvailable, true, IconName::Sun, 0x8B6CF0),
         m("Jade", Some("Snownee"), Some("15.8.3"), CurseForge, Verified, true, IconName::Search, 0x4F6CF0),
@@ -223,7 +340,14 @@ pub fn jar_mods(instance_id: &str) -> Vec<crate::services::jarmods::JarModVm> {
         return Vec::new();
     }
     let mismatch = std::env::var("HERMES_MOCK_JARMODS").is_ok_and(|v| v == "mismatch");
-    let row = |file: &str, kind: JarModKind, version: Option<&str>, status: JarModStatus, origin: JarModOrigin, enabled: bool, before: bool, size: u64| JarModVm {
+    let row = |file: &str,
+               kind: JarModKind,
+               version: Option<&str>,
+               status: JarModStatus,
+               origin: JarModOrigin,
+               enabled: bool,
+               before: bool,
+               size: u64| JarModVm {
         path: format!("jarmods/{file}"),
         file_name: file.into(),
         enabled,
@@ -236,15 +360,60 @@ pub fn jar_mods(instance_id: &str) -> Vec<crate::services::jarmods::JarModVm> {
         abs: None,
     };
     let modloader = if mismatch {
-        row("ModLoader 1.2.4.zip", JarModKind::ModLoader, Some("1.2.4"), JarModStatus::Mismatch { built_for: "1.2.4".into() }, JarModOrigin::User, true, true, 77_412)
+        row(
+            "ModLoader 1.2.4.zip",
+            JarModKind::ModLoader,
+            Some("1.2.4"),
+            JarModStatus::Mismatch { built_for: "1.2.4".into() },
+            JarModOrigin::User,
+            true,
+            true,
+            77_412,
+        )
     } else {
-        row("ModLoader 1.2.5.zip", JarModKind::ModLoader, Some("1.2.5"), JarModStatus::Verified, JarModOrigin::User, true, true, 78_015)
+        row(
+            "ModLoader 1.2.5.zip",
+            JarModKind::ModLoader,
+            Some("1.2.5"),
+            JarModStatus::Verified,
+            JarModOrigin::User,
+            true,
+            true,
+            78_015,
+        )
     };
     vec![
         modloader,
-        row("Rei's Minimap v3.2_05.zip", JarModKind::Other, None, JarModStatus::Ok, JarModOrigin::User, true, false, 221_304),
-        row("TooManyItems 2012-04-07.zip", JarModKind::Other, None, JarModStatus::Ok, JarModOrigin::User, false, false, 96_880),
-        row("OptiFine_1.2.5_HD_C7.zip", JarModKind::Other, None, JarModStatus::Ok, JarModOrigin::Imported, true, false, 652_118),
+        row(
+            "Rei's Minimap v3.2_05.zip",
+            JarModKind::Other,
+            None,
+            JarModStatus::Ok,
+            JarModOrigin::User,
+            true,
+            false,
+            221_304,
+        ),
+        row(
+            "TooManyItems 2012-04-07.zip",
+            JarModKind::Other,
+            None,
+            JarModStatus::Ok,
+            JarModOrigin::User,
+            false,
+            false,
+            96_880,
+        ),
+        row(
+            "OptiFine_1.2.5_HD_C7.zip",
+            JarModKind::Other,
+            None,
+            JarModStatus::Ok,
+            JarModOrigin::Imported,
+            true,
+            false,
+            652_118,
+        ),
     ]
 }
 
@@ -253,29 +422,57 @@ pub fn jar_mods(instance_id: &str) -> Vec<crate::services::jarmods::JarModVm> {
 pub fn pending_manual() -> std::collections::HashMap<String, Vec<crate::services::manual::PendingFile>> {
     use crate::services::manual::PendingFile;
     use hermes_platforms::{FileHashes, ManualDownload, Platform};
-    let file = |title: &str, slug: &str, project: &str, file_id: &str, name: &str, dest: &str, size: u64, required: bool| {
-        PendingFile::new(
-            ManualDownload {
-                platform: Platform::CurseForge,
-                page_url: format!("https://www.curseforge.com/minecraft/{slug}/download/{file_id}"),
-                file_name: name.into(),
-                project_id: project.into(),
-                file_id: file_id.into(),
-                size: Some(size),
-                hashes: FileHashes { sha1: Some("0".repeat(40)), murmur2: Some(1), ..FileHashes::default() },
-                dest_rel: Some(format!("{dest}/{name}")),
-            },
-            Some(title.into()),
-            required,
-        )
-    };
+    let file =
+        |title: &str, slug: &str, project: &str, file_id: &str, name: &str, dest: &str, size: u64, required: bool| {
+            PendingFile::new(
+                ManualDownload {
+                    platform: Platform::CurseForge,
+                    page_url: format!("https://www.curseforge.com/minecraft/{slug}/download/{file_id}"),
+                    file_name: name.into(),
+                    project_id: project.into(),
+                    file_id: file_id.into(),
+                    size: Some(size),
+                    hashes: FileHashes { sha1: Some("0".repeat(40)), murmur2: Some(1), ..FileHashes::default() },
+                    dest_rel: Some(format!("{dest}/{name}")),
+                },
+                Some(title.into()),
+                required,
+            )
+        };
     let mut map = std::collections::HashMap::new();
     map.insert(
         "cobblemon".to_owned(),
         vec![
-            file("Xaero's World Map", "mc-mods/xaeros-world-map", "317780", "5658219", "XaerosWorldMap_1.39.2_Fabric_1.21.jar", "mods", 1_284_311, true),
-            file("Cobblemon Additions", "mc-mods/cobblemon-additions", "1028456", "5811094", "cobblemon-additions-2.3.0.jar", "mods", 412_908, true),
-            file("Cobblemon Pastel Pack", "texture-packs/cobblemon-pastel", "1094471", "5790333", "Cobblemon-Pastel-1.3.zip", "resourcepacks", 8_902_114, false),
+            file(
+                "Xaero's World Map",
+                "mc-mods/xaeros-world-map",
+                "317780",
+                "5658219",
+                "XaerosWorldMap_1.39.2_Fabric_1.21.jar",
+                "mods",
+                1_284_311,
+                true,
+            ),
+            file(
+                "Cobblemon Additions",
+                "mc-mods/cobblemon-additions",
+                "1028456",
+                "5811094",
+                "cobblemon-additions-2.3.0.jar",
+                "mods",
+                412_908,
+                true,
+            ),
+            file(
+                "Cobblemon Pastel Pack",
+                "texture-packs/cobblemon-pastel",
+                "1094471",
+                "5790333",
+                "Cobblemon-Pastel-1.3.zip",
+                "resourcepacks",
+                8_902_114,
+                false,
+            ),
         ],
     );
     map
@@ -286,11 +483,26 @@ pub fn log_lines() -> Vec<(&'static str, &'static str, &'static str, &'static st
     vec![
         ("12:41:02", "INFO", "main", "Setting user: Bruno_MC"),
         ("12:41:03", "INFO", "main", "Loading Minecraft 1.21.1 with Fabric Loader 0.16.9"),
-        ("12:41:04", "INFO", "FabricLoader", "Loading 142 mods: cobblemon 1.6.1, fabric-api 0.115.0, sodium 0.6.5, ..."),
+        (
+            "12:41:04",
+            "INFO",
+            "FabricLoader",
+            "Loading 142 mods: cobblemon 1.6.1, fabric-api 0.115.0, sodium 0.6.5, ...",
+        ),
         ("12:41:07", "WARN", "Sodium", "Detected outdated graphics driver (NVIDIA 531.18). Consider updating."),
-        ("12:41:09", "SANDBOX", "broker", "Mediated request: open URL https://cobblemon.com/wiki (allowed by the user)"),
+        (
+            "12:41:09",
+            "SANDBOX",
+            "broker",
+            "Mediated request: open URL https://cobblemon.com/wiki (allowed by the user)",
+        ),
         ("12:41:12", "INFO", "Render thread", "Backend library: LWJGL version 3.3.3"),
-        ("12:41:15", "SANDBOX", "policy", "Blocked: read of %LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cookies by coolmod-1.0.jar"),
+        (
+            "12:41:15",
+            "SANDBOX",
+            "policy",
+            "Blocked: read of %LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cookies by coolmod-1.0.jar",
+        ),
         ("12:41:15", "ERROR", "coolmod", "java.nio.file.AccessDeniedException: C:\\Users\\...\\Cookies"),
         ("12:41:18", "INFO", "Render thread", "Created: 2048x1024x4 minecraft:textures/atlas/blocks.png-atlas"),
         ("12:41:22", "INFO", "Server thread", "Preparing level \"Mundo Cobblemon\""),

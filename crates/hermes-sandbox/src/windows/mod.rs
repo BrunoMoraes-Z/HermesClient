@@ -26,7 +26,7 @@ use windows::Win32::System::JobObjects::TerminateJobObject;
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, CreateProcessW, DeleteProcThreadAttributeList,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
@@ -38,8 +38,8 @@ use windows::core::PWSTR;
 use self::appcontainer::Capability;
 use self::util::{LocalSid, os_err, owned, pcwstr, raw, sid_to_string, wide};
 use crate::{
-    AclLedger, AppContainerStage, ExitStatus, GameProcess, GrantAccess, IsolationLevel, ProcessOutput,
-    SandboxError, SpawnOptions, SpawnReport, cmdline,
+    AclLedger, AppContainerStage, ExitStatus, GameProcess, GrantAccess, IsolationLevel, ProcessOutput, SandboxError,
+    SpawnOptions, SpawnReport, cmdline,
 };
 
 pub use self::appcontainer::delete_appcontainer_profile;
@@ -66,7 +66,11 @@ impl ProcessInner {
     pub async fn wait(&self) -> Result<ExitStatus, SandboxError> {
         match self.wait_timeout_inner(None).await? {
             Some(s) => Ok(s),
-            None => Err(SandboxError::Os { op: "WaitForSingleObject", code: 0, message: "infinite wait returned timeout".into() }),
+            None => Err(SandboxError::Os {
+                op: "WaitForSingleObject",
+                code: 0,
+                message: "infinite wait returned timeout".into(),
+            }),
         }
     }
 
@@ -126,7 +130,11 @@ pub fn revoke_ledger(path: &Path) -> Result<(), SandboxError> {
 
 fn java_home(java: &Path) -> Option<PathBuf> {
     let bin = java.parent()?;
-    if bin.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) { bin.parent().map(Path::to_path_buf) } else { Some(bin.to_path_buf()) }
+    if bin.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+        bin.parent().map(Path::to_path_buf)
+    } else {
+        Some(bin.to_path_buf())
+    }
 }
 
 /// (path, access) pairs the container SID must receive.
@@ -194,8 +202,15 @@ impl AttrList {
         let _ = unsafe { InitializeProcThreadAttributeList(None, count, None, &mut size) };
         let mut buf = vec![0u8; size];
         // SAFETY: buffer of the requested size.
-        unsafe { InitializeProcThreadAttributeList(Some(LPPROC_THREAD_ATTRIBUTE_LIST(buf.as_mut_ptr().cast())), count, None, &mut size) }
-            .map_err(|e| os_err("InitializeProcThreadAttributeList", e))?;
+        unsafe {
+            InitializeProcThreadAttributeList(
+                Some(LPPROC_THREAD_ATTRIBUTE_LIST(buf.as_mut_ptr().cast())),
+                count,
+                None,
+                &mut size,
+            )
+        }
+        .map_err(|e| os_err("InitializeProcThreadAttributeList", e))?;
         Ok(Self { buf })
     }
 
@@ -342,7 +357,9 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
         for d in opts.drives() {
             match vdrive::allow_query(d.letter, sid.0) {
                 Ok(changed) => tracing::debug!(letter = %d.letter, changed, "drive link queryable by the AppContainer"),
-                Err(e) => tracing::warn!(letter = %d.letter, error = %e, "could not let the AppContainer query the drive link"),
+                Err(e) => {
+                    tracing::warn!(letter = %d.letter, error = %e, "could not let the AppContainer query the drive link")
+                }
             }
         }
 

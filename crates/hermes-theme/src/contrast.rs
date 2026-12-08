@@ -76,11 +76,7 @@ mod tests {
         let mut c = builtin_theme("light").unwrap().colors;
         c.muted = Rgba::hex(0xA0A8B4);
         let issues = validate_contrast(&c);
-        assert_eq!(
-            issues.iter().filter(|i| i.foreground == "muted").count(),
-            2,
-            "{issues:?}"
-        );
+        assert_eq!(issues.iter().filter(|i| i.foreground == "muted").count(), 2, "{issues:?}");
     }
 
     #[test]

@@ -169,7 +169,10 @@ impl SolderMod {
     /// Download spec into `dir` (the downloader cannot check MD5: call [`verify_md5`] afterwards).
     pub fn to_download_spec(&self, dir: &Path) -> Result<DownloadSpec> {
         if !(self.url.starts_with("https://") || self.url.starts_with("http://")) {
-            return Err(PlatformError::InvalidResponse { platform: Platform::Technic, message: format!("invalid mod URL {}", self.url) });
+            return Err(PlatformError::InvalidResponse {
+                platform: Platform::Technic,
+                message: format!("invalid mod URL {}", self.url),
+            });
         }
         let file_name = crate::pack::sanitize_file_name(&format!("{}-{}.zip", self.name, self.version))?;
         Ok(DownloadSpec { url: self.url.clone(), dest: dir.join(file_name), hash: None, size: self.filesize })

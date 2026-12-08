@@ -7,7 +7,9 @@ use hermes_platforms::curseforge::{CfProject, apply_manual};
 use hermes_platforms::pack::{
     self, MrpackOptions, OpenedPack, PackError, PackFormat, PackLimits, parse_curseforge_pack, parse_mrpack,
 };
-use hermes_platforms::{FileHashes, Platform, ProjectDetails, ProjectType, ProjectVersion, ReleaseChannel, SideSupport, VersionFile};
+use hermes_platforms::{
+    FileHashes, Platform, ProjectDetails, ProjectType, ProjectVersion, ReleaseChannel, SideSupport, VersionFile,
+};
 use zip::write::SimpleFileOptions;
 
 const SHA1: &str = "bcdbf37d9494e405cba210d7a80ed58e756297b5";
@@ -67,7 +69,8 @@ fn valid_mrpack() -> Vec<u8> {
 
 #[test]
 fn valid_mrpack_produces_plan() {
-    let (plan, mut archive) = parse_mrpack(Cursor::new(valid_mrpack()), PackLimits::default(), &MrpackOptions::default()).unwrap();
+    let (plan, mut archive) =
+        parse_mrpack(Cursor::new(valid_mrpack()), PackLimits::default(), &MrpackOptions::default()).unwrap();
     assert_eq!(plan.format, PackFormat::Modrinth);
     assert_eq!(plan.name, "Test Pack");
     assert_eq!(plan.version.as_deref(), Some("1.2.0"));
@@ -105,7 +108,8 @@ fn valid_mrpack_produces_plan() {
 
 #[test]
 fn zip_slip_entry_is_rejected() {
-    for evil in ["overrides/../../evil.bat", "../evil.jar", "/abs/evil", "C:/Windows/evil.dll", "overrides\\..\\..\\x"] {
+    for evil in ["overrides/../../evil.bat", "../evil.jar", "/abs/evil", "C:/Windows/evil.dll", "overrides\\..\\..\\x"]
+    {
         let bytes = zip_bytes(&[("modrinth.index.json", &index(serde_json::json!([]))), (evil, b"pwned")]);
         let err = parse_mrpack(Cursor::new(bytes), PackLimits::default(), &MrpackOptions::default()).unwrap_err();
         assert!(matches!(err, PackError::UnsafePath { .. }), "{evil}: {err:?}");
@@ -154,16 +158,26 @@ fn missing_hash_and_bad_format_are_rejected() {
         "dependencies": { "minecraft": "1.20.1" }
     }))
     .unwrap();
-    let err = parse_mrpack(Cursor::new(zip_bytes(&[("modrinth.index.json", &idx)])), PackLimits::default(), &MrpackOptions::default())
-        .unwrap_err();
+    let err = parse_mrpack(
+        Cursor::new(zip_bytes(&[("modrinth.index.json", &idx)])),
+        PackLimits::default(),
+        &MrpackOptions::default(),
+    )
+    .unwrap_err();
     assert!(matches!(err, PackError::InvalidManifest { .. }), "{err:?}");
 
-    let idx = serde_json::to_vec(&serde_json::json!({ "formatVersion": 2, "game": "minecraft", "dependencies": {} })).unwrap();
-    let err = parse_mrpack(Cursor::new(zip_bytes(&[("modrinth.index.json", &idx)])), PackLimits::default(), &MrpackOptions::default())
-        .unwrap_err();
+    let idx = serde_json::to_vec(&serde_json::json!({ "formatVersion": 2, "game": "minecraft", "dependencies": {} }))
+        .unwrap();
+    let err = parse_mrpack(
+        Cursor::new(zip_bytes(&[("modrinth.index.json", &idx)])),
+        PackLimits::default(),
+        &MrpackOptions::default(),
+    )
+    .unwrap_err();
     assert!(matches!(err, PackError::Unsupported(_)), "{err:?}");
 
-    let err = parse_mrpack(Cursor::new(b"not a zip".to_vec()), PackLimits::default(), &MrpackOptions::default()).unwrap_err();
+    let err =
+        parse_mrpack(Cursor::new(b"not a zip".to_vec()), PackLimits::default(), &MrpackOptions::default()).unwrap_err();
     assert!(matches!(err, PackError::Zip(_)));
 }
 

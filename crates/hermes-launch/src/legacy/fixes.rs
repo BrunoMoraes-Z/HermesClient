@@ -164,7 +164,10 @@ mod tests {
         assert_eq!(recorded.trim(), expected, "java/legacyfix sources changed: run java/legacyfix/build.ps1");
         let manifest = String::from_utf8(jar_entry("META-INF/MANIFEST.MF").unwrap()).unwrap();
         assert!(manifest.contains("Premain-Class: dev.hermesclient.legacyfix.Agent"));
-        for class in ["dev/hermesclient/legacyfix/UrlRewriter.class", "dev/hermesclient/legacyfix/protocol/hermeslegacy/Handler.class"] {
+        for class in [
+            "dev/hermesclient/legacyfix/UrlRewriter.class",
+            "dev/hermesclient/legacyfix/protocol/hermeslegacy/Handler.class",
+        ] {
             let bytes = jar_entry(class).unwrap();
             // Java 7 class files (major 51): FML 1.6's ASM 4 scans every classpath jar.
             assert_eq!(&bytes[..4], &[0xCA, 0xFE, 0xBA, 0xBE]);
@@ -189,10 +192,10 @@ mod tests {
         let mut msa = Credentials::offline("Alex_1");
         msa.user_type = crate::account::UserType::Msa;
         assert!(agent_jvm_arg(&msa, false).ends_with(&format!("player=Alex_1,uuid={}", msa.uuid.simple())));
-        assert!(
-            agent_jvm_arg(&msa, true)
-                .ends_with(&format!("player=Alex_1,uuid={},textures=${{hermes_launch_directory}}/legacy-textures", msa.uuid.simple()))
-        );
+        assert!(agent_jvm_arg(&msa, true).ends_with(&format!(
+            "player=Alex_1,uuid={},textures=${{hermes_launch_directory}}/legacy-textures",
+            msa.uuid.simple()
+        )));
         let odd = Credentials::offline("name with,comma");
         assert!(agent_jvm_arg(&odd, false).ends_with(".jar"));
         assert!(agent_jvm_arg(&odd, true).ends_with(".jar"), "no player, no local textures");

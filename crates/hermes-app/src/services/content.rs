@@ -197,7 +197,9 @@ pub fn record_sources(instance_dir: &Path, sources: &HashMap<String, (String, St
     let mut lock = ContentLock::load(instance_dir)?;
     let mut changed = false;
     for e in lock.entries.iter_mut() {
-        if let (LockSource::Local, Some((project_id, version_id))) = (&e.source, sources.get(&e.sha1.to_ascii_lowercase())) {
+        if let (LockSource::Local, Some((project_id, version_id))) =
+            (&e.source, sources.get(&e.sha1.to_ascii_lowercase()))
+        {
             e.source = LockSource::Modrinth { project_id: project_id.clone(), version_id: version_id.clone() };
             changed = true;
         }
@@ -238,7 +240,12 @@ pub async fn apply_update(
     if hash.is_none() {
         return Err(super::errors::internal_error("the platform did not publish a hash for the file"));
     }
-    let spec = DownloadSpec { url: update.url.clone(), dest: dest.clone(), hash, size: (update.size > 0).then_some(update.size) };
+    let spec = DownloadSpec {
+        url: update.url.clone(),
+        dest: dest.clone(),
+        hash,
+        size: (update.size > 0).then_some(update.size),
+    };
     downloader.download(&spec, &cancel).await.map_err(|e| user_error(&e))?;
     let was_disabled = old_path.to_string_lossy().ends_with(content::DISABLED_SUFFIX);
     tokio::task::spawn_blocking(move || -> Result<PathBuf, InstanceError> {

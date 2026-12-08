@@ -167,7 +167,8 @@ fn flags_unknown_failure_is_reported() {
 
 #[test]
 fn sanitizer_removes_dangerous_flags() {
-    let inst = if cfg!(windows) { PathBuf::from(r"C:\data\instances\pack") } else { PathBuf::from("/data/instances/pack") };
+    let inst =
+        if cfg!(windows) { PathBuf::from(r"C:\data\instances\pack") } else { PathBuf::from("/data/instances/pack") };
     let inside = inst.join("natives").display().to_string();
     let input = args(&[
         "-Xmx4G",
@@ -348,9 +349,16 @@ fn memory_validation() {
     let kinds = |v: Vec<MemoryIssue>| v.into_iter().map(|i| i.kind).collect::<Vec<_>>();
     assert!(validate_memory(1024, 4096, Some(16384), false).is_empty());
     assert_eq!(kinds(validate_memory(4096, 2048, Some(16384), false)), vec![MemoryIssueKind::MinAboveMax]);
-    assert!(matches!(kinds(validate_memory(1024, 32768, Some(16384), false))[0], MemoryIssueKind::MaxAboveSystemRam { .. }));
-    assert!(kinds(validate_memory(512, 2048, None, true)).contains(&MemoryIssueKind::Exceeds32BitLimit { limit_mb: 1400 }));
-    assert!(kinds(validate_memory(128, 256, None, false)).contains(&MemoryIssueKind::MaxTooLow { min_allowed_mb: 512 }));
+    assert!(matches!(
+        kinds(validate_memory(1024, 32768, Some(16384), false))[0],
+        MemoryIssueKind::MaxAboveSystemRam { .. }
+    ));
+    assert!(
+        kinds(validate_memory(512, 2048, None, true)).contains(&MemoryIssueKind::Exceeds32BitLimit { limit_mb: 1400 })
+    );
+    assert!(
+        kinds(validate_memory(128, 256, None, false)).contains(&MemoryIssueKind::MaxTooLow { min_allowed_mb: 512 })
+    );
 }
 
 #[test]
@@ -371,12 +379,21 @@ fn gc_presets_by_version() {
     assert!(big.flags.contains(&"-XX:G1HeapRegionSize=16M".to_owned()));
     assert!(big.notes.contains(&GcNote::LargeHeapPreferZgc));
 
-    assert_eq!(gc_flags(GcPreset::ZgcGenerational, 21, VmKind::HotSpot, 8192).flags, vec!["-XX:+UseZGC", "-XX:+ZGenerational"]);
-    assert_eq!(gc_flags(GcPreset::ZgcGenerational, 22, VmKind::HotSpot, 8192).flags, vec!["-XX:+UseZGC", "-XX:+ZGenerational"]);
+    assert_eq!(
+        gc_flags(GcPreset::ZgcGenerational, 21, VmKind::HotSpot, 8192).flags,
+        vec!["-XX:+UseZGC", "-XX:+ZGenerational"]
+    );
+    assert_eq!(
+        gc_flags(GcPreset::ZgcGenerational, 22, VmKind::HotSpot, 8192).flags,
+        vec!["-XX:+UseZGC", "-XX:+ZGenerational"]
+    );
     assert_eq!(gc_flags(GcPreset::ZgcGenerational, 23, VmKind::HotSpot, 8192).flags, vec!["-XX:+UseZGC"]);
     assert_eq!(gc_flags(GcPreset::ZgcGenerational, 25, VmKind::HotSpot, 8192).flags, vec!["-XX:+UseZGC"]);
     let z17 = gc_flags(GcPreset::ZgcGenerational, 17, VmKind::HotSpot, 8192);
-    assert_eq!((z17.flags.clone(), z17.notes.clone()), (vec!["-XX:+UseZGC".to_owned()], vec![GcNote::ZgcNonGenerational { major: 17 }]));
+    assert_eq!(
+        (z17.flags.clone(), z17.notes.clone()),
+        (vec!["-XX:+UseZGC".to_owned()], vec![GcNote::ZgcNonGenerational { major: 17 }])
+    );
     let z8 = gc_flags(GcPreset::ZgcGenerational, 8, VmKind::HotSpot, 4096);
     assert_eq!(z8.flags[0], "-XX:+UseG1GC");
     assert_eq!(z8.notes, vec![GcNote::ZgcUnavailable { major: 8 }]);
@@ -386,7 +403,10 @@ fn gc_presets_by_version() {
         gc_flags(GcPreset::Shenandoah, 25, VmKind::HotSpot, 4096).flags,
         vec!["-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational"]
     );
-    assert_eq!(gc_flags(GcPreset::Shenandoah, 8, VmKind::HotSpot, 4096).notes, vec![GcNote::ShenandoahUnavailable { major: 8 }]);
+    assert_eq!(
+        gc_flags(GcPreset::Shenandoah, 8, VmKind::HotSpot, 4096).notes,
+        vec![GcNote::ShenandoahUnavailable { major: 8 }]
+    );
 
     assert!(gc_flags(GcPreset::Custom, 21, VmKind::HotSpot, 4096).flags.is_empty());
     let j9 = gc_flags(GcPreset::G1, 21, VmKind::OpenJ9, 4096);
@@ -415,7 +435,14 @@ fn locales_have_the_same_ids() {
 fn every_emitted_message_exists() {
     let en = ftl_ids(FTL_EN_US);
     let mut ids: Vec<String> = Vec::new();
-    for s in [JavaSource::Managed, JavaSource::Registry, JavaSource::JavaHome, JavaSource::Common, JavaSource::User, JavaSource::Path] {
+    for s in [
+        JavaSource::Managed,
+        JavaSource::Registry,
+        JavaSource::JavaHome,
+        JavaSource::Common,
+        JavaSource::User,
+        JavaSource::Path,
+    ] {
         ids.push(s.message().id);
     }
     for i in [
@@ -466,7 +493,17 @@ fn every_emitted_message_exists() {
         P::Deprecated,
         P::JvmFailed,
     ] {
-        ids.push(InvalidFlag { flag: String::new(), arg_index: None, line: String::new(), problem: p, severity: Severity::Error }.message().id);
+        ids.push(
+            InvalidFlag {
+                flag: String::new(),
+                arg_index: None,
+                line: String::new(),
+                problem: p,
+                severity: Severity::Error,
+            }
+            .message()
+            .id,
+        );
     }
     use RemovalReason as R;
     for r in [

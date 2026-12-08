@@ -26,10 +26,8 @@ fn sha256_hex(b: &[u8]) -> String {
 
 fn installer(base: &str, java_dir: &Path) -> RuntimeInstaller {
     let http = HttpClient::new(HttpClientConfig::default()).unwrap();
-    RuntimeInstaller::new(http, java_dir).with_urls(ProviderUrls {
-        mojang_index: format!("{base}/mojang/all.json"),
-        adoptium_api: base.to_owned(),
-    })
+    RuntimeInstaller::new(http, java_dir)
+        .with_urls(ProviderUrls { mojang_index: format!("{base}/mojang/all.json"), adoptium_api: base.to_owned() })
 }
 
 fn request() -> RuntimeRequest {
@@ -128,10 +126,8 @@ async fn serve_with(build: impl FnOnce(&str) -> HashMap<String, Vec<u8>>) -> Str
                     Some(b) => ("200 OK", b.clone()),
                     None => ("404 Not Found", b"not found".to_vec()),
                 };
-                let header = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
+                let header =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = sock.write_all(header.as_bytes()).await;
                 let _ = sock.write_all(&body).await;
                 let _ = sock.shutdown().await;
@@ -146,10 +142,12 @@ fn leftovers(java_dir: &Path) -> Vec<PathBuf> {
         .map(|rd| {
             rd.flatten()
                 .map(|e| e.path())
-                .filter(|p| p.file_name().is_some_and(|n| {
-                    let n = n.to_string_lossy();
-                    n.starts_with(".staging") || n.starts_with(".old") || n.starts_with(".flatten")
-                }))
+                .filter(|p| {
+                    p.file_name().is_some_and(|n| {
+                        let n = n.to_string_lossy();
+                        n.starts_with(".staging") || n.starts_with(".old") || n.starts_with(".flatten")
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -232,7 +230,8 @@ async fn rejects_traversal_in_mojang_manifest() {
     let tmp = tempfile::tempdir().unwrap();
     let java_dir = tmp.path().join("java");
     let base = serve_with(|b| {
-        let manifest = serde_json::to_vec(&serde_json::json!({"files": {"../../evil": {"type": "directory"}}})).unwrap();
+        let manifest =
+            serde_json::to_vec(&serde_json::json!({"files": {"../../evil": {"type": "directory"}}})).unwrap();
         let index = serde_json::json!({"windows-x64": {"java-runtime-delta": [{
             "manifest": {"sha1": sha1_hex(&manifest), "size": manifest.len(), "url": format!("{b}/m.json")},
             "version": {"name": "21.0.7"}}]}});

@@ -42,13 +42,17 @@ pub fn show_instance_content(instance_id: &str, cx: &mut App) {
 
 /// Toast action that opens a URL in the browser (`https` only).
 pub fn open_url_action(label: &str, url: String) -> Option<ToastAction> {
-    url.starts_with("https://").then(|| ToastAction { label: Message::new(label), run: Rc::new(move |cx: &mut App| cx.open_url(&url)) })
+    url.starts_with("https://")
+        .then(|| ToastAction { label: Message::new(label), run: Rc::new(move |cx: &mut App| cx.open_url(&url)) })
 }
 
 /// Toast action "Show" → the instance's missing files.
 pub fn show_action(instance_id: &str) -> ToastAction {
     let id = instance_id.to_owned();
-    ToastAction { label: Message::new("missing-action-show"), run: Rc::new(move |cx: &mut App| show_instance_content(&id, cx)) }
+    ToastAction {
+        label: Message::new("missing-action-show"),
+        run: Rc::new(move |cx: &mut App| show_instance_content(&id, cx)),
+    }
 }
 
 /// A finished job: id, instance, and the failure message + actions.
@@ -215,7 +219,8 @@ impl MissingFiles {
             }) else {
                 continue;
             };
-            let mut buttons: Vec<ToastAction> = open_url_action("error-action-download-manually", url).into_iter().collect();
+            let mut buttons: Vec<ToastAction> =
+                open_url_action("error-action-download-manually", url).into_iter().collect();
             if let Some(i) = &instance {
                 buttons.push(show_action(i));
             }
@@ -227,7 +232,8 @@ impl MissingFiles {
 
     /// Starts the Downloads poller while anything is pending (never in mock mode).
     fn ensure_poller(&mut self, cx: &mut Context<Self>) {
-        if self.mock || self.poller.is_some() || self.folders.is_empty() || self.by_instance.values().all(Vec::is_empty) {
+        if self.mock || self.poller.is_some() || self.folders.is_empty() || self.by_instance.values().all(Vec::is_empty)
+        {
             return;
         }
         tracing::debug!(folders = ?self.folders, "watching Downloads for manual downloads");
@@ -432,10 +438,22 @@ impl MissingFiles {
         let toasts = AppModels::get(cx).toasts;
         toasts.update(cx, |t, cx| {
             if manual_found > 0 {
-                t.push(ToastKind::Success, Message::new("missing-toast-drop-resolved").arg("count", manual_found).arg("instance", name.clone()), None, cx);
+                t.push(
+                    ToastKind::Success,
+                    Message::new("missing-toast-drop-resolved")
+                        .arg("count", manual_found)
+                        .arg("instance", name.clone()),
+                    None,
+                    cx,
+                );
             }
             if added > 0 {
-                t.push(ToastKind::Success, Message::new("missing-toast-drop-added").arg("count", added).arg("instance", name.clone()), None, cx);
+                t.push(
+                    ToastKind::Success,
+                    Message::new("missing-toast-drop-added").arg("count", added).arg("instance", name.clone()),
+                    None,
+                    cx,
+                );
             }
             if present > 0 {
                 t.info(Message::new("missing-toast-drop-present").arg("count", present), cx);
@@ -445,7 +463,9 @@ impl MissingFiles {
                 let reason_text = cx.global::<crate::i18n::I18n>().message(&reason);
                 let err = hermes_core::jobs::UserFacingError {
                     title: Message::new("error-title-generic"),
-                    message: Message::new("missing-toast-drop-rejected").arg("file", file.as_str()).arg("reason", reason_text),
+                    message: Message::new("missing-toast-drop-rejected")
+                        .arg("file", file.as_str())
+                        .arg("reason", reason_text),
                     actions: Vec::new(),
                     technical: format!("dropped file rejected: {file} ({})", reason.id),
                 };

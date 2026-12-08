@@ -34,9 +34,7 @@ fn enabled() -> bool {
 }
 
 fn data_root() -> PathBuf {
-    std::env::var_os("HERMES_E2E_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hermes-e2e"))
+    std::env::var_os("HERMES_E2E_ROOT").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("hermes-e2e"))
 }
 
 struct PrintProgress;
@@ -58,11 +56,26 @@ impl ProgressSink for PrintProgress {
 /// Log fragments that mean "the main menu is up" (OpenGL context + resources + sound).
 const READY: &[&str] = &["Sound engine started", "OpenAL initialized"];
 /// Fatal startup errors (the game may stay open behind an error window).
-const FATAL: &[&str] = &["error remapping game jars", "Exception in thread \"main\"", "Exception in thread \"Render thread\""];
+const FATAL: &[&str] =
+    &["error remapping game jars", "Exception in thread \"main\"", "Exception in thread \"Render thread\""];
 /// Lines worth reporting.
 const INTERESTING: &[&str] = &[
-    "OpenGL", "GL_RENDERER", "Backend library", "LWJGL", "Sound engine", "OpenAL", "toRealPath", "AccessDenied",
-    "Access is denied", "Exception", "Failed", "Loading Minecraft", "Fabric", "Loading ", "Created:", "Reloading",
+    "OpenGL",
+    "GL_RENDERER",
+    "Backend library",
+    "LWJGL",
+    "Sound engine",
+    "OpenAL",
+    "toRealPath",
+    "AccessDenied",
+    "Access is denied",
+    "Exception",
+    "Failed",
+    "Loading Minecraft",
+    "Fabric",
+    "Loading ",
+    "Created:",
+    "Reloading",
 ];
 
 fn screenshot(pid: u32, name: &str) -> Option<PathBuf> {
@@ -110,7 +123,10 @@ Write-Output "OK $w x $hh"
 "#,
         out.display()
     );
-    let o = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().ok()?;
+    let o = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&o.stdout);
     eprintln!("[screenshot] {} {}", text.trim(), String::from_utf8_lossy(&o.stderr).trim());
     text.contains("OK").then_some(out)
@@ -151,7 +167,10 @@ async fn install_modrinth_mods(http: &HttpClient, mods: &Path, game: &str, slugs
         );
         let versions: serde_json::Value = http.get_json(&url).await.expect("modrinth");
         let version = &versions[0];
-        let file = version["files"].as_array().and_then(|f| f.iter().find(|f| f["primary"] == true).or(f.first())).expect("file");
+        let file = version["files"]
+            .as_array()
+            .and_then(|f| f.iter().find(|f| f["primary"] == true).or(f.first()))
+            .expect("file");
         let spec = DownloadSpec {
             url: file["url"].as_str().unwrap().to_owned(),
             dest: mods.join(file["filename"].as_str().unwrap()),
@@ -189,8 +208,16 @@ async fn system_jdk_24_plus(dirs: &DataDirs) -> Option<PathBuf> {
         return Some(PathBuf::from(p));
     }
     let java_dir = dirs.java();
-    let installs = hermes_java::detect_installs(&hermes_java::DiscoverOptions::from_env(&java_dir), &java_dir.join("detected.json")).await;
-    installs.into_iter().filter(|i| i.major >= 24 && !i.home.starts_with(&dirs.root)).max_by_key(|i| i.major).map(|i| i.home)
+    let installs = hermes_java::detect_installs(
+        &hermes_java::DiscoverOptions::from_env(&java_dir),
+        &java_dir.join("detected.json"),
+    )
+    .await;
+    installs
+        .into_iter()
+        .filter(|i| i.major >= 24 && !i.home.starts_with(&dirs.root))
+        .max_by_key(|i| i.major)
+        .map(|i| i.home)
 }
 
 async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java: Option<JavaChoice>) {
@@ -198,7 +225,8 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         eprintln!("HERMES_E2E != 1; skipping");
         return;
     }
-    let _ = tracing_subscriber::fmt().with_env_filter("hermes=debug,hermes_launch=debug,hermes_sandbox=debug").try_init();
+    let _ =
+        tracing_subscriber::fmt().with_env_filter("hermes=debug,hermes_launch=debug,hermes_sandbox=debug").try_init();
     let dirs = DataDirs::at(data_root());
     dirs.ensure().unwrap();
     let removed = hermes_sandbox::VirtualDrive::cleanup_stale(&dirs.root).unwrap();
@@ -252,7 +280,8 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         }
     }
     if std::env::var("HERMES_E2E_LWJGL_DEBUG").is_ok() {
-        cfg.java.extra_jvm_args = vec!["-Dorg.lwjgl.util.Debug=true".into(), "-Dorg.lwjgl.util.DebugLoader=true".into()];
+        cfg.java.extra_jvm_args =
+            vec!["-Dorg.lwjgl.util.Debug=true".into(), "-Dorg.lwjgl.util.DebugLoader=true".into()];
     }
     repo.save(&cfg).unwrap();
     if matches!(loader, LoaderKind::Fabric | LoaderKind::Quilt) {
@@ -266,10 +295,16 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
     eprintln!("[e2e] {name}: Minecraft {game} {loader:?} instance {}", inst.id);
 
     let t0 = Instant::now();
-    let progress: Arc<dyn ProgressSink> = if std::env::var("HERMES_E2E_QUIET").is_ok() { Arc::new(NullProgress) } else { Arc::new(PrintProgress) };
-    let prepared = prepare(&ctx, LaunchRequest::new(inst.id.clone(), Credentials::offline("HermesE2E")), progress, &CancellationToken::new())
-        .await
-        .unwrap_or_else(|e| panic!("prepare failed: {e} ({e:?})"));
+    let progress: Arc<dyn ProgressSink> =
+        if std::env::var("HERMES_E2E_QUIET").is_ok() { Arc::new(NullProgress) } else { Arc::new(PrintProgress) };
+    let prepared = prepare(
+        &ctx,
+        LaunchRequest::new(inst.id.clone(), Credentials::offline("HermesE2E")),
+        progress,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("prepare failed: {e} ({e:?})"));
     eprintln!(
         "[e2e] prepared in {:?}: java {} ({}), warnings {:?}",
         t0.elapsed(),
@@ -301,7 +336,12 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
             Ok(Some(GameEvent::Log(l))) => {
                 let first = l.message.lines().next().unwrap_or("");
                 if l.level >= LogLevel::Warn || INTERESTING.iter().any(|p| l.message.contains(p)) {
-                    eprintln!("[game {:?}] {}{}", l.level, l.logger.as_deref().map(|g| format!("({g}) ")).unwrap_or_default(), first);
+                    eprintln!(
+                        "[game {:?}] {}{}",
+                        l.level,
+                        l.logger.as_deref().map(|g| format!("({g}) ")).unwrap_or_default(),
+                        first
+                    );
                 }
                 if l.level == LogLevel::Error {
                     errors.push(l.message.clone());
@@ -346,7 +386,11 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
     }
     let info = session.wait().await;
     eprintln!("[e2e] exit: {info:?}");
-    assert!(ready_line.is_some(), "{name}: game did not reach the main menu; exit {exited:?}; errors {errors:#?}; log {}", info.log_file.display());
+    assert!(
+        ready_line.is_some(),
+        "{name}: game did not reach the main menu; exit {exited:?}; errors {errors:#?}; log {}",
+        info.log_file.display()
+    );
     assert!(info.killed, "{name}: game exited by itself: {info:?}");
     // The instance lock and virtual drive are released after the session.
     assert!(!hermes_instance::is_running(&inst.dir));

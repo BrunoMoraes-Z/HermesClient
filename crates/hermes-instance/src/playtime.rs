@@ -5,8 +5,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hermes_core::{Locale, PlayTime};
 use hermes_core::instance::SessionRecord;
+use hermes_core::{Locale, PlayTime};
 use time::OffsetDateTime;
 
 use crate::error::Result;
@@ -196,8 +196,11 @@ mod tests {
     #[test]
     fn checkpoint_never_double_counts() {
         let d = tempfile::tempdir().unwrap();
-        hermes_store::write_toml(&d.path().join(PLAYTIME_FILE), &PlayTime { total_secs: 100, sessions: 1, ..Default::default() })
-            .unwrap();
+        hermes_store::write_toml(
+            &d.path().join(PLAYTIME_FILE),
+            &PlayTime { total_secs: 100, sessions: 1, ..Default::default() },
+        )
+        .unwrap();
         let mut t = PlaytimeTracker::start(d.path());
         t.start -= Duration::from_secs(30);
         t.checkpoint().unwrap();

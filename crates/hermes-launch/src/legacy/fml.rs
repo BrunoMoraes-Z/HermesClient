@@ -137,7 +137,10 @@ pub fn fml_requirements(jar: &Path) -> Result<Vec<FmlRequirement>> {
     if let Some(hash) = property(&props, "fmlbuild.deobfuscation.hash") {
         let mc = property(&props, "fmlbuild.mcversion")
             .or_else(|| property(&props, "fmlbuild.mcclientversion"))
-            .ok_or_else(|| LegacyError::InvalidArchive { path: jar.to_owned(), detail: "fmlversion.properties without mcversion".into() })?;
+            .ok_or_else(|| LegacyError::InvalidArchive {
+                path: jar.to_owned(),
+                detail: "fmlversion.properties without mcversion".into(),
+            })?;
         let file = format!("deobfuscation_data_{mc}.zip");
         let entry = table
             .fml_library(&file)
@@ -227,7 +230,12 @@ pub(crate) mod tests {
 
         // FML 1.5.2 with deobfuscation data.
         let jar15 = d.path().join("152.jar");
-        let class15 = fake_class(&["scala-library.jar", "458d046151ad179c85429ed7420ffb1eaf6ddf85", "deobfuscation_data_", ".zip"]);
+        let class15 = fake_class(&[
+            "scala-library.jar",
+            "458d046151ad179c85429ed7420ffb1eaf6ddf85",
+            "deobfuscation_data_",
+            ".zip",
+        ]);
         let props = b"fmlbuild.mcversion=1.5.2\nfmlbuild.deobfuscation.hash=446e55cd986582c70fcf12cb27bc00114c5adfd9\n";
         write_zip(&jar15, &[(CORE_FML_LIBRARIES, &class15), (FML_VERSION_PROPERTIES, props)]);
         let r = fml_requirements(&jar15).unwrap();

@@ -16,7 +16,9 @@ use std::time::Duration;
 use futures::StreamExt;
 use hermes_core::{LogLevel, ProgressSink};
 use reqwest::StatusCode;
-use reqwest::header::{ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_RANGE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER};
+use reqwest::header::{
+    ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_RANGE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER,
+};
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
 use tokio::io::AsyncWriteExt;
@@ -417,7 +419,12 @@ impl Downloader {
             let actual = h.finish();
             if !actual.eq_ignore_ascii_case(expected.hex()) {
                 discard().await;
-                return Err(NetError::HashMismatch { url: url.to_owned(), expected: expected.hex().to_owned(), actual }.into());
+                return Err(NetError::HashMismatch {
+                    url: url.to_owned(),
+                    expected: expected.hex().to_owned(),
+                    actual,
+                }
+                .into());
             }
         }
         tokio::fs::rename(&part, &spec.dest).await.map_err(|e| io(&spec.dest, e))?;
@@ -581,7 +588,8 @@ mod tests {
 
     #[test]
     fn backoff_grows_and_is_capped() {
-        let p = RetryPolicy { max_attempts: 5, base_delay: Duration::from_millis(100), max_delay: Duration::from_secs(1) };
+        let p =
+            RetryPolicy { max_attempts: 5, base_delay: Duration::from_millis(100), max_delay: Duration::from_secs(1) };
         for _ in 0..50 {
             let d1 = p.delay_for(1);
             assert!(d1 >= Duration::from_millis(50) && d1 <= Duration::from_millis(100));

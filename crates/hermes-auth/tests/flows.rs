@@ -205,8 +205,7 @@ async fn browser_pkce_login_full_chain() {
         let html = r.text().await.unwrap();
         assert!(html.contains("Login concluído"), "{html}");
     };
-    let (account, ()) =
-        tokio::join!(e.manager.login_with_browser(login, &progress, CancellationToken::new()), browser);
+    let (account, ()) = tokio::join!(e.manager.login_with_browser(login, &progress, CancellationToken::new()), browser);
     let account = account.unwrap();
 
     assert_eq!(account.kind, AccountKind::Microsoft);
@@ -362,7 +361,9 @@ async fn login_with_xbox_403_means_app_not_approved() {
     mount_xbox(&e.server, "msa-access").await;
     Mock::given(method("POST"))
         .and(path("/authentication/login_with_xbox"))
-        .respond_with(ResponseTemplate::new(403).set_body_string("Invalid app registration, see https://aka.ms/AppRegInfo"))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_string("Invalid app registration, see https://aka.ms/AppRegInfo"),
+        )
         .mount(&e.server)
         .await;
     assert!(matches!(device_login(&e).await, Err(AuthError::AppNotApproved)));
@@ -526,35 +527,41 @@ async fn skins_and_capes() {
         .and(BytesContain(b"name=\"variant\"\r\n\r\nslim"))
         .and(BytesContain(b"image/png"))
         .and(BytesContain(b"\x89PNG"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/new")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/new")),
+        )
         .expect(1)
         .mount(&e.server)
         .await;
     Mock::given(method("POST"))
         .and(path("/minecraft/profile/skins"))
         .and(body_partial_json(json!({ "variant": "classic", "url": "https://example.com/skin.png" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/url")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/url")),
+        )
         .expect(1)
         .mount(&e.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path("/minecraft/profile/skins/active"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/def")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/def")),
+        )
         .expect(1)
         .mount(&e.server)
         .await;
     Mock::given(method("PUT"))
         .and(path("/minecraft/profile/capes/active"))
         .and(body_partial_json(json!({ "capeId": "cape-1" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/def")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(profile_json("http://textures.minecraft.net/texture/def")),
+        )
         .mount(&e.server)
         .await;
     Mock::given(method("PUT"))
         .and(path("/minecraft/profile/capes/active"))
         .and(body_partial_json(json!({ "capeId": "not-mine" })))
-        .respond_with(
-            ResponseTemplate::new(400).set_body_json(json!({ "errorMessage": "profile does not own cape" })),
-        )
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "errorMessage": "profile does not own cape" })))
         .mount(&e.server)
         .await;
     Mock::given(method("DELETE"))

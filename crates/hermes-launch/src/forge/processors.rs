@@ -56,11 +56,7 @@ pub struct ProcessorOutput {
 /// Executes processors. [`SandboxedProcessorRunner`] in production; tests use a fake.
 #[async_trait]
 pub trait ProcessorRunner: Send + Sync {
-    async fn run(
-        &self,
-        invocation: &ProcessorInvocation,
-        cancel: &CancellationToken,
-    ) -> Result<ProcessorOutput>;
+    async fn run(&self, invocation: &ProcessorInvocation, cancel: &CancellationToken) -> Result<ProcessorOutput>;
 }
 
 /// Runs processors inside `hermes-sandbox`: AppContainer + Job Object on Windows, network
@@ -124,10 +120,7 @@ const LOG_TAIL_BYTES: usize = 16 * 1024;
 impl SandboxedProcessorRunner {
     /// Default runner exposing `data_root` through the virtual drive.
     pub fn for_data_root(data_root: impl Into<PathBuf>) -> Self {
-        Self {
-            virtual_drive_root: Some(data_root.into()),
-            ..Self::default()
-        }
+        Self { virtual_drive_root: Some(data_root.into()), ..Self::default() }
     }
 
     /// Builds the [`LaunchPlan`] for an invocation (exposed for diagnostics and tests).
@@ -186,11 +179,7 @@ impl SandboxedProcessorRunner {
             .iter()
             .map(|a| {
                 let p = Path::new(a);
-                if !drives.is_empty() && p.is_absolute() {
-                    Arg::plain(path_string(&map(p)))
-                } else {
-                    Arg::plain(a)
-                }
+                if !drives.is_empty() && p.is_absolute() { Arg::plain(path_string(&map(p))) } else { Arg::plain(a) }
             })
             .collect();
         Ok(LaunchPlan {
@@ -222,11 +211,7 @@ impl SandboxedProcessorRunner {
 
 #[async_trait]
 impl ProcessorRunner for SandboxedProcessorRunner {
-    async fn run(
-        &self,
-        inv: &ProcessorInvocation,
-        cancel: &CancellationToken,
-    ) -> Result<ProcessorOutput> {
+    async fn run(&self, inv: &ProcessorInvocation, cancel: &CancellationToken) -> Result<ProcessorOutput> {
         // Held until the processor exits: dropping the last guard removes the drive.
         let guard = match &self.virtual_drive_root {
             Some(root) => Some(VirtualDrive::acquire(root)?),
@@ -241,9 +226,8 @@ impl ProcessorRunner for SandboxedProcessorRunner {
             },
             _ => None,
         };
-        let java_mapping: Option<DriveMapping> = java_guard
-            .as_ref()
-            .and_then(|(g, home)| g.letter().map(|l| DriveMapping::new(l, home.clone())));
+        let java_mapping: Option<DriveMapping> =
+            java_guard.as_ref().and_then(|(g, home)| g.letter().map(|l| DriveMapping::new(l, home.clone())));
         let drives: Vec<DriveMapping> = mapping.iter().chain(&java_mapping).cloned().collect();
         let plan = self.plan(inv, &drives)?;
         let mut options = self.options.clone();
@@ -292,18 +276,12 @@ impl ProcessorRunner for SandboxedProcessorRunner {
         };
         let Ok((status, out, err)) = result else {
             let _ = process.kill();
-            return Err(ForgeError::ProcessorTimeout {
-                index: inv.index,
-                jar: inv.jar.clone(),
-            });
+            return Err(ForgeError::ProcessorTimeout { index: inv.index, jar: inv.jar.clone() });
         };
         let status = status?;
         let mut log = String::from_utf8_lossy(&out).into_owned();
         log.push_str(&String::from_utf8_lossy(&err));
-        Ok(ProcessorOutput {
-            exit_code: status.code,
-            log_tail: tail(&log, LOG_TAIL_BYTES),
-        })
+        Ok(ProcessorOutput { exit_code: status.code, log_tail: tail(&log, LOG_TAIL_BYTES) })
     }
 }
 
@@ -327,11 +305,7 @@ pub(crate) fn maven_file(libraries: &Path, coord: &str) -> Result<PathBuf> {
 /// Resolves a `data` value for the client side:
 /// `[coord]` → library path; `'literal'` → literal; `/path` → file extracted from the installer
 /// into `extracted_root`; anything else → literal.
-pub(crate) fn resolve_data_value(
-    value: &str,
-    libraries: &Path,
-    extracted_root: &Path,
-) -> Result<String> {
+pub(crate) fn resolve_data_value(value: &str, libraries: &Path, extracted_root: &Path) -> Result<String> {
     if let Some(coord) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
         return Ok(path_string(&maven_file(libraries, coord)?));
     }
@@ -347,11 +321,7 @@ pub(crate) fn resolve_data_value(
 /// Substitutes a processor argument (or output key/value):
 /// a whole `[coord]` → library path; `{KEY}` anywhere → `data[KEY]` (unknown key = error);
 /// `\x` → literal `x`.
-pub(crate) fn substitute(
-    arg: &str,
-    data: &BTreeMap<String, String>,
-    libraries: &Path,
-) -> Result<String> {
+pub(crate) fn substitute(arg: &str, data: &BTreeMap<String, String>, libraries: &Path) -> Result<String> {
     if let Some(coord) = arg.strip_prefix('[').and_then(|a| a.strip_suffix(']')) {
         return Ok(path_string(&maven_file(libraries, coord)?));
     }
@@ -369,9 +339,7 @@ pub(crate) fn substitute(
                 match rest.find('}') {
                     Some(end) => {
                         let key = &rest[..end];
-                        let value = data
-                            .get(key)
-                            .ok_or_else(|| ForgeError::MissingData(key.to_owned()))?;
+                        let value = data.get(key).ok_or_else(|| ForgeError::MissingData(key.to_owned()))?;
                         out.push_str(value);
                         chars = rest[end + 1..].chars();
                     }
@@ -399,10 +367,7 @@ mod tests {
         data.insert("SIDE".to_owned(), "client".to_owned());
         data.insert("MC".to_owned(), "x.jar".to_owned());
         assert_eq!(substitute("{SIDE}", &data, libs).unwrap(), "client");
-        assert_eq!(
-            substitute("--in={MC}!", &data, libs).unwrap(),
-            "--in=x.jar!"
-        );
+        assert_eq!(substitute("--in={MC}!", &data, libs).unwrap(), "--in=x.jar!");
         assert_eq!(substitute(r"\{SIDE}", &data, libs).unwrap(), "{SIDE}");
         assert_eq!(substitute("{open", &data, libs).unwrap(), "{open");
         assert!(matches!(
@@ -452,24 +417,15 @@ mod tests {
         // With a virtual drive, paths inside the root are translated; others are kept.
         let drive = DriveMapping::new('Y', dir.path());
         let mut inv = inv;
-        inv.args
-            .push(path_string(&dir.path().join("libs").join("x.jar")));
-        inv.java = PathBuf::from(if cfg!(windows) {
-            r"C:\Program Files\Java\bin\java.exe"
-        } else {
-            "/usr/bin/java"
-        });
+        inv.args.push(path_string(&dir.path().join("libs").join("x.jar")));
+        inv.java = PathBuf::from(if cfg!(windows) { r"C:\Program Files\Java\bin\java.exe" } else { "/usr/bin/java" });
         let plan = runner.plan(&inv, std::slice::from_ref(&drive)).unwrap();
         if cfg!(windows) {
             assert_eq!(plan.cwd, Path::new(r"Y:\work"));
             assert_eq!(plan.fs.read_only, vec![PathBuf::from(r"Y:\libs")]);
             assert_eq!(plan.game_args[1].expose(), r"Y:\libs\x.jar");
             assert_eq!(plan.java, inv.java);
-            assert!(
-                plan.jvm_args
-                    .iter()
-                    .any(|a| a.expose() == r"-Djava.io.tmpdir=Y:\work\tmp")
-            );
+            assert!(plan.jvm_args.iter().any(|a| a.expose() == r"-Djava.io.tmpdir=Y:\work\tmp"));
         }
     }
 

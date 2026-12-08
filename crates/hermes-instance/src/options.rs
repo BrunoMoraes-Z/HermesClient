@@ -21,7 +21,11 @@ const MAX_OPTIONS_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Line {
     /// `key:value` split on the first `:`. `raw` is `None` once modified.
-    Entry { key: String, value: String, raw: Option<String> },
+    Entry {
+        key: String,
+        value: String,
+        raw: Option<String>,
+    },
     Other(String),
 }
 
@@ -253,10 +257,7 @@ mod tests {
         o.set_binding("key.forward", &Binding::key(KeyRef::keyboard("up")), KeyCodec::Named);
         o.set("newOption", "true");
         let out = o.render();
-        assert_eq!(
-            out,
-            SAMPLE.replace("key.keyboard.w", "key.keyboard.up") + "newOption:true\r\n"
-        );
+        assert_eq!(out, SAMPLE.replace("key.keyboard.w", "key.keyboard.up") + "newOption:true\r\n");
     }
 
     #[test]
@@ -279,7 +280,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = d.path().join(".minecraft");
         std::fs::create_dir_all(&g).unwrap();
-        let p = PendingOptions { bindings: vec![("key.jump".into(), "key.keyboard.j".into())], lang: Some("pt_br".into()) };
+        let p =
+            PendingOptions { bindings: vec![("key.jump".into(), "key.keyboard.j".into())], lang: Some("pt_br".into()) };
         p.save(d.path()).unwrap();
         assert!(!PendingOptions::apply_if_ready(d.path(), &g).unwrap());
         std::fs::write(g.join(OPTIONS_FILE), "version:1343\nkey_key.jump:57\n").unwrap();

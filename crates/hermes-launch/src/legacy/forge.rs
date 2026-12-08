@@ -59,7 +59,12 @@ pub fn jar_mod_forge_candidates(game: &str, loader: &str, maven_base: &str) -> R
         let coord = format!("net.minecraftforge:forge:{maven_version}:{classifier}@zip");
         let path = hermes_meta::maven_path(&coord)
             .map_err(|_| LegacyError::ForgeNotFound { game: game.to_owned(), version: loader.to_owned() })?;
-        out.push(JarModForgeArtifact { maven_version: maven_version.clone(), classifier, url: format!("{base}{path}"), path });
+        out.push(JarModForgeArtifact {
+            maven_version: maven_version.clone(),
+            classifier,
+            url: format!("{base}{path}"),
+            path,
+        });
     }
     Ok(out)
 }
@@ -99,7 +104,8 @@ pub async fn fetch_jar_mod_forge(
                 return Ok(dest);
             }
         }
-        let spec = DownloadSpec { url: candidate.url.clone(), dest: dest.clone(), hash: sha1.map(Hash::Sha1), size: None };
+        let spec =
+            DownloadSpec { url: candidate.url.clone(), dest: dest.clone(), hash: sha1.map(Hash::Sha1), size: None };
         match downloader.download(&spec, cancel).await {
             Ok(()) => {
                 tracing::info!(forge = %candidate.maven_version, classifier = candidate.classifier, "Forge jar mod ready");
@@ -125,7 +131,10 @@ mod tests {
             "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/forge-1.5.2-7.8.1.738-client.zip"
         );
         let full = jar_mod_forge_candidates("1.2.5", "1.2.5-3.4.9.171", "http://x/m").unwrap();
-        assert_eq!(full[0].url, "http://x/m/net/minecraftforge/forge/1.2.5-3.4.9.171/forge-1.2.5-3.4.9.171-universal.zip");
+        assert_eq!(
+            full[0].url,
+            "http://x/m/net/minecraftforge/forge/1.2.5-3.4.9.171/forge-1.2.5-3.4.9.171-universal.zip"
+        );
         assert!(jar_mod_forge_candidates("1.5.2", "../x", FORGE_MAVEN).is_err());
         assert!(is_jar_mod_forge(LoaderKind::Forge, "1.4.7"));
         assert!(!is_jar_mod_forge(LoaderKind::Forge, "1.6.4"));
@@ -159,9 +168,10 @@ mod tests {
         let http = HttpClient::new(hermes_net::HttpClientConfig::default()).unwrap();
         let downloader = Downloader::new(http.clone(), 2);
         let base = format!("{}/", server.uri());
-        let p = fetch_jar_mod_forge(&http, &downloader, d.path(), "1.2.5", "3.4.9.171", &base, &CancellationToken::new())
-            .await
-            .unwrap();
+        let p =
+            fetch_jar_mod_forge(&http, &downloader, d.path(), "1.2.5", "3.4.9.171", &base, &CancellationToken::new())
+                .await
+                .unwrap();
         assert!(p.ends_with("forge-1.2.5-3.4.9.171-client.zip"));
         assert_eq!(std::fs::read(&p).unwrap(), b"abc");
         let err = fetch_jar_mod_forge(&http, &downloader, d.path(), "1.2.5", "9.9.9", &base, &CancellationToken::new())

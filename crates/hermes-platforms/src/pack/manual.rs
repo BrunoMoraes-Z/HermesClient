@@ -40,8 +40,9 @@ fn matches(expected: &ManualDownload, actual: &FileHashes) -> bool {
 /// most once; unreadable folders/files are skipped.
 pub fn find_manual_downloads(folders: &[PathBuf], pending: &[ManualDownload]) -> Vec<FoundManual> {
     let mut found: Vec<FoundManual> = Vec::new();
-    let usable: Vec<usize> =
-        (0..pending.len()).filter(|i| pending[*i].hashes.sha1.is_some() || pending[*i].hashes.murmur2.is_some()).collect();
+    let usable: Vec<usize> = (0..pending.len())
+        .filter(|i| pending[*i].hashes.sha1.is_some() || pending[*i].hashes.murmur2.is_some())
+        .collect();
     if usable.is_empty() {
         return found;
     }
@@ -117,11 +118,15 @@ pub fn match_manual_file(path: &Path, pending: &[ManualDownload]) -> Option<usiz
 /// Copies a found file to `<root>/<dest_rel>` (the plan's sanitized destination). Returns the
 /// destination path.
 pub fn place_manual_download(root: &Path, manual: &ManualDownload, found: &Path) -> Result<PathBuf, PackError> {
-    let rel = manual.dest_rel.as_deref().ok_or_else(|| PackError::UnsafePath { path: manual.file_name.clone(), reason: "no destination" })?;
+    let rel = manual
+        .dest_rel
+        .as_deref()
+        .ok_or_else(|| PackError::UnsafePath { path: manual.file_name.clone(), reason: "no destination" })?;
     let rel = sanitize_rel_path(rel)?;
     let dest = join_rel(root, &rel);
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| PackError::Io { path: parent.display().to_string(), source })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|source| PackError::Io { path: parent.display().to_string(), source })?;
     }
     std::fs::copy(found, &dest).map_err(|source| PackError::Io { path: dest.display().to_string(), source })?;
     Ok(dest)
@@ -197,7 +202,9 @@ mod tests {
 
     #[test]
     fn incomplete_download_names() {
-        for n in ["a.jar.crdownload", "a.jar.part", "A.JAR.TMP", "a.partial", ".hidden.jar", "~$lock.jar", "x.opdownload"] {
+        for n in
+            ["a.jar.crdownload", "a.jar.part", "A.JAR.TMP", "a.partial", ".hidden.jar", "~$lock.jar", "x.opdownload"]
+        {
             assert!(is_incomplete_download_name(n), "{n}");
         }
         for n in ["a.jar", "pack.zip", "mod-1.0+part.jar"] {

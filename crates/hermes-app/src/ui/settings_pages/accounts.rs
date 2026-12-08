@@ -32,7 +32,16 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
             .py(px(12.))
             .border_b_1()
             .border_color(c.border)
-            .child(div().flex().items_center().justify_center().size(px(32.)).rounded(px(8.)).bg(c.surface2).child(icon(glyph, 15., c.muted)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(32.))
+                    .rounded(px(8.))
+                    .bg(c.surface2)
+                    .child(icon(glyph, 15., c.muted)),
+            )
             .child(
                 div()
                     .flex()
@@ -43,9 +52,18 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
             )
             .child(badge)
     };
-    let manage = activatable(button("settings-accounts-manage", ButtonKind::Secondary, Some(IconName::Users), t(cx, "settings-services-manage"), true, cx), cx, |this, _, cx| {
-        this.navigate(Route::Accounts, cx)
-    });
+    let manage = activatable(
+        button(
+            "settings-accounts-manage",
+            ButtonKind::Secondary,
+            Some(IconName::Users),
+            t(cx, "settings-services-manage"),
+            true,
+            cx,
+        ),
+        cx,
+        |this, _, cx| this.navigate(Route::Accounts, cx),
+    );
     div()
         .flex()
         .flex_col()
@@ -68,15 +86,34 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
         )
         .child(
             section(t(cx, "settings-services-platforms"), Some(t(cx, "settings-services-platforms-desc")), &c)
-                .child(row(IconName::Compass, "Modrinth".into(), t(cx, "settings-services-modrinth"), status(true, "settings-services-available", "settings-services-unavailable", cx)))
+                .child(row(
+                    IconName::Compass,
+                    "Modrinth".into(),
+                    t(cx, "settings-services-modrinth"),
+                    status(true, "settings-services-available", "settings-services-unavailable", cx),
+                ))
                 .child(row(
                     IconName::Flame,
                     "CurseForge".into(),
-                    if cf { t(cx, "settings-services-curseforge-on") } else { t(cx, "settings-services-curseforge-off") },
+                    if cf {
+                        t(cx, "settings-services-curseforge-on")
+                    } else {
+                        t(cx, "settings-services-curseforge-off")
+                    },
                     status(cf, "settings-services-key-set", "settings-services-key-missing", cx),
                 ))
-                .child(row(IconName::Hammer, "Technic".into(), t(cx, "settings-services-technic"), status(true, "settings-services-available", "settings-services-unavailable", cx)))
-                .child(row(IconName::Layers, "FTB".into(), t(cx, "settings-services-ftb"), pill(t(cx, "settings-services-experimental"), c.accent, c.accent_soft).into_any_element())),
+                .child(row(
+                    IconName::Hammer,
+                    "Technic".into(),
+                    t(cx, "settings-services-technic"),
+                    status(true, "settings-services-available", "settings-services-unavailable", cx),
+                ))
+                .child(row(
+                    IconName::Layers,
+                    "FTB".into(),
+                    t(cx, "settings-services-ftb"),
+                    pill(t(cx, "settings-services-experimental"), c.accent, c.accent_soft).into_any_element(),
+                )),
         )
         .into_any_element()
 }

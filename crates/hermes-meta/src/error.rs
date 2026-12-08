@@ -19,11 +19,7 @@ pub enum MetaError {
     #[error("invalid metadata ({what}): {message}")]
     Invalid { what: String, message: String },
     #[error("hash mismatch for {what}: expected {expected}, got {actual}")]
-    HashMismatch {
-        what: String,
-        expected: String,
-        actual: String,
-    },
+    HashMismatch { what: String, expected: String, actual: String },
     #[error("unknown version: {0}")]
     UnknownVersion(String),
     #[error("circular inheritsFrom chain at: {0}")]
@@ -50,10 +46,7 @@ pub type Result<T, E = MetaError> = std::result::Result<T, E>;
 
 impl MetaError {
     pub(crate) fn json(what: impl Into<String>, source: serde_json::Error) -> Self {
-        Self::Json {
-            what: what.into(),
-            source,
-        }
+        Self::Json { what: what.into(), source }
     }
 }
 
@@ -66,18 +59,12 @@ impl Localize for MetaError {
             Self::Json { what, .. } | Self::Invalid { what, .. } => {
                 Message::new("meta-invalid-metadata").arg("what", what.as_str())
             }
-            Self::HashMismatch { what, .. } => {
-                Message::new("meta-hash-mismatch").arg("what", what.as_str())
-            }
-            Self::UnknownVersion(id) => {
-                Message::new("meta-version-not-found").arg("version", id.as_str())
-            }
+            Self::HashMismatch { what, .. } => Message::new("meta-hash-mismatch").arg("what", what.as_str()),
+            Self::UnknownVersion(id) => Message::new("meta-version-not-found").arg("version", id.as_str()),
             Self::InheritanceCycle(id) | Self::InheritanceTooDeep(id) => {
                 Message::new("meta-inheritance-broken").arg("version", id.as_str())
             }
-            Self::InvalidLibraryName(name) => {
-                Message::new("meta-invalid-library").arg("library", name.as_str())
-            }
+            Self::InvalidLibraryName(name) => Message::new("meta-invalid-library").arg("library", name.as_str()),
             Self::UnsafePath(path) => Message::new("meta-unsafe-path").arg("path", path.as_str()),
             Self::NotCached(_) => Message::new("meta-offline-not-cached"),
             Self::Unsupported(what) => Message::new("meta-unsupported").arg("what", what.as_str()),

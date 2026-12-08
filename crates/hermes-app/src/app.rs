@@ -30,16 +30,13 @@ use gpui_kit::{
     IntoElement, KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Window, div, px,
 };
-use hermes_core::{Locale, LoaderKind};
+use hermes_core::{LoaderKind, Locale};
 
 use crate::i18n::{I18n, t};
 use crate::services::AppModels;
 use crate::theme::colors;
 
-gpui_kit::actions!(
-    hermes,
-    [OpenPalette, NewInstance, OpenSettings, GoBack, GoForward, Dismiss]
-);
+gpui_kit::actions!(hermes, [OpenPalette, NewInstance, OpenSettings, GoBack, GoForward, Dismiss]);
 
 /// Context name of the shell's key bindings.
 const SHELL_CONTEXT: &str = "HermesShell";
@@ -119,12 +116,17 @@ impl SettingsPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Library,
-    Instance { id: String, tab: InstanceTab },
+    Instance {
+        id: String,
+        tab: InstanceTab,
+    },
     Discover,
     /// New-instance wizard (modal).
     NewInstance,
     /// Icon picker for an instance (modal).
-    IconPicker { instance: String },
+    IconPicker {
+        instance: String,
+    },
     /// Accounts and skins.
     Accounts,
     Settings(SettingsPage),

@@ -15,9 +15,17 @@ pub const CONTENT_LOCK_SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ContentSource {
-    Modrinth { project_id: String, version_id: String },
-    Curseforge { project_id: u64, file_id: u64 },
-    Url { url: String },
+    Modrinth {
+        project_id: String,
+        version_id: String,
+    },
+    Curseforge {
+        project_id: u64,
+        file_id: u64,
+    },
+    Url {
+        url: String,
+    },
     /// Added by the user (drag and drop, folder) or unknown origin.
     Local,
 }

@@ -77,7 +77,9 @@ impl Localize for LegacyError {
             Self::JarModHashMismatch { path, .. } => {
                 Message::new("launch-legacy-jar-mod-integrity").arg("file", file_name(path))
             }
-            Self::InvalidArchive { path, .. } => Message::new("launch-legacy-invalid-archive").arg("file", file_name(path)),
+            Self::InvalidArchive { path, .. } => {
+                Message::new("launch-legacy-invalid-archive").arg("file", file_name(path))
+            }
             Self::TooLarge { path, .. } => Message::new("launch-legacy-archive-too-large").arg("file", file_name(path)),
             Self::ForgeNotFound { game, version } => Message::new("launch-legacy-forge-not-found")
                 .arg("game", game.as_str())

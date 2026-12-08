@@ -13,7 +13,8 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 use hermes_core::{Localize as _, Message, UpdateChannel};
 use hermes_update::semver::Version;
 use hermes_update::{
-    CheckOutcome, InstallKind, PublicKey, ReleaseEndpoints, StagedUpdate, UpdateError, UpdateInfo, Updater, UpdaterConfig,
+    CheckOutcome, InstallKind, PublicKey, ReleaseEndpoints, StagedUpdate, UpdateError, UpdateInfo, Updater,
+    UpdaterConfig,
 };
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
@@ -83,12 +84,23 @@ fn failed(e: &UpdateError) -> UpdateStatus {
 impl Updates {
     fn new(cx: &mut Context<Self>) -> Self {
         let mock = Services::get(cx).mock;
-        let install = std::env::current_exe().map(|e| hermes_update::detect_install_kind(&e)).unwrap_or(InstallKind::Unmanaged);
+        let install =
+            std::env::current_exe().map(|e| hermes_update::detect_install_kind(&e)).unwrap_or(InstallKind::Unmanaged);
         let key = hermes_update::embedded_public_key();
         if key.is_none() && !mock {
             tracing::info!("update: no signing key embedded in this build; self-update disabled");
         }
-        Self { status: UpdateStatus::Idle, install, last_checked: None, key, mock, background: None, work: None, ticker: None, cancel: None }
+        Self {
+            status: UpdateStatus::Idle,
+            install,
+            last_checked: None,
+            key,
+            mock,
+            background: None,
+            work: None,
+            ticker: None,
+            cancel: None,
+        }
     }
 
     /// `false` when this build cannot verify updates (no embedded key) — checks are disabled.
@@ -149,7 +161,13 @@ impl Updates {
                 let alive = this
                     .update(cx, |u, cx| {
                         let auto = cx.global::<AppSettings>().config.updates.auto_check;
-                        if auto && u.key.is_some() && matches!(u.status, UpdateStatus::Idle | UpdateStatus::UpToDate { .. } | UpdateStatus::Failed(_)) {
+                        if auto
+                            && u.key.is_some()
+                            && matches!(
+                                u.status,
+                                UpdateStatus::Idle | UpdateStatus::UpToDate { .. } | UpdateStatus::Failed(_)
+                            )
+                        {
                             u.check(cx);
                         }
                     })
@@ -290,7 +308,9 @@ impl Updates {
         let install = self.install.clone();
         self.status = UpdateStatus::Applying;
         cx.notify();
-        let task = crate::rt::spawn_blocking(cx, move || hermes_update::apply(&staged, &install, &current_version()).map(|()| staged));
+        let task = crate::rt::spawn_blocking(cx, move || {
+            hermes_update::apply(&staged, &install, &current_version()).map(|()| staged)
+        });
         self.work = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let quit = this

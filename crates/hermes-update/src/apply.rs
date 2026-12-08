@@ -44,13 +44,9 @@ pub fn detect_install_kind(exe: &Path) -> InstallKind {
         return InstallKind::Unmanaged;
     };
     if dir.join(PORTABLE_MARKER).is_file() {
-        InstallKind::Portable {
-            exe: exe.to_owned(),
-        }
+        InstallKind::Portable { exe: exe.to_owned() }
     } else if dir.join(INSTALLER_MARKER).is_file() {
-        InstallKind::Installer {
-            exe: exe.to_owned(),
-        }
+        InstallKind::Installer { exe: exe.to_owned() }
     } else {
         InstallKind::Unmanaged
     }
@@ -67,10 +63,7 @@ fn with_suffix(exe: &Path, suffix: &str) -> PathBuf {
 pub fn apply(staged: &StagedUpdate, install: &InstallKind, current: &Version) -> Result<()> {
     let offered = staged.version().ok_or(UpdateError::Integrity)?;
     if offered <= *current {
-        return Err(UpdateError::Downgrade {
-            current: current.to_string(),
-            offered: offered.to_string(),
-        });
+        return Err(UpdateError::Downgrade { current: current.to_string(), offered: offered.to_string() });
     }
     staged.verify()?;
     match (install, staged.kind) {
@@ -108,25 +101,15 @@ fn spawn_detached(program: &Path, args: &[&str]) -> Result<()> {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    cmd.spawn()
-        .map(drop)
-        .map_err(|e| UpdateError::io(program, e))
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.spawn().map(drop).map_err(|e| UpdateError::io(program, e))
 }
 
 /// Portable update: extracts the new executable next to the running one, swaps them and starts
 /// it through `relaunch`. Any failure restores the previous executable.
-pub(crate) fn apply_portable(
-    zip: &Path,
-    exe: &Path,
-    relaunch: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    let name = exe
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| UpdateError::BadPackage("executable name".into()))?;
+pub(crate) fn apply_portable(zip: &Path, exe: &Path, relaunch: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let name =
+        exe.file_name().and_then(|n| n.to_str()).ok_or_else(|| UpdateError::BadPackage("executable name".into()))?;
     let new = with_suffix(exe, NEW_EXE_SUFFIX);
     extract_file(zip, name, &new)?;
     if let Err(e) = swap_executable(exe, &new) {
@@ -202,14 +185,10 @@ pub fn finish_previous_update(exe: &Path) -> bool {
 fn extract_file(zip: &Path, name: &str, dest: &Path) -> Result<()> {
     let bad = |m: &str| UpdateError::BadPackage(m.to_owned());
     let file = std::fs::File::open(zip).map_err(|e| UpdateError::io(zip, e))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| UpdateError::BadPackage(e.to_string()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| UpdateError::BadPackage(e.to_string()))?;
     for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| UpdateError::BadPackage(e.to_string()))?;
-        let is_target =
-            entry.is_file() && entry.enclosed_name().is_some_and(|p| p == Path::new(name));
+        let mut entry = archive.by_index(i).map_err(|e| UpdateError::BadPackage(e.to_string()))?;
+        let is_target = entry.is_file() && entry.enclosed_name().is_some_and(|p| p == Path::new(name));
         if !is_target {
             continue;
         }
@@ -218,8 +197,8 @@ fn extract_file(zip: &Path, name: &str, dest: &Path) -> Result<()> {
         }
         let expected = entry.size();
         let mut out = std::fs::File::create(dest).map_err(|e| UpdateError::io(dest, e))?;
-        let copied = std::io::copy(&mut (&mut entry).take(expected + 1), &mut out)
-            .map_err(|e| UpdateError::io(dest, e))?;
+        let copied =
+            std::io::copy(&mut (&mut entry).take(expected + 1), &mut out).map_err(|e| UpdateError::io(dest, e))?;
         out.sync_all().map_err(|e| UpdateError::io(dest, e))?;
         drop(out);
         if copied != expected {
@@ -246,8 +225,7 @@ mod tests {
     fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
         let f = std::fs::File::create(path).unwrap();
         let mut z = zip::ZipWriter::new(f);
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for (name, data) in entries {
             z.start_file(*name, opts).unwrap();
             z.write_all(data).unwrap();
@@ -280,15 +258,9 @@ mod tests {
         let exe = dir.path().join("hermes.exe");
         assert_eq!(detect_install_kind(&exe), InstallKind::Unmanaged);
         std::fs::write(dir.path().join(INSTALLER_MARKER), b"").unwrap();
-        assert_eq!(
-            detect_install_kind(&exe),
-            InstallKind::Installer { exe: exe.clone() }
-        );
+        assert_eq!(detect_install_kind(&exe), InstallKind::Installer { exe: exe.clone() });
         std::fs::write(dir.path().join(PORTABLE_MARKER), b"").unwrap();
-        assert_eq!(
-            detect_install_kind(&exe),
-            InstallKind::Portable { exe: exe.clone() }
-        );
+        assert_eq!(detect_install_kind(&exe), InstallKind::Portable { exe: exe.clone() });
     }
 
     #[test]
@@ -302,10 +274,7 @@ mod tests {
         .unwrap();
         assert_eq!(launched.as_deref(), Some(exe.as_path()));
         assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
-        assert_eq!(
-            std::fs::read(with_suffix(&exe, OLD_EXE_SUFFIX)).unwrap(),
-            b"old binary"
-        );
+        assert_eq!(std::fs::read(with_suffix(&exe, OLD_EXE_SUFFIX)).unwrap(), b"old binary");
         assert!(!dir.path().join("evil.exe").exists());
         assert!(finish_previous_update(&exe));
         assert!(!with_suffix(&exe, OLD_EXE_SUFFIX).exists());
@@ -315,10 +284,7 @@ mod tests {
     #[test]
     fn relaunch_failure_rolls_back() {
         let (_dir, exe, zip) = setup();
-        let err = apply_portable(&zip, &exe, |p| {
-            Err(UpdateError::io(p, std::io::Error::other("boom")))
-        })
-        .unwrap_err();
+        let err = apply_portable(&zip, &exe, |p| Err(UpdateError::io(p, std::io::Error::other("boom")))).unwrap_err();
         assert!(matches!(err, UpdateError::Io { .. }));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
         assert!(!with_suffix(&exe, OLD_EXE_SUFFIX).exists());
@@ -329,10 +295,7 @@ mod tests {
         let (dir, exe, _) = setup();
         let zip = dir.path().join("empty.zip");
         write_zip(&zip, &[("readme.txt", b"hi")]);
-        assert!(matches!(
-            apply_portable(&zip, &exe, |_| Ok(())),
-            Err(UpdateError::BadPackage(_))
-        ));
+        assert!(matches!(apply_portable(&zip, &exe, |_| Ok(())), Err(UpdateError::BadPackage(_))));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
     }
 
@@ -352,24 +315,15 @@ mod tests {
             sha256: sha,
         };
         let install = InstallKind::Portable { exe: exe.clone() };
-        assert!(matches!(
-            apply(&staged, &install, &Version::new(1, 0, 0)),
-            Err(UpdateError::Downgrade { .. })
-        ));
+        assert!(matches!(apply(&staged, &install, &Version::new(1, 0, 0)), Err(UpdateError::Downgrade { .. })));
         assert!(matches!(
             apply(&staged, &InstallKind::Unmanaged, &Version::new(0, 1, 0)),
             Err(UpdateError::NotManaged)
         ));
         let installer = InstallKind::Installer { exe: exe.clone() };
-        assert!(matches!(
-            apply(&staged, &installer, &Version::new(0, 1, 0)),
-            Err(UpdateError::NoPackage)
-        ));
+        assert!(matches!(apply(&staged, &installer, &Version::new(0, 1, 0)), Err(UpdateError::NoPackage)));
         std::fs::write(&zip, b"tampered").unwrap();
-        assert!(matches!(
-            apply(&staged, &install, &Version::new(0, 1, 0)),
-            Err(UpdateError::Integrity)
-        ));
+        assert!(matches!(apply(&staged, &install, &Version::new(0, 1, 0)), Err(UpdateError::Integrity)));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
         drop(dir);
     }

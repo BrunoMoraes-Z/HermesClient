@@ -12,12 +12,9 @@ use serde::{Deserialize, Serialize};
 
 pub use builtin::{ACCENT_PRESETS, DEFAULT_THEME_ID, builtin_theme, builtin_themes};
 pub use color::{ParseColorError, Rgba};
-pub use contrast::{
-    ContrastIssue, MIN_ACCENT_FG_CONTRAST, MIN_MUTED_CONTRAST, MIN_TEXT_CONTRAST, validate_contrast,
-};
+pub use contrast::{ContrastIssue, MIN_ACCENT_FG_CONTRAST, MIN_MUTED_CONTRAST, MIN_TEXT_CONTRAST, validate_contrast};
 pub use toml_format::{
-    LoadedTheme, MAX_THEME_FILE_BYTES, THEME_SCHEMA, ThemeError, ThemeRegistry, load_theme_file,
-    parse_theme_toml,
+    LoadedTheme, MAX_THEME_FILE_BYTES, THEME_SCHEMA, ThemeError, ThemeRegistry, load_theme_file, parse_theme_toml,
 };
 
 /// Generates the full token struct and the name list (camelCase, same as the `.pen` variables).

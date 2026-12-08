@@ -53,16 +53,16 @@ use windows::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GetTokenInformation, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY,
     TOKEN_STATISTICS, TokenStatistics,
 };
-use windows::core::PWSTR;
 use windows::Win32::Storage::FileSystem::{
     DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DefineDosDeviceW,
     GetLogicalDrives, QueryDosDeviceW,
 };
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, GetCurrentProcess, OpenEventW, OpenProcessToken, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE,
-    WaitForSingleObject,
+    CreateEventW, CreateMutexW, GetCurrentProcess, OpenEventW, OpenProcessToken, ReleaseMutex,
+    SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
 };
+use windows::core::PWSTR;
 
 use super::util::{LocalMem, os_err, owned, pcwstr, raw, wide};
 use crate::SandboxError;
@@ -244,7 +244,11 @@ struct ObjectAttributes {
 
 #[link(name = "ntdll", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn NtOpenSymbolicLinkObject(link: *mut HANDLE, desired_access: u32, attributes: *const ObjectAttributes) -> NTSTATUS;
+    fn NtOpenSymbolicLinkObject(
+        link: *mut HANDLE,
+        desired_access: u32,
+        attributes: *const ObjectAttributes,
+    ) -> NTSTATUS;
 }
 
 /// Opens the DOS device link `\??\X:` of this logon session.
@@ -264,7 +268,11 @@ fn open_link(letter: char, access: u32) -> Result<std::os::windows::io::OwnedHan
     // SAFETY: `oa` and the name it points to outlive the call; out pointer.
     let st = unsafe { NtOpenSymbolicLinkObject(&mut h, access, &oa) };
     if st.is_err() {
-        return Err(SandboxError::Os { op: "NtOpenSymbolicLinkObject", code: st.0 as u32, message: format!("{letter}:") });
+        return Err(SandboxError::Os {
+            op: "NtOpenSymbolicLinkObject",
+            code: st.0 as u32,
+            message: format!("{letter}:"),
+        });
     }
     // SAFETY: fresh handle.
     Ok(unsafe { owned(h) })
@@ -283,7 +291,16 @@ pub fn allow_query(letter: char, sid: PSID) -> Result<bool, SandboxError> {
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: valid handle; `sd` freed by LocalMem, `dacl` points into it.
     let r = unsafe {
-        GetSecurityInfo(raw(&link), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut dacl), None, Some(&mut sd))
+        GetSecurityInfo(
+            raw(&link),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            Some(&mut sd),
+        )
     };
     let _sd = LocalMem(sd.0);
     win32("GetSecurityInfo(DOS device link)", r)?;
@@ -308,7 +325,9 @@ pub fn allow_query(letter: char, sid: PSID) -> Result<bool, SandboxError> {
     let _new = LocalMem(new_acl.cast());
     win32("SetEntriesInAclW(DOS device link)", r)?;
     // SAFETY: valid handle opened with WRITE_DAC; valid ACL.
-    let r = unsafe { SetSecurityInfo(raw(&link), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new_acl), None) };
+    let r = unsafe {
+        SetSecurityInfo(raw(&link), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new_acl), None)
+    };
     win32("SetSecurityInfo(DOS device link)", r)?;
     Ok(true)
 }

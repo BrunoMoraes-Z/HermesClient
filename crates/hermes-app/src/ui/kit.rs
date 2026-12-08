@@ -56,17 +56,14 @@ pub fn card(c: &Palette) -> Div {
 
 /// Card with a section title, description and body.
 pub fn section(title: SharedString, desc: Option<SharedString>, c: &Palette) -> Div {
-    card(c)
-        .gap(px(12.))
-        .p(px(20.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .when_some(desc, |d, s| d.child(div().text_size(px(12.)).text_color(c.muted).child(s))),
-        )
+    card(c).gap(px(12.)).p(px(20.)).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .when_some(desc, |d, s| d.child(div().text_size(px(12.)).text_color(c.muted).child(s))),
+    )
 }
 
 /// Row: title + description on the left, a control on the right.
@@ -138,15 +135,8 @@ pub fn segmented<V: 'static>(
     let c = colors(cx);
     let id: SharedString = id.into();
     let on_select = Rc::new(on_select);
-    div()
-        .flex()
-        .gap(px(2.))
-        .p(px(3.))
-        .rounded(px(8.))
-        .bg(c.surface)
-        .border_1()
-        .border_color(c.border)
-        .children(options.into_iter().enumerate().map(|(i, (label, active, enabled))| {
+    div().flex().gap(px(2.)).p(px(3.)).rounded(px(8.)).bg(c.surface).border_1().border_color(c.border).children(
+        options.into_iter().enumerate().map(|(i, (label, active, enabled))| {
             let f = on_select.clone();
             let el = div()
                 .id(ElementId::NamedInteger(id.clone(), i as u64))
@@ -161,14 +151,17 @@ pub fn segmented<V: 'static>(
                 .border_color(gpui_kit::transparent_black())
                 .child(label)
                 .when(active, |d| d.bg(c.surface3).font_weight(FontWeight::SEMIBOLD).text_color(c.text))
-                .when(!active && enabled, |d| d.text_color(c.muted).cursor_pointer().hover(move |st| st.text_color(c.text)))
+                .when(!active && enabled, |d| {
+                    d.text_color(c.muted).cursor_pointer().hover(move |st| st.text_color(c.text))
+                })
                 .when(!enabled, |d| d.text_color(c.subtle));
             if enabled {
                 activatable(el, cx, move |this, w, cx| f(this, i, w, cx)).into_any_element()
             } else {
                 el.into_any_element()
             }
-        }))
+        }),
+    )
 }
 
 /// Underlined tab strip (project type tabs).

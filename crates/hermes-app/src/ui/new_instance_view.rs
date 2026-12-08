@@ -13,12 +13,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    px,
 };
 use hermes_core::jobs::JobKind;
-use hermes_core::{GroupId, Locale, LoaderKind, Localize as _, Message, SandboxProfile};
+use hermes_core::{GroupId, LoaderKind, Locale, Localize as _, Message, SandboxProfile};
 use hermes_instance::NewInstance;
 use hermes_meta::{CachePolicy, LoaderVersion, ManifestVersion, VersionType};
 use hermes_platforms::Platform;
@@ -28,7 +28,7 @@ use crate::services::{AppModels, JobRequest, Services, user_error, user_error_fr
 use crate::theme::colors;
 use crate::ui::icon_picker_view::{IconPickerView, icon_art};
 use crate::ui::kit::{
-    Tone, activatable, banner, check_box, float, dropdown_menu, dropdown_trigger, field_label, format_bytes, radio_dot,
+    Tone, activatable, banner, check_box, dropdown_menu, dropdown_trigger, field_label, float, format_bytes, radio_dot,
     segmented,
 };
 use crate::ui::pack_import::{self, ImportPreview};
@@ -213,7 +213,8 @@ impl NewInstanceView {
 
     fn load_groups(&mut self, cx: &mut Context<Self>) {
         let list = AppModels::get(cx).instances.read(cx);
-        self.groups = list.groups.iter().filter(|g| !g.id.is_empty()).map(|g| (GroupId(g.id.clone()), g.name.clone())).collect();
+        self.groups =
+            list.groups.iter().filter(|g| !g.id.is_empty()).map(|g| (GroupId(g.id.clone()), g.name.clone())).collect();
     }
 
     fn load_manifest(&mut self, cx: &mut Context<Self>) {
@@ -241,7 +242,8 @@ impl NewInstanceView {
                                 date: v.release_time.get(..10).unwrap_or_default().to_owned(),
                             })
                             .collect();
-                        this.version = m.latest_release().map(|v| v.id.clone()).or_else(|| rows.first().map(|r| r.id.clone()));
+                        this.version =
+                            m.latest_release().map(|v| v.id.clone()).or_else(|| rows.first().map(|r| r.id.clone()));
                         this.manifest = Load::Ready(Arc::new(rows));
                         this.on_version_changed(cx);
                     }
@@ -456,8 +458,7 @@ impl NewInstanceView {
     fn can_create(&self) -> bool {
         match self.source {
             Source::Custom => {
-                self.version.is_some()
-                    && (self.loader == LoaderKind::Vanilla || self.loader_version.is_some())
+                self.version.is_some() && (self.loader == LoaderKind::Vanilla || self.loader_version.is_some())
             }
             Source::Import => matches!(self.import, Load::Ready(ref p) if p.supported),
             Source::Platform(_) => false,
@@ -525,25 +526,32 @@ impl NewInstanceView {
                 });
             }
             Source::Import => {
-                let (Some(path), Some(preview)) = (self.import_path.clone(), self.import.ready().cloned()) else { return };
+                let (Some(path), Some(preview)) = (self.import_path.clone(), self.import.ready().cloned()) else {
+                    return;
+                };
                 let group = self.group.clone();
                 let icon = self.icon.clone();
                 AppModels::get(cx).jobs.update(cx, |jobs, cx| {
                     jobs.submit(
                         JobRequest::new(JobKind::ImportPack, title),
                         move |ctx| {
-                            let (repo, http, path, preview, name, group, icon) =
-                                (repo.clone(), http.clone(), path.clone(), preview.clone(), name.clone(), group.clone(), icon.clone());
+                            let (repo, http, path, preview, name, group, icon) = (
+                                repo.clone(),
+                                http.clone(),
+                                path.clone(),
+                                preview.clone(),
+                                name.clone(),
+                                group.clone(),
+                                icon.clone(),
+                            );
                             async move {
-                                pack_import::install(repo, http, parallel, path, preview, name, group, icon, sandbox, ctx)
-                                    .await
-                                    .map_err(|e| {
-                                        user_error_from(
-                                            Message::new("newinst-import-failed"),
-                                            e.message(),
-                                            e.to_string(),
-                                        )
-                                    })
+                                pack_import::install(
+                                    repo, http, parallel, path, preview, name, group, icon, sandbox, ctx,
+                                )
+                                .await
+                                .map_err(|e| {
+                                    user_error_from(Message::new("newinst-import-failed"), e.message(), e.to_string())
+                                })
                             }
                         },
                         on_done,
@@ -639,7 +647,14 @@ impl NewInstanceView {
             .bg(c.rail)
             .border_r_1()
             .border_color(c.border)
-            .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).pb(px(16.)).pt(px(6.)).child(t(cx, "newinst-title")))
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::BOLD)
+                    .pb(px(16.))
+                    .pt(px(6.))
+                    .child(t(cx, "newinst-title")),
+            )
             .child(crate::ui::widgets::section_label(t(cx, "newinst-sources"), &c).pb(px(6.)))
             .children(items)
             .into_any_element()
@@ -663,40 +678,48 @@ impl NewInstanceView {
             .map(|d| {
                 if self.creating_group {
                     d.child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(div().flex_1().child(Input::new(&self.new_group)))
-                            .child(
-                                icon_button("newinst-group-ok", IconName::Check, 34., true, cx)
-                                    .on_click(cx.listener(|this, _, w, cx| this.commit_new_group(w, cx))),
-                            ),
+                        div().flex().gap(px(6.)).child(div().flex_1().child(Input::new(&self.new_group))).child(
+                            icon_button("newinst-group-ok", IconName::Check, 34., true, cx)
+                                .on_click(cx.listener(|this, _, w, cx| this.commit_new_group(w, cx))),
+                        ),
                     )
                 } else {
-                    d.child(dropdown_trigger("newinst-group", Some(IconName::Folder), group_label, self.menu == Some(Menu::Group), cx, |this, _, cx| {
-                        this.menu = if this.menu == Some(Menu::Group) { None } else { Some(Menu::Group) };
-                        cx.notify();
-                    }))
+                    d.child(dropdown_trigger(
+                        "newinst-group",
+                        Some(IconName::Folder),
+                        group_label,
+                        self.menu == Some(Menu::Group),
+                        cx,
+                        |this, _, cx| {
+                            this.menu = if this.menu == Some(Menu::Group) { None } else { Some(Menu::Group) };
+                            cx.notify();
+                        },
+                    ))
                 }
             })
             .when(self.menu == Some(Menu::Group), |d| {
                 let mut items = vec![(t(cx, "newinst-group-none"), self.group.is_none())];
-                items.extend(self.groups.iter().map(|(id, n)| (SharedString::from(n.clone()), Some(id) == self.group.as_ref())));
+                items.extend(
+                    self.groups.iter().map(|(id, n)| (SharedString::from(n.clone()), Some(id) == self.group.as_ref())),
+                );
                 items.push((t(cx, "newinst-group-create"), false));
                 let n_groups = self.groups.len();
-                d.child(float(dropdown_menu("newinst-group-items", items, cx, move |this, i, w, cx| {
-                    this.menu = None;
-                    if i == 0 {
-                        this.group = None;
-                    } else if i <= n_groups {
-                        this.group = this.groups.get(i - 1).map(|g| g.0.clone());
-                    } else {
-                        this.creating_group = true;
-                        let input = this.new_group.clone();
-                        w.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
-                    }
-                    cx.notify();
-                }).top(px(60.))))
+                d.child(float(
+                    dropdown_menu("newinst-group-items", items, cx, move |this, i, w, cx| {
+                        this.menu = None;
+                        if i == 0 {
+                            this.group = None;
+                        } else if i <= n_groups {
+                            this.group = this.groups.get(i - 1).map(|g| g.0.clone());
+                        } else {
+                            this.creating_group = true;
+                            let input = this.new_group.clone();
+                            w.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
+                        }
+                        cx.notify();
+                    })
+                    .top(px(60.)),
+                ))
             });
         let sandbox_field = div()
             .relative()
@@ -705,45 +728,47 @@ impl NewInstanceView {
             .flex_col()
             .gap(px(6.))
             .child(field_label(t(cx, "newinst-sandbox"), &c))
-            .child(dropdown_trigger("newinst-sandbox", Some(IconName::Shield), sandbox_label, self.menu == Some(Menu::Sandbox), cx, |this, _, cx| {
-                this.menu = if this.menu == Some(Menu::Sandbox) { None } else { Some(Menu::Sandbox) };
-                cx.notify();
-            }))
+            .child(dropdown_trigger(
+                "newinst-sandbox",
+                Some(IconName::Shield),
+                sandbox_label,
+                self.menu == Some(Menu::Sandbox),
+                cx,
+                |this, _, cx| {
+                    this.menu = if this.menu == Some(Menu::Sandbox) { None } else { Some(Menu::Sandbox) };
+                    cx.notify();
+                },
+            ))
             .when(self.menu == Some(Menu::Sandbox), |d| {
                 let profiles = [SandboxProfile::Strict, SandboxProfile::Balanced, SandboxProfile::Off];
                 let items = profiles.iter().map(|p| (t(cx, sandbox_label_id(*p)), *p == self.sandbox)).collect();
-                d.child(float(dropdown_menu("newinst-sandbox-items", items, cx, move |this, i, _, cx| {
-                    this.sandbox = profiles[i];
-                    this.menu = None;
-                    cx.notify();
-                }).top(px(60.))))
+                d.child(float(
+                    dropdown_menu("newinst-sandbox-items", items, cx, move |this, i, _, cx| {
+                        this.sandbox = profiles[i];
+                        this.menu = None;
+                        cx.notify();
+                    })
+                    .top(px(60.)),
+                ))
             });
         div()
             .flex()
             .gap(px(18.))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon_el)
-                    .child(
-                        activatable(
-                            div()
-                                .id("newinst-icon-change")
-                                .px(px(4.))
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(gpui_kit::transparent_black())
-                                .text_size(px(12.))
-                                .text_color(c.accent)
-                                .cursor_pointer()
-                                .child(t(cx, "newinst-icon-change")),
-                            cx,
-                            |this, w, cx| this.open_icon_picker(w, cx),
-                        ),
-                    ),
+                div().flex().flex_col().items_center().gap(px(6.)).child(icon_el).child(activatable(
+                    div()
+                        .id("newinst-icon-change")
+                        .px(px(4.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .text_size(px(12.))
+                        .text_color(c.accent)
+                        .cursor_pointer()
+                        .child(t(cx, "newinst-icon-change")),
+                    cx,
+                    |this, w, cx| this.open_icon_picker(w, cx),
+                )),
             )
             .child(
                 div()
@@ -766,7 +791,8 @@ impl NewInstanceView {
 
     fn render_versions(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let type_ids = ["newinst-filter-release", "newinst-filter-snapshot", "newinst-filter-beta", "newinst-filter-alpha"];
+        let type_ids =
+            ["newinst-filter-release", "newinst-filter-snapshot", "newinst-filter-beta", "newinst-filter-alpha"];
         let filters: Vec<AnyElement> = type_ids
             .iter()
             .enumerate()
@@ -835,9 +861,21 @@ impl NewInstanceView {
                                 .when(active, |d| d.bg(c.accent_soft))
                                 .when(!active, |d| d.hover(move |s| s.bg(c.surface2)))
                                 .child(radio_dot(active, &c))
-                                .child(div().flex_1().truncate().when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).child(r.id.clone()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .truncate()
+                                        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                        .child(r.id.clone()),
+                                )
                                 .child(div().w(px(110.)).text_size(px(12.)).text_color(c.muted).child(kind_label))
-                                .child(div().w(px(80.)).text_size(px(12.)).text_color(c.subtle).child(format_date(&r.date, locale)));
+                                .child(
+                                    div()
+                                        .w(px(80.))
+                                        .text_size(px(12.))
+                                        .text_color(c.subtle)
+                                        .child(format_date(&r.date, locale)),
+                                );
                             activatable(el, cx, move |this, _, cx| {
                                 this.version = Some(id.clone());
                                 this.on_version_changed(cx);
@@ -919,27 +957,52 @@ impl NewInstanceView {
                     let list = list.clone();
                     div()
                         .relative()
-                        .child(dropdown_trigger("newinst-loader-version", None, label, self.menu == Some(Menu::LoaderVersion), cx, |this, _, cx| {
-                            this.menu = if this.menu == Some(Menu::LoaderVersion) { None } else { Some(Menu::LoaderVersion) };
-                            cx.notify();
-                        }))
+                        .child(dropdown_trigger(
+                            "newinst-loader-version",
+                            None,
+                            label,
+                            self.menu == Some(Menu::LoaderVersion),
+                            cx,
+                            |this, _, cx| {
+                                this.menu = if this.menu == Some(Menu::LoaderVersion) {
+                                    None
+                                } else {
+                                    Some(Menu::LoaderVersion)
+                                };
+                                cx.notify();
+                            },
+                        ))
                         .when(self.menu == Some(Menu::LoaderVersion), |d| {
                             let items = list
                                 .iter()
                                 .take(200)
-                                .map(|l| (loader_version_label(&l.version, &list, cx), Some(&l.version) == self.loader_version.as_ref()))
+                                .map(|l| {
+                                    (
+                                        loader_version_label(&l.version, &list, cx),
+                                        Some(&l.version) == self.loader_version.as_ref(),
+                                    )
+                                })
                                 .collect();
                             let list2 = list.clone();
-                            d.child(float(dropdown_menu("newinst-loader-items", items, cx, move |this, i, _, cx| {
-                                this.loader_version = list2.get(i).map(|l| l.version.clone());
-                                this.menu = None;
-                                cx.notify();
-                            }).top(auto_top())))
+                            d.child(float(
+                                dropdown_menu("newinst-loader-items", items, cx, move |this, i, _, cx| {
+                                    this.loader_version = list2.get(i).map(|l| l.version.clone());
+                                    this.menu = None;
+                                    cx.notify();
+                                })
+                                .top(auto_top()),
+                            ))
                         })
                         .into_any_element()
                 }
                 Some(Load::Failed(m)) => banner(Tone::Danger, m.clone(), None, &c).into_any_element(),
-                _ => div().h(px(36.)).flex().items_center().text_color(c.muted).child(t(cx, "newinst-loader-loading")).into_any_element(),
+                _ => div()
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .text_color(c.muted)
+                    .child(t(cx, "newinst-loader-loading"))
+                    .into_any_element(),
             }
         };
         let java: SharedString = match self.version.as_ref().and_then(|v| self.java_major.get(v)) {
@@ -961,7 +1024,15 @@ impl NewInstanceView {
                 div()
                     .flex()
                     .gap(px(12.))
-                    .child(div().flex_1().flex().flex_col().gap(px(6.)).child(field_label(loader_title, &c)).child(loader_field))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(field_label(loader_title, &c))
+                            .child(loader_field),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1011,22 +1082,34 @@ impl NewInstanceView {
             .child(icon(IconName::FileArchive, 26., c.accent))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "newinst-import-drop")))
             .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "newinst-import-formats")))
-            .child(
-                activatable(
-                    button("newinst-import-choose", ButtonKind::Primary, Some(IconName::FolderOpen), t(cx, "newinst-import-choose"), false, cx)
-                        .border_1()
-                        .border_color(gpui_kit::transparent_black()),
+            .child(activatable(
+                button(
+                    "newinst-import-choose",
+                    ButtonKind::Primary,
+                    Some(IconName::FolderOpen),
+                    t(cx, "newinst-import-choose"),
+                    false,
                     cx,
-                    |this, _, cx| this.choose_import_file(cx),
-                ),
-            );
+                )
+                .border_1()
+                .border_color(gpui_kit::transparent_black()),
+                cx,
+                |this, _, cx| this.choose_import_file(cx),
+            ));
         let body: AnyElement = match &self.import {
             Load::Idle => div().into_any_element(),
             Load::Loading => div().text_color(c.muted).child(t(cx, "newinst-import-reading")).into_any_element(),
             Load::Failed(m) => banner(Tone::Danger, m.clone(), None, &c).into_any_element(),
             Load::Ready(p) => self.render_plan(p, cx),
         };
-        div().flex().flex_col().gap(px(16.)).child(self.render_header_fields(cx)).child(picker).child(body).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(self.render_header_fields(cx))
+            .child(picker)
+            .child(body)
+            .into_any_element()
     }
 
     fn render_plan(&self, p: &ImportPreview, cx: &mut Context<Self>) -> AnyElement {
@@ -1057,18 +1140,18 @@ impl NewInstanceView {
             .flex_col()
             .gap(px(10.))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(icon(IconName::Package, 18., c.accent))
-                    .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(p.name.clone())).child(
-                        div().text_size(px(12.)).text_color(c.muted).child(format!(
+                div().flex().items_center().gap(px(10.)).child(icon(IconName::Package, 18., c.accent)).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(p.name.clone()))
+                        .child(div().text_size(px(12.)).text_color(c.muted).child(format!(
                             "{} · {}",
                             t(cx, p.format_id()),
                             loader
-                        )),
-                    )),
+                        ))),
+                ),
             )
             .when(!p.supported, |d| d.child(banner(Tone::Warning, t(cx, "newinst-import-unsupported"), None, &c)))
             .child(
@@ -1124,14 +1207,23 @@ impl NewInstanceView {
             .child(icon(IconName::Info, 15., c.muted))
             .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(c.muted).child(note))
             .child(activatable(
-                button("newinst-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx).border_1().border_color(gpui_kit::transparent_black()),
+                button("newinst-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx)
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black()),
                 cx,
                 |this, w, cx| (this.hooks.close)(w, cx),
             ))
             .child({
-                let b = button("newinst-create", ButtonKind::Primary, Some(IconName::Check), t(cx, "newinst-create"), false, cx)
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black());
+                let b = button(
+                    "newinst-create",
+                    ButtonKind::Primary,
+                    Some(IconName::Check),
+                    t(cx, "newinst-create"),
+                    false,
+                    cx,
+                )
+                .border_1()
+                .border_color(gpui_kit::transparent_black());
                 if can {
                     activatable(b, cx, |this, w, cx| this.create(w, cx)).into_any_element()
                 } else {
@@ -1187,13 +1279,7 @@ fn loader_version_label(v: &str, list: &[LoaderVersion], cx: &App) -> SharedStri
 /// Recommended first, then stable, keeping the newest-first order inside each bucket.
 pub fn sort_recommended_first(mut v: Vec<LoaderVersion>) -> Vec<LoaderVersion> {
     let any_recommended = v.iter().any(|l| l.recommended);
-    v.sort_by_key(|l| {
-        if any_recommended {
-            (!l.recommended, !l.stable)
-        } else {
-            (false, !l.stable)
-        }
-    });
+    v.sort_by_key(|l| if any_recommended { (!l.recommended, !l.stable) } else { (false, !l.stable) });
     v
 }
 
@@ -1226,7 +1312,13 @@ fn mock_versions() -> Vec<VersionRow> {
 }
 
 fn mock_loader_versions(game: &str, loader: LoaderKind) -> Vec<LoaderVersion> {
-    let lv = |v: &str, rec: bool| LoaderVersion { version: v.into(), maven_version: v.into(), stable: true, recommended: rec, latest: false };
+    let lv = |v: &str, rec: bool| LoaderVersion {
+        version: v.into(),
+        maven_version: v.into(),
+        stable: true,
+        recommended: rec,
+        latest: false,
+    };
     match loader {
         LoaderKind::Fabric => vec![lv("0.16.9", false), lv("0.16.8", false)],
         LoaderKind::Quilt => vec![lv("0.27.1", false)],

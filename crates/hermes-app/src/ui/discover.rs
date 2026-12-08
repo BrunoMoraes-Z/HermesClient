@@ -60,7 +60,12 @@ fn request(app: &mut HermesApp, p: Pending, cx: &mut Context<HermesApp>) {
 }
 
 /// Opens Discover on a platform / project type (e.g. "Modrinth" in the new-instance sources).
-pub fn open_with(app: &mut HermesApp, platform: Option<Platform>, ptype: Option<ProjectType>, cx: &mut Context<HermesApp>) {
+pub fn open_with(
+    app: &mut HermesApp,
+    platform: Option<Platform>,
+    ptype: Option<ProjectType>,
+    cx: &mut Context<HermesApp>,
+) {
     request(app, (platform, ptype, None), cx);
 }
 

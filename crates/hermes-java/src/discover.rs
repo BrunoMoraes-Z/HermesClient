@@ -86,9 +86,7 @@ impl DiscoverOptions {
                 runtimes.push(appdata.join(".minecraft").join("runtime"));
             }
             if let Some(local) = env_path("LOCALAPPDATA") {
-                runtimes.push(
-                    local.join(r"Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime"),
-                );
+                runtimes.push(local.join(r"Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime"));
             }
         } else {
             let sdkman = env_path("SDKMAN_DIR").or_else(|| home.as_ref().map(|h| h.join(".sdkman")));
@@ -105,8 +103,13 @@ impl DiscoverOptions {
             }
             if cfg!(target_os = "macos") {
                 common.extend(
-                    ["/Library/Java/JavaVirtualMachines", "/System/Library/Java/JavaVirtualMachines", "/opt/homebrew/opt", "/usr/local/opt"]
-                        .map(PathBuf::from),
+                    [
+                        "/Library/Java/JavaVirtualMachines",
+                        "/System/Library/Java/JavaVirtualMachines",
+                        "/opt/homebrew/opt",
+                        "/usr/local/opt",
+                    ]
+                    .map(PathBuf::from),
                 );
                 common.push(PathBuf::from("/Library/Internet Plug-Ins"));
                 if let Some(h) = &home {
@@ -244,9 +247,10 @@ impl Collector {
 
 /// Name filter for generic folders (`/usr/lib`, `/opt`, Homebrew, Scoop): only Java-looking entries.
 fn looks_like_java_dir(parent: &Path, name: &str) -> bool {
-    let generic = ["/usr/lib", "/usr/lib64", "/opt", "/opt/homebrew/opt", "/usr/local/opt", "/Library/Internet Plug-Ins"];
-    let parent_is_generic = generic.iter().any(|g| parent == Path::new(g))
-        || parent.ends_with(Path::new("scoop").join("apps"));
+    let generic =
+        ["/usr/lib", "/usr/lib64", "/opt", "/opt/homebrew/opt", "/usr/local/opt", "/Library/Internet Plug-Ins"];
+    let parent_is_generic =
+        generic.iter().any(|g| parent == Path::new(g)) || parent.ends_with(Path::new("scoop").join("apps"));
     if !parent_is_generic {
         return true;
     }
@@ -328,10 +332,8 @@ pub fn parse_java_home_v(output: &str) -> Vec<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn macos_java_home() -> Vec<PathBuf> {
-    let Ok(out) = std::process::Command::new("/usr/libexec/java_home")
-        .arg("-V")
-        .stdin(std::process::Stdio::null())
-        .output()
+    let Ok(out) =
+        std::process::Command::new("/usr/libexec/java_home").arg("-V").stdin(std::process::Stdio::null()).output()
     else {
         return Vec::new();
     };
@@ -345,10 +347,8 @@ fn macos_java_home() -> Vec<PathBuf> {
 pub async fn detect_installs(opts: &DiscoverOptions, cache_path: &Path) -> Vec<JavaInstall> {
     let opts_owned = opts.clone();
     let cache_owned = cache_path.to_owned();
-    let Ok((candidates, mut cache)) = tokio::task::spawn_blocking(move || {
-        (discover_candidates(&opts_owned), DetectCache::load(&cache_owned))
-    })
-    .await
+    let Ok((candidates, mut cache)) =
+        tokio::task::spawn_blocking(move || (discover_candidates(&opts_owned), DetectCache::load(&cache_owned))).await
     else {
         return Vec::new();
     };

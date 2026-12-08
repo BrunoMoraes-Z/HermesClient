@@ -140,11 +140,13 @@ impl Localize for LaunchError {
             Self::InvalidVersion { version, .. } => {
                 Message::new("launch-error-invalid-version").arg("version", version.as_str())
             }
-            Self::MissingLibrary { name, .. } => Message::new("launch-error-missing-library").arg("library", name.as_str()),
+            Self::MissingLibrary { name, .. } => {
+                Message::new("launch-error-missing-library").arg("library", name.as_str())
+            }
             Self::JavaNotFound { major } => Message::new("launch-error-java-not-found").arg("major", *major),
-            Self::JavaIncompatible { required, actual, .. } => Message::new("launch-error-java-incompatible")
-                .arg("required", *required)
-                .arg("actual", *actual),
+            Self::JavaIncompatible { required, actual, .. } => {
+                Message::new("launch-error-java-incompatible").arg("required", *required).arg("actual", *actual)
+            }
             Self::JavaOutsideDataRoot { major, path } => Message::new("launch-error-java-outside-data-root")
                 .arg("major", *major)
                 .arg("path", path.display().to_string()),

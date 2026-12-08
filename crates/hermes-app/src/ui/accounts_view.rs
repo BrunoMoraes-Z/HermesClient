@@ -179,7 +179,11 @@ impl AccountsState {
     }
 
     fn load_profile(&mut self, acc: &AccountInfo, cx: &mut Context<Self>) {
-        if acc.kind != AccountKind::Microsoft || Self::mock(cx) || self.profiles.contains_key(&acc.id) || self.profile_errors.contains_key(&acc.id) {
+        if acc.kind != AccountKind::Microsoft
+            || Self::mock(cx)
+            || self.profiles.contains_key(&acc.id)
+            || self.profile_errors.contains_key(&acc.id)
+        {
             return;
         }
         let Some(m) = manager(cx) else { return };
@@ -234,11 +238,22 @@ impl AccountsState {
 
     fn load_library(&mut self, cx: &mut Context<Self>) {
         if Self::mock(cx) {
-            let colors = [("Current", [0x2A, 0xA5, 0xA0, 255]), ("Knight", [0x8A, 0x92, 0x9C, 255]), ("Astronaut", [0xE8, 0xE8, 0xE8, 255]),
-                ("Ninja", [0x2B, 0x2F, 0x36, 255]), ("Creator", [0x3D, 0xBE, 0x7E, 255]), ("Summer", [0xF2, 0xC2, 0x3D, 255])];
+            let colors = [
+                ("Current", [0x2A, 0xA5, 0xA0, 255]),
+                ("Knight", [0x8A, 0x92, 0x9C, 255]),
+                ("Astronaut", [0xE8, 0xE8, 0xE8, 255]),
+                ("Ninja", [0x2B, 0x2F, 0x36, 255]),
+                ("Creator", [0x3D, 0xBE, 0x7E, 255]),
+                ("Summer", [0xF2, 0xC2, 0x3D, 255]),
+            ];
             self.library = colors
                 .into_iter()
-                .map(|(n, c)| LibrarySkin { name: n.into(), png: None, texture: Arc::new(SkinTexture::fallback_with(c)), slim: false })
+                .map(|(n, c)| LibrarySkin {
+                    name: n.into(),
+                    png: None,
+                    texture: Arc::new(SkinTexture::fallback_with(c)),
+                    slim: false,
+                })
                 .collect();
             return;
         }
@@ -285,7 +300,8 @@ impl AccountsState {
         let filter = t(cx, "accounts-skin-filter").to_string();
         let dir = skins_dir(cx);
         cx.spawn(async move |this, cx| {
-            let Some(f) = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, &["png"]).pick_file().await else {
+            let Some(f) = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, &["png"]).pick_file().await
+            else {
                 return;
             };
             let src = f.path().to_path_buf();
@@ -314,7 +330,11 @@ impl AccountsState {
         }
         let Some(m) = manager(cx) else { return };
         let skin = self.picked_skin.and_then(|i| self.library.get(i)).and_then(|s| s.png.clone().map(|p| (p, s.slim)));
-        let variant = if self.slim.unwrap_or(skin.as_ref().is_some_and(|s| s.1)) { SkinVariant::Slim } else { SkinVariant::Classic };
+        let variant = if self.slim.unwrap_or(skin.as_ref().is_some_and(|s| s.1)) {
+            SkinVariant::Slim
+        } else {
+            SkinVariant::Classic
+        };
         let cape = self.picked_cape.clone();
         let id = acc.id.clone();
         self.applying = true;
@@ -535,7 +555,10 @@ impl AccountsState {
 fn tokio_free_copy(src: PathBuf, dir: PathBuf) -> Result<(), AuthError> {
     let meta = std::fs::metadata(&src).map_err(|_| AuthError::InvalidSkin(hermes_auth::SkinProblem::NotPng))?;
     if meta.len() as usize > hermes_auth::MAX_SKIN_BYTES * 4 {
-        return Err(AuthError::InvalidSkin(hermes_auth::SkinProblem::TooLarge { bytes: meta.len() as usize, max: hermes_auth::MAX_SKIN_BYTES }));
+        return Err(AuthError::InvalidSkin(hermes_auth::SkinProblem::TooLarge {
+            bytes: meta.len() as usize,
+            max: hermes_auth::MAX_SKIN_BYTES,
+        }));
     }
     let bytes = std::fs::read(&src).map_err(|_| AuthError::InvalidSkin(hermes_auth::SkinProblem::NotPng))?;
     hermes_auth::validate_skin_png(&bytes)?;
@@ -588,26 +611,35 @@ impl AccountsState {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
-                                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(a.profile.name.clone()))
-                                    .when(is_default, |d| d.child(pill(t(cx, "accounts-active"), c.success, c.success_soft))),
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(a.profile.name.clone()),
+                                    )
+                                    .when(is_default, |d| {
+                                        d.child(pill(t(cx, "accounts-active"), c.success, c.success_soft))
+                                    }),
                             )
                             .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(status_text)),
                     )
                     .child(icon(status_icon, 15., status_color))
-                    .when(active, |d| d.child(
-                        icon_button(("account-remove", i), IconName::Trash, 26., false, cx)
-                            .tab_index(0)
-                            .tooltip({
-                                let tip = t(cx, "accounts-remove");
-                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.remove_target = Some(rid.clone());
-                                this.modal = Modal::ConfirmRemove;
-                                cx.notify();
-                            })),
-                    ));
+                    .when(active, |d| {
+                        d.child(
+                            icon_button(("account-remove", i), IconName::Trash, 26., false, cx)
+                                .tab_index(0)
+                                .tooltip({
+                                    let tip = t(cx, "accounts-remove");
+                                    move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.remove_target = Some(rid.clone());
+                                    this.modal = Modal::ConfirmRemove;
+                                    cx.notify();
+                                })),
+                        )
+                    });
                 activatable(el, cx, move |this, _, cx| this.select(id.clone(), cx)).into_any_element()
             })
             .collect();
@@ -623,21 +655,40 @@ impl AccountsState {
             .border_color(c.border)
             .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).pb(px(8.)).child(t(cx, "accounts-title")))
             .when(unavailable, |d| d.child(banner(Tone::Danger, t(cx, "accounts-unavailable"), None, &c)))
-            .when(accounts.is_empty() && !unavailable, |d| d.child(div().text_color(c.muted).py(px(8.)).child(t(cx, "accounts-empty"))))
+            .when(accounts.is_empty() && !unavailable, |d| {
+                d.child(div().text_color(c.muted).py(px(8.)).child(t(cx, "accounts-empty")))
+            })
             .children(rows)
             .child(div().h(px(10.)))
             .child({
-                let b = button("accounts-add-ms", ButtonKind::Secondary, Some(IconName::LogIn), t(cx, "accounts-add-microsoft"), false, cx).justify_center();
+                let b = button(
+                    "accounts-add-ms",
+                    ButtonKind::Secondary,
+                    Some(IconName::LogIn),
+                    t(cx, "accounts-add-microsoft"),
+                    false,
+                    cx,
+                )
+                .justify_center();
                 activatable(b, cx, |this, _, cx| this.start_microsoft(cx))
             })
             .when(!ms_available && !Self::mock(cx), |d| {
-                d.child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "accounts-microsoft-unavailable-hint")))
+                d.child(
+                    div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "accounts-microsoft-unavailable-hint")),
+                )
             })
             .child(activatable(
-                button("accounts-add-offline", ButtonKind::Ghost, Some(IconName::UserPlus), t(cx, "accounts-add-offline"), false, cx)
-                    .justify_center()
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black()),
+                button(
+                    "accounts-add-offline",
+                    ButtonKind::Ghost,
+                    Some(IconName::UserPlus),
+                    t(cx, "accounts-add-offline"),
+                    false,
+                    cx,
+                )
+                .justify_center()
+                .border_1()
+                .border_color(gpui_kit::transparent_black()),
                 cx,
                 |this, w, cx| {
                     this.modal = Modal::Offline;
@@ -663,7 +714,14 @@ impl AccountsState {
         let c = colors(cx);
         let acc = self.current(cx);
         let Some(acc) = acc else {
-            return div().flex_1().flex().items_center().justify_center().text_color(c.muted).child(t(cx, "accounts-select")).into_any_element();
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(c.muted)
+                .child(t(cx, "accounts-select"))
+                .into_any_element();
         };
         self.load_profile(&acc, cx);
         let picked = self.picked_skin.and_then(|i| self.library.get(i)).cloned();
@@ -676,11 +734,17 @@ impl AccountsState {
             .is_some_and(|v| v == SkinVariant::Slim);
         let slim = self.slim.unwrap_or_else(|| picked.as_ref().map_or(account_slim, |s| s.slim));
         let cape_url = match &self.picked_cape {
-            Some(Some(id)) => self.profiles.get(&acc.id).and_then(|p| p.capes.iter().find(|c| &c.id == id).map(|c| c.url.clone())),
+            Some(Some(id)) => {
+                self.profiles.get(&acc.id).and_then(|p| p.capes.iter().find(|c| &c.id == id).map(|c| c.url.clone()))
+            }
             Some(None) => None,
             None => self.profiles.get(&acc.id).and_then(|p| p.active_cape().map(|c| c.url.clone())),
         };
-        let cape = if self.show_cape { cape_url.and_then(|u| self.texture_for_url(&u.replace("http://", "https://"), true, cx)) } else { None };
+        let cape = if self.show_cape {
+            cape_url.and_then(|u| self.texture_for_url(&u.replace("http://", "https://"), true, cx))
+        } else {
+            None
+        };
         let variant = segmented(
             "accounts-variant",
             vec![(t(cx, "accounts-variant-classic"), !slim, true), (t(cx, "accounts-variant-slim"), slim, true)],
@@ -691,7 +755,12 @@ impl AccountsState {
                 cx.notify();
             },
         );
-        let toggle = |id: &'static str, glyph: IconName, label: SharedString, on: bool, cx: &mut Context<Self>, f: fn(&mut Self)| {
+        let toggle = |id: &'static str,
+                      glyph: IconName,
+                      label: SharedString,
+                      on: bool,
+                      cx: &mut Context<Self>,
+                      f: fn(&mut Self)| {
             let el = div()
                 .id(id)
                 .flex()
@@ -721,11 +790,20 @@ impl AccountsState {
             .bg(c.surface)
             .border_1()
             .border_color(c.border)
-            .child(toggle("accounts-layer", IconName::Layers, t(cx, "accounts-second-layer"), self.overlay, cx, |s| s.overlay = !s.overlay))
-            .child(toggle("accounts-facing", IconName::RefreshCw, if facing_back { t(cx, "accounts-back") } else { t(cx, "accounts-front") }, facing_back, cx, |s| {
-                s.facing = if s.facing == Facing::Front { Facing::Back } else { Facing::Front }
+            .child(toggle("accounts-layer", IconName::Layers, t(cx, "accounts-second-layer"), self.overlay, cx, |s| {
+                s.overlay = !s.overlay
             }))
-            .child(toggle("accounts-cape", IconName::Sparkles, t(cx, "accounts-cape"), self.show_cape, cx, |s| s.show_cape = !s.show_cape));
+            .child(toggle(
+                "accounts-facing",
+                IconName::RefreshCw,
+                if facing_back { t(cx, "accounts-back") } else { t(cx, "accounts-front") },
+                facing_back,
+                cx,
+                |s| s.facing = if s.facing == Facing::Front { Facing::Back } else { Facing::Front },
+            ))
+            .child(toggle("accounts-cape", IconName::Sparkles, t(cx, "accounts-cape"), self.show_cape, cx, |s| {
+                s.show_cape = !s.show_cape
+            }));
         let profile_error = self.profile_errors.get(&acc.id).filter(|e| !e.is_empty()).cloned();
         div()
             .flex()
@@ -738,7 +816,14 @@ impl AccountsState {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().truncate().text_size(px(18.)).font_weight(FontWeight::BOLD).child(acc.profile.name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(acc.profile.name.clone()),
+                    )
                     .child(variant),
             )
             .when_some(profile_error, |d, e| d.child(banner(Tone::Warning, e, None, &c)))
@@ -792,7 +877,14 @@ impl AccountsState {
                             .bg(c.rail)
                             .child(skin_canvas(s.texture.clone(), None, Facing::Front, s.slim, true, 2.6)),
                     )
-                    .child(div().pt(px(4.)).truncate().text_size(px(12.)).when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).child(s.name.clone()));
+                    .child(
+                        div()
+                            .pt(px(4.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(s.name.clone()),
+                    );
                 activatable(el, cx, move |this, _, cx| {
                     this.picked_skin = if this.picked_skin == Some(i) { None } else { Some(i) };
                     this.slim = None;
@@ -801,21 +893,26 @@ impl AccountsState {
                 .into_any_element()
             })
             .collect();
-        let capes: Vec<(Option<String>, String, Option<String>)> = match acc.as_ref().and_then(|a| self.profiles.get(&a.id)) {
-            Some(p) => std::iter::once((None, t(cx, "accounts-cape-none").to_string(), None))
-                .chain(p.capes.iter().map(|c| (Some(c.id.clone()), c.alias.clone().unwrap_or_else(|| c.id.clone()), Some(c.url.clone()))))
-                .collect(),
-            None if Self::mock(cx) => vec![
-                (None, t(cx, "accounts-cape-none").to_string(), None),
-                (Some("migrator".into()), "Migrator".into(), None),
-                (Some("vanilla".into()), "Vanilla".into(), None),
-                (Some("15th".into()), "15th Anniversary".into(), None),
-            ],
-            None => Vec::new(),
-        };
+        let capes: Vec<(Option<String>, String, Option<String>)> =
+            match acc.as_ref().and_then(|a| self.profiles.get(&a.id)) {
+                Some(p) => std::iter::once((None, t(cx, "accounts-cape-none").to_string(), None))
+                    .chain(p.capes.iter().map(|c| {
+                        (Some(c.id.clone()), c.alias.clone().unwrap_or_else(|| c.id.clone()), Some(c.url.clone()))
+                    }))
+                    .collect(),
+                None if Self::mock(cx) => vec![
+                    (None, t(cx, "accounts-cape-none").to_string(), None),
+                    (Some("migrator".into()), "Migrator".into(), None),
+                    (Some("vanilla".into()), "Vanilla".into(), None),
+                    (Some("15th".into()), "15th Anniversary".into(), None),
+                ],
+                None => Vec::new(),
+            };
         let active_cape: Option<String> = match &self.picked_cape {
             Some(x) => x.clone(),
-            None => acc.as_ref().and_then(|a| self.profiles.get(&a.id)).and_then(|p| p.active_cape().map(|c| c.id.clone())),
+            None => {
+                acc.as_ref().and_then(|a| self.profiles.get(&a.id)).and_then(|p| p.active_cape().map(|c| c.id.clone()))
+            }
         };
         let cape_colors = [c.surface3, c.accent, c.success, c.warning];
         let cape_tiles: Vec<AnyElement> = capes
@@ -837,8 +934,24 @@ impl AccountsState {
                     .border_1()
                     .border_color(if active { c.accent } else { gpui_kit::transparent_black() })
                     .cursor_pointer()
-                    .child(div().w(px(30.)).h(px(48.)).rounded(px(4.)).bg(cape_colors[i % cape_colors.len()]).border_1().border_color(c.border))
-                    .child(div().w_full().text_center().truncate().text_size(px(11.)).text_color(if active { c.text } else { c.muted }).child(label.clone()));
+                    .child(
+                        div()
+                            .w(px(30.))
+                            .h(px(48.))
+                            .rounded(px(4.))
+                            .bg(cape_colors[i % cape_colors.len()])
+                            .border_1()
+                            .border_color(c.border),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(if active { c.text } else { c.muted })
+                            .child(label.clone()),
+                    );
                 activatable(el, cx, move |this, _, cx| {
                     this.picked_cape = Some(id2.clone());
                     cx.notify();
@@ -864,7 +977,13 @@ impl AccountsState {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "accounts-library")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t(cx, "accounts-library")),
+                    )
                     .child(
                         icon_button("accounts-upload", IconName::Upload, 34., true, cx)
                             .tab_index(0)
@@ -900,10 +1019,17 @@ impl AccountsState {
                     .flex_col()
                     .gap(px(12.))
                     .child(div().grid().grid_cols(3).gap(px(8.)).children(tiles))
-                    .when(self.library.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-library-empty"))))
-                    .when(!capes.is_empty(), |d| d.child(section_label(t(cx, "accounts-capes"), &c)).child(div().flex().flex_wrap().gap(px(8.)).children(cape_tiles))),
+                    .when(self.library.is_empty(), |d| {
+                        d.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-library-empty")))
+                    })
+                    .when(!capes.is_empty(), |d| {
+                        d.child(section_label(t(cx, "accounts-capes"), &c))
+                            .child(div().flex().flex_wrap().gap(px(8.)).children(cape_tiles))
+                    }),
             )
-            .when(acc.is_some() && !is_ms && !Self::mock(cx), |d| d.child(banner(Tone::Info, t(cx, "accounts-offline-skin-note"), None, &c)))
+            .when(acc.is_some() && !is_ms && !Self::mock(cx), |d| {
+                d.child(banner(Tone::Info, t(cx, "accounts-offline-skin-note"), None, &c))
+            })
             .when_some(error, |d, e| d.child(banner(Tone::Danger, e, None, &c)))
             .child(
                 div()
@@ -925,7 +1051,9 @@ impl AccountsState {
                     .child(div().flex_1())
                     .child({
                         let label = if self.applying { t(cx, "accounts-applying") } else { t(cx, "accounts-apply") };
-                        let b = button("accounts-apply", ButtonKind::Primary, Some(IconName::Check), label, false, cx).border_1().border_color(gpui_kit::transparent_black());
+                        let b = button("accounts-apply", ButtonKind::Primary, Some(IconName::Check), label, false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black());
                         if can_apply {
                             activatable(b, cx, |this, _, cx| this.apply(cx)).into_any_element()
                         } else {
@@ -948,7 +1076,14 @@ impl AccountsState {
             let active = i == cur;
             let mut parts: Vec<AnyElement> = Vec::new();
             if i > 0 {
-                parts.push(div().flex_1().h(px(2.)).rounded(px(1.)).bg(if i <= cur { c.accent } else { c.border }).into_any_element());
+                parts.push(
+                    div()
+                        .flex_1()
+                        .h(px(2.))
+                        .rounded(px(1.))
+                        .bg(if i <= cur { c.accent } else { c.border })
+                        .into_any_element(),
+                );
             }
             parts.push(
                 div()
@@ -966,9 +1101,20 @@ impl AccountsState {
                             .font_weight(FontWeight::BOLD)
                             .bg(if done || active { c.accent } else { c.surface3 })
                             .text_color(if done || active { c.accent_fg } else { c.muted })
-                            .map(|d| if done { d.child(icon(IconName::Check, 12., c.accent_fg)) } else { d.child((i + 1).to_string()) }),
+                            .map(|d| {
+                                if done {
+                                    d.child(icon(IconName::Check, 12., c.accent_fg))
+                                } else {
+                                    d.child((i + 1).to_string())
+                                }
+                            }),
                     )
-                    .child(div().text_size(px(13.)).text_color(if active || done { c.text } else { c.muted }).child(step_labels[i].clone()))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(if active || done { c.text } else { c.muted })
+                            .child(step_labels[i].clone()),
+                    )
                     .into_any_element(),
             );
             parts
@@ -977,7 +1123,9 @@ impl AccountsState {
             LoginStep::Browser => (t(cx, "accounts-login-browser-title"), t(cx, "accounts-login-browser-body")),
             LoginStep::XboxLive => (t(cx, "accounts-login-xbox-title"), t(cx, "accounts-login-xbox-body")),
             LoginStep::Minecraft => (t(cx, "accounts-login-minecraft-title"), t(cx, "accounts-login-minecraft-body")),
-            LoginStep::Profile | LoginStep::Done => (t(cx, "accounts-login-profile-title"), t(cx, "accounts-login-profile-body")),
+            LoginStep::Profile | LoginStep::Done => {
+                (t(cx, "accounts-login-profile-title"), t(cx, "accounts-login-profile-body"))
+            }
         };
         let url = flow.browser_url.clone();
         let status: AnyElement = match &flow.error {
@@ -985,11 +1133,18 @@ impl AccountsState {
                 let i18n = cx.global::<I18n>();
                 let title: SharedString = i18n.message(&err.title).into();
                 let msg: SharedString = i18n.message(&err.message).into();
-                let link = err.actions.iter().find_map(|a| if let ErrorAction::OpenUrl(u) = a { Some(u.clone()) } else { None });
+                let link = err
+                    .actions
+                    .iter()
+                    .find_map(|a| if let ErrorAction::OpenUrl(u) = a { Some(u.clone()) } else { None });
                 let not_approved = err.title.id == NOT_APPROVED_TITLE;
                 let offline_ok = Self::mock(cx) || manager(cx).is_some_and(|m| m.offline_allowed());
                 let offline_hint: Option<SharedString> = not_approved.then(|| {
-                    if offline_ok { t(cx, "accounts-login-not-approved-offline") } else { t(cx, "accounts-login-not-approved-no-offline") }
+                    if offline_ok {
+                        t(cx, "accounts-login-not-approved-offline")
+                    } else {
+                        t(cx, "accounts-login-not-approved-no-offline")
+                    }
                 });
                 div()
                     .flex()
@@ -1000,7 +1155,14 @@ impl AccountsState {
                     .bg(c.danger_soft)
                     .border_1()
                     .border_color(c.danger)
-                    .child(div().flex().items_center().gap(px(8.)).child(icon(IconName::CircleX, 16., c.danger)).child(div().font_weight(FontWeight::SEMIBOLD).child(title)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(icon(IconName::CircleX, 16., c.danger))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title)),
+                    )
                     .child(div().text_color(c.text).child(msg))
                     .when_some(offline_hint, |d, h| d.child(div().text_size(px(12.)).text_color(c.muted).child(h)))
                     .child(
@@ -1010,9 +1172,16 @@ impl AccountsState {
                             .gap(px(8.))
                             .when(not_approved && offline_ok, |d| {
                                 d.child(activatable(
-                                    button("login-use-offline", ButtonKind::Primary, Some(IconName::WifiOff), t(cx, "accounts-login-use-offline"), true, cx)
-                                        .border_1()
-                                        .border_color(gpui_kit::transparent_black()),
+                                    button(
+                                        "login-use-offline",
+                                        ButtonKind::Primary,
+                                        Some(IconName::WifiOff),
+                                        t(cx, "accounts-login-use-offline"),
+                                        true,
+                                        cx,
+                                    )
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black()),
                                     cx,
                                     |this, w, cx| {
                                         if let Some(f) = this.login.take() {
@@ -1026,7 +1195,14 @@ impl AccountsState {
                                 ))
                             })
                             .child(activatable(
-                                button("login-retry", ButtonKind::Secondary, Some(IconName::RotateCcw), t(cx, "accounts-login-retry"), true, cx),
+                                button(
+                                    "login-retry",
+                                    ButtonKind::Secondary,
+                                    Some(IconName::RotateCcw),
+                                    t(cx, "accounts-login-retry"),
+                                    true,
+                                    cx,
+                                ),
                                 cx,
                                 |this, _, cx| {
                                     if let Some(f) = this.login.take() {
@@ -1037,9 +1213,16 @@ impl AccountsState {
                             ))
                             .when_some(link, |d, u| {
                                 d.child(activatable(
-                                    button("login-help", ButtonKind::Ghost, Some(IconName::ExternalLink), t(cx, "accounts-login-help"), true, cx)
-                                        .border_1()
-                                        .border_color(gpui_kit::transparent_black()),
+                                    button(
+                                        "login-help",
+                                        ButtonKind::Ghost,
+                                        Some(IconName::ExternalLink),
+                                        t(cx, "accounts-login-help"),
+                                        true,
+                                        cx,
+                                    )
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black()),
                                     cx,
                                     move |_, _, cx| cx.open_url(&u),
                                 ))
@@ -1057,18 +1240,14 @@ impl AccountsState {
                 .border_1()
                 .border_color(c.border)
                 .child(
-                    div()
-                        .flex()
-                        .gap(px(12.))
-                        .child(icon(IconName::LoaderCircle, 18., c.accent))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(status_title))
-                                .child(div().text_size(px(12.)).text_color(c.muted).child(status_body)),
-                        ),
+                    div().flex().gap(px(12.)).child(icon(IconName::LoaderCircle, 18., c.accent)).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(status_title))
+                            .child(div().text_size(px(12.)).text_color(c.muted).child(status_body)),
+                    ),
                 )
                 .when_some(url, |d, u| {
                     let (u1, u2) = (u.clone(), u);
@@ -1078,16 +1257,30 @@ impl AccountsState {
                             .gap(px(6.))
                             .pl(px(24.))
                             .child(activatable(
-                                button("login-reopen", ButtonKind::Ghost, Some(IconName::ExternalLink), t(cx, "accounts-login-reopen"), true, cx)
-                                    .border_1()
-                                    .border_color(gpui_kit::transparent_black()),
+                                button(
+                                    "login-reopen",
+                                    ButtonKind::Ghost,
+                                    Some(IconName::ExternalLink),
+                                    t(cx, "accounts-login-reopen"),
+                                    true,
+                                    cx,
+                                )
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black()),
                                 cx,
                                 move |_, _, cx| cx.open_url(&u1),
                             ))
                             .child(activatable(
-                                button("login-copy", ButtonKind::Ghost, Some(IconName::Copy), t(cx, "accounts-login-copy"), true, cx)
-                                    .border_1()
-                                    .border_color(gpui_kit::transparent_black()),
+                                button(
+                                    "login-copy",
+                                    ButtonKind::Ghost,
+                                    Some(IconName::Copy),
+                                    t(cx, "accounts-login-copy"),
+                                    true,
+                                    cx,
+                                )
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black()),
                                 cx,
                                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(u2.clone())),
                             )),
@@ -1097,7 +1290,8 @@ impl AccountsState {
         };
         let device: Option<AnyElement> = flow.device.clone().map(|(code, uri)| {
             let host = uri.trim_start_matches("https://").trim_start_matches("www.").to_owned();
-            let left = flow.expires_at.map(|e| e.saturating_duration_since(std::time::Instant::now()).as_secs()).unwrap_or(0);
+            let left =
+                flow.expires_at.map(|e| e.saturating_duration_since(std::time::Instant::now()).as_secs()).unwrap_or(0);
             let code2 = code.clone();
             div()
                 .flex()
@@ -1109,7 +1303,11 @@ impl AccountsState {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(div().text_size(px(13.)).text_color(c.muted).child(ta(cx, "accounts-login-device", crate::args![("site", host)])))
+                        .child(div().text_size(px(13.)).text_color(c.muted).child(ta(
+                            cx,
+                            "accounts-login-device",
+                            crate::args![("site", host)],
+                        )))
                         .child(
                             div()
                                 .flex()
@@ -1119,7 +1317,9 @@ impl AccountsState {
                                 .child(
                                     icon_button("login-copy-code", IconName::Copy, 30., true, cx)
                                         .tab_index(0)
-                                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(code2.clone()))),
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(code2.clone()))
+                                        }),
                                 ),
                         )
                         .child(div().text_size(px(12.)).text_color(c.subtle).child(ta(
@@ -1140,16 +1340,36 @@ impl AccountsState {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().flex().items_center().justify_center().size(px(36.)).rounded(px(8.)).bg(c.accent_soft).child(icon(IconName::LogIn, 18., c.accent)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(36.))
+                            .rounded(px(8.))
+                            .bg(c.accent_soft)
+                            .child(icon(IconName::LogIn, 18., c.accent)),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "accounts-login-title")))
-                            .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-login-subtitle"))),
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t(cx, "accounts-login-title")),
+                            )
+                            .child(
+                                div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-login-subtitle")),
+                            ),
                     )
-                    .child(icon_button("login-close", IconName::X, 30., false, cx).tab_index(0).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+                    .child(
+                        icon_button("login-close", IconName::X, 30., false, cx)
+                            .tab_index(0)
+                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                    ),
             )
             .child(stepper)
             .child(status)
@@ -1160,7 +1380,9 @@ impl AccountsState {
                         .items_center()
                         .gap(px(10.))
                         .child(div().flex_1().h(px(1.)).bg(c.border))
-                        .child(div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "accounts-login-other-device")))
+                        .child(
+                            div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "accounts-login-other-device")),
+                        )
                         .child(div().flex_1().h(px(1.)).bg(c.border)),
                 )
                 .child(dev)
@@ -1174,10 +1396,19 @@ impl AccountsState {
                     .border_t_1()
                     .border_color(c.border)
                     .child(icon(IconName::ShieldCheck, 15., c.success))
-                    .child(div().flex_1().min_w_0().text_size(px(11.)).text_color(c.muted).child(t(cx, "accounts-login-note")))
-                    .child(activatable(button("login-cancel", ButtonKind::Secondary, None, t(cx, "action-cancel"), false, cx), cx, |this, _, cx| {
-                        this.close_modal(cx)
-                    })),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .text_color(c.muted)
+                            .child(t(cx, "accounts-login-note")),
+                    )
+                    .child(activatable(
+                        button("login-cancel", ButtonKind::Secondary, None, t(cx, "action-cancel"), false, cx),
+                        cx,
+                        |this, _, cx| this.close_modal(cx),
+                    )),
             )
             .into_any_element()
     }
@@ -1186,7 +1417,8 @@ impl AccountsState {
         let c = colors(cx);
         let name = self.offline_name.read(cx).value().to_string();
         let valid = hermes_auth::is_valid_offline_name(name.trim());
-        let preview = (!name.trim().is_empty()).then(|| hermes_auth::offline_uuid(name.trim()).hyphenated().to_string());
+        let preview =
+            (!name.trim().is_empty()).then(|| hermes_auth::offline_uuid(name.trim()).hyphenated().to_string());
         div()
             .flex()
             .flex_col()
@@ -1202,20 +1434,49 @@ impl AccountsState {
                     .gap(px(6.))
                     .text_size(px(12.))
                     .text_color(if valid || name.is_empty() { c.muted } else { c.danger })
-                    .child(icon(if valid { IconName::CircleCheck } else { IconName::Info }, 13., if valid { c.success } else { c.muted }))
+                    .child(icon(
+                        if valid { IconName::CircleCheck } else { IconName::Info },
+                        13.,
+                        if valid { c.success } else { c.muted },
+                    ))
                     .child(t(cx, "accounts-offline-rule")),
             )
-            .when_some(preview.filter(|_| valid), |d, u| d.child(div().text_size(px(11.)).text_color(c.subtle).child(ta(cx, "accounts-offline-uuid", crate::args![("uuid", u)]))))
+            .when_some(preview.filter(|_| valid), |d, u| {
+                d.child(div().text_size(px(11.)).text_color(c.subtle).child(ta(
+                    cx,
+                    "accounts-offline-uuid",
+                    crate::args![("uuid", u)],
+                )))
+            })
             .when_some(self.offline_error.clone(), |d, e| d.child(banner(Tone::Danger, e, None, &c)))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap(px(10.))
-                    .child(activatable(button("offline-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx).border_1().border_color(gpui_kit::transparent_black()), cx, |this, _, cx| this.close_modal(cx)))
+                    .child(activatable(
+                        button("offline-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| this.close_modal(cx),
+                    ))
                     .child({
-                        let b = button("offline-create", ButtonKind::Primary, Some(IconName::UserPlus), t(cx, "accounts-offline-create"), false, cx).border_1().border_color(gpui_kit::transparent_black());
-                        if valid { activatable(b, cx, |this, w, cx| this.add_offline(w, cx)).into_any_element() } else { b.opacity(0.5).cursor_default().into_any_element() }
+                        let b = button(
+                            "offline-create",
+                            ButtonKind::Primary,
+                            Some(IconName::UserPlus),
+                            t(cx, "accounts-offline-create"),
+                            false,
+                            cx,
+                        )
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black());
+                        if valid {
+                            activatable(b, cx, |this, w, cx| this.add_offline(w, cx)).into_any_element()
+                        } else {
+                            b.opacity(0.5).cursor_default().into_any_element()
+                        }
                     }),
             )
             .into_any_element()
@@ -1224,22 +1485,47 @@ impl AccountsState {
     fn render_confirm_remove(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let (accounts, _, _) = Self::accounts(cx);
-        let name = self.remove_target.as_ref().and_then(|id| accounts.iter().find(|a| &a.id == id)).map(|a| a.profile.name.clone()).unwrap_or_default();
+        let name = self
+            .remove_target
+            .as_ref()
+            .and_then(|id| accounts.iter().find(|a| &a.id == id))
+            .map(|a| a.profile.name.clone())
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
             .p(px(22.))
-            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(ta(cx, "accounts-remove-title", crate::args![("name", name)])))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(ta(
+                cx,
+                "accounts-remove-title",
+                crate::args![("name", name)],
+            )))
             .child(div().text_color(c.muted).child(t(cx, "accounts-remove-body")))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap(px(10.))
-                    .child(activatable(button("remove-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx).border_1().border_color(gpui_kit::transparent_black()), cx, |this, _, cx| this.close_modal(cx)))
                     .child(activatable(
-                        button("remove-confirm", ButtonKind::Primary, Some(IconName::Trash), t(cx, "accounts-remove"), false, cx).bg(c.danger).border_1().border_color(gpui_kit::transparent_black()),
+                        button("remove-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| this.close_modal(cx),
+                    ))
+                    .child(activatable(
+                        button(
+                            "remove-confirm",
+                            ButtonKind::Primary,
+                            Some(IconName::Trash),
+                            t(cx, "accounts-remove"),
+                            false,
+                            cx,
+                        )
+                        .bg(c.danger)
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black()),
                         cx,
                         |this, _, cx| {
                             if let Some(id) = this.remove_target.take() {
@@ -1265,7 +1551,9 @@ fn account_status(a: &AccountInfo, cx: &App) -> (SharedString, IconName, gpui_ki
         (_, AccountStatus::Ok) => {
             let hours = a.token_expires_at.map(|e| (e - time::OffsetDateTime::now_utc()).whole_hours());
             match hours {
-                Some(h) if h > 0 => (ta(cx, "accounts-status-renews", crate::args![("hours", h)]), IconName::CircleCheck, c.accent),
+                Some(h) if h > 0 => {
+                    (ta(cx, "accounts-status-renews", crate::args![("hours", h)]), IconName::CircleCheck, c.accent)
+                }
                 _ => (t(cx, "accounts-status-verified"), IconName::CircleCheck, c.accent),
             }
         }
@@ -1308,6 +1596,9 @@ impl Render for AccountsState {
                     this.close_modal(cx);
                 }
             }))
-            .child(accounts).child(viewer).child(library).when_some(overlay, |d, o| d.child(o))
+            .child(accounts)
+            .child(viewer)
+            .child(library)
+            .when_some(overlay, |d, o| d.child(o))
     }
 }

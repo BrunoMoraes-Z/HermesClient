@@ -9,8 +9,8 @@ use gpui_kit::{
 };
 
 use crate::app::{GoBack, GoForward, HermesApp, Overlay, Route, SettingsSection, click};
-use crate::services::AppModels;
 use crate::i18n::{t, ta};
+use crate::services::AppModels;
 use crate::theme::colors;
 use crate::ui::widgets::{icon, keycap};
 use crate::ui::window_controls::{DRAW_CAPTION_BUTTONS, MACOS_TRAFFIC_LIGHTS_INSET, TOPBAR_HEIGHT};
@@ -34,7 +34,12 @@ impl HermesApp {
     pub fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let current = &self.history.current;
-        let nav = |id: &'static str, glyph: IconName, active: bool, route: Route, tip: SharedString, cx: &mut Context<Self>| {
+        let nav = |id: &'static str,
+                   glyph: IconName,
+                   active: bool,
+                   route: Route,
+                   tip: SharedString,
+                   cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .flex()
@@ -92,7 +97,14 @@ impl HermesApp {
                 t(cx, "nav-discover"),
                 cx,
             ))
-            .child(nav("nav-skins", IconName::Shirt, matches!(current, Route::Accounts), Route::Accounts, t(cx, "nav-skins"), cx))
+            .child(nav(
+                "nav-skins",
+                IconName::Shirt,
+                matches!(current, Route::Accounts),
+                Route::Accounts,
+                t(cx, "nav-skins"),
+                cx,
+            ))
             .child(div().flex_1())
             .child(nav(
                 "nav-settings",
@@ -163,7 +175,9 @@ impl HermesApp {
         };
         let running = {
             let s = AppModels::get(cx).sessions.read(cx);
-            s.sessions.first().map(|f| (f.instance_id.clone(), f.instance_name.clone(), f.started_label.clone(), s.sessions.len() - 1))
+            s.sessions.first().map(|f| {
+                (f.instance_id.clone(), f.instance_name.clone(), f.started_label.clone(), s.sessions.len() - 1)
+            })
         };
         let jobs_active = AppModels::get(cx).jobs.read(cx).active_count() > 0;
         self.drag_region(div().id("topbar"), cx)
@@ -188,30 +202,28 @@ impl HermesApp {
                     .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Alt+→").build(w, cx))
                     .on_click(cx.listener(|this, _, w, cx| this.go_forward(&GoForward, w, cx))),
             )
-            .child(
-                div().flex().items_center().gap(px(8.)).ml(px(6.)).children(crumbs.into_iter().enumerate().flat_map(
-                    |(i, crumb)| {
-                        let mut parts = Vec::new();
-                        if i > 0 {
-                            parts.push(div().text_color(c.subtle).child("/").into_any_element());
-                        }
-                        let el = div()
-                            .id(("crumb", i))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text)
-                            .when(i < last, |d| {
-                                d.occlude()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.text_color(c.accent))
-                                    .on_click(click(cx, |this, _, cx| this.navigate(Route::Library, cx)))
-                            })
-                            .child(crumb);
-                        parts.push(el.into_any_element());
-                        parts
-                    },
-                )),
-            )
+            .child(div().flex().items_center().gap(px(8.)).ml(px(6.)).children(
+                crumbs.into_iter().enumerate().flat_map(|(i, crumb)| {
+                    let mut parts = Vec::new();
+                    if i > 0 {
+                        parts.push(div().text_color(c.subtle).child("/").into_any_element());
+                    }
+                    let el = div()
+                        .id(("crumb", i))
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text)
+                        .when(i < last, |d| {
+                            d.occlude()
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(c.accent))
+                                .on_click(click(cx, |this, _, cx| this.navigate(Route::Library, cx)))
+                        })
+                        .child(crumb);
+                    parts.push(el.into_any_element());
+                    parts
+                }),
+            ))
             .child(div().flex_1())
             .child(
                 div()
@@ -296,15 +308,7 @@ impl HermesApp {
                     .hover(move |s| s.bg(c.surface2))
                     .child(icon(IconName::Download, 16., c.muted))
                     .when(jobs_active, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(5.))
-                                .right(px(5.))
-                                .size(px(7.))
-                                .rounded(px(4.))
-                                .bg(c.accent),
-                        )
+                        d.child(div().absolute().top(px(5.)).right(px(5.)).size(px(7.)).rounded(px(4.)).bg(c.accent))
                     })
                     .tooltip({
                         let tip = t(cx, "tasks-title");
@@ -432,24 +436,29 @@ impl HermesApp {
         let c = colors(cx);
         let items = self.palette_items(cx);
         let count = items.len();
-        let rows = items.into_iter().take(9).enumerate().map(|(i, it)| {
-            let action = it.action.clone();
-            div()
-                .id(("palette-item", i))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(38.))
-                .px(px(12.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .when(i == 0, |d| d.bg(c.accent_soft))
-                .hover(move |s| s.bg(c.surface2))
-                .child(icon(it.icon, 16., if i == 0 { c.accent } else { c.muted }))
-                .child(div().flex_1().truncate().child(it.label))
-                .child(div().text_size(px(12.)).text_color(c.subtle).child(it.hint))
-                .on_click(cx.listener(move |this, _, w, cx| this.run_palette_action(action.clone(), w, cx)))
-        }).collect::<Vec<_>>();
+        let rows = items
+            .into_iter()
+            .take(9)
+            .enumerate()
+            .map(|(i, it)| {
+                let action = it.action.clone();
+                div()
+                    .id(("palette-item", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(38.))
+                    .px(px(12.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(i == 0, |d| d.bg(c.accent_soft))
+                    .hover(move |s| s.bg(c.surface2))
+                    .child(icon(it.icon, 16., if i == 0 { c.accent } else { c.muted }))
+                    .child(div().flex_1().truncate().child(it.label))
+                    .child(div().text_size(px(12.)).text_color(c.subtle).child(it.hint))
+                    .on_click(cx.listener(move |this, _, w, cx| this.run_palette_action(action.clone(), w, cx)))
+            })
+            .collect::<Vec<_>>();
         self.scrim("palette-scrim", cx)
             .flex()
             .justify_center()
@@ -476,16 +485,9 @@ impl HermesApp {
                             .border_color(c.border)
                             .child(Input::new(&self.palette_input).prefix(icon(IconName::Search, 16., c.muted))),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .p(px(6.))
-                            .children(rows)
-                            .when(count == 0, |d| {
-                                d.child(div().p(px(16.)).text_color(c.muted).child(t(cx, "palette-empty")))
-                            }),
-                    )
+                    .child(div().flex().flex_col().p(px(6.)).children(rows).when(count == 0, |d| {
+                        d.child(div().p(px(16.)).text_color(c.muted).child(t(cx, "palette-empty")))
+                    }))
                     .child(
                         div()
                             .flex()

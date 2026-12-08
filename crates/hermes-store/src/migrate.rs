@@ -120,7 +120,10 @@ pub fn backup_path(path: &Path, version: u32) -> PathBuf {
 ///
 /// Newer version than supported: tries to deserialize anyway and returns `read_only = true`;
 /// if that fails, [`MigrationError::TooNew`].
-pub fn load_toml_migrated<T: DeserializeOwned>(path: &Path, steps: &[MigrationFn]) -> Result<Migrated<T>, MigrationError> {
+pub fn load_toml_migrated<T: DeserializeOwned>(
+    path: &Path,
+    steps: &[MigrationFn],
+) -> Result<Migrated<T>, MigrationError> {
     let text = std::fs::read_to_string(path).map_err(|e| StoreError::Io { path: path.to_owned(), source: e })?;
     let toml_err = |e: &dyn std::fmt::Display| StoreError::Toml { path: path.to_owned(), message: e.to_string() };
     let raw: toml::Value = toml::from_str(&text).map_err(|e| toml_err(&e))?;

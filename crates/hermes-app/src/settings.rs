@@ -114,4 +114,3 @@ pub fn set_language(pref: LanguagePref, cx: &mut App) {
     apply_language(cx);
     AppSettings::save(cx);
 }
-

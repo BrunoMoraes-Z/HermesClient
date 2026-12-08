@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use hermes_core::launch::{Arg, LaunchPlan};
 use hermes_core::InstanceId;
+use hermes_core::launch::{Arg, LaunchPlan};
 
 use crate::SandboxError;
 
@@ -137,7 +137,10 @@ pub fn argv(plan: &LaunchPlan) -> impl Iterator<Item = &str> {
 /// Builds the Windows command line (MSVCRT parsing rules, which `java.exe`
 /// uses). The executable is always quoted.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn windows_command_line<'a>(program: &str, args: impl IntoIterator<Item = &'a str>) -> Result<String, SandboxError> {
+pub fn windows_command_line<'a>(
+    program: &str,
+    args: impl IntoIterator<Item = &'a str>,
+) -> Result<String, SandboxError> {
     let mut out = String::with_capacity(256);
     out.push('"');
     out.push_str(program);

@@ -22,11 +22,19 @@ pub use ratelimit::RateLimit;
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {
     #[error("network error fetching {url}: {source}")]
-    Request { url: String, #[source] source: reqwest::Error },
+    Request {
+        url: String,
+        #[source]
+        source: reqwest::Error,
+    },
     #[error("{url} responded with HTTP {status}")]
     Status { url: String, status: u16, body: String },
     #[error("invalid response from {url}: {source}")]
-    Decode { url: String, #[source] source: serde_json::Error },
+    Decode {
+        url: String,
+        #[source]
+        source: serde_json::Error,
+    },
     #[error("hash mismatch for {url}: expected {expected}, got {actual}")]
     HashMismatch { url: String, expected: String, actual: String },
     #[error("size mismatch for {url}: expected {expected}, got {actual}")]
@@ -36,7 +44,11 @@ pub enum NetError {
     #[error("operation cancelled")]
     Cancelled,
     #[error("I/O error at {path}: {source}")]
-    Io { path: String, #[source] source: std::io::Error },
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl NetError {
@@ -102,5 +114,17 @@ mod locale_tests {
         }
     }
 
-    const EMITTED: &[&str] = &["net-offline", "net-request-failed", "net-not-found", "net-rate-limited", "net-server-error", "net-http-error", "net-invalid-response", "net-integrity-failed", "net-response-too-large", "net-cancelled", "net-disk-error"];
+    const EMITTED: &[&str] = &[
+        "net-offline",
+        "net-request-failed",
+        "net-not-found",
+        "net-rate-limited",
+        "net-server-error",
+        "net-http-error",
+        "net-invalid-response",
+        "net-integrity-failed",
+        "net-response-too-large",
+        "net-cancelled",
+        "net-disk-error",
+    ];
 }

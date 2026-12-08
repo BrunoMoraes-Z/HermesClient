@@ -53,7 +53,14 @@ pub struct JarModsState {
 
 impl JarModsState {
     fn new() -> Self {
-        Self { instance_id: String::new(), config: None, rows: Vec::new(), loading: false, notices: Vec::new(), load_task: None }
+        Self {
+            instance_id: String::new(),
+            config: None,
+            rows: Vec::new(),
+            loading: false,
+            notices: Vec::new(),
+            load_task: None,
+        }
     }
 
     fn ensure(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
@@ -127,7 +134,9 @@ fn state(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> Entity<JarModsStat
 
 fn kind_label(r: &JarModVm, cx: &App) -> SharedString {
     match (r.kind, &r.version) {
-        (Some(JarModKind::ModLoader), Some(v)) => ta(cx, "jarmods-kind-modloader", crate::args![("version", v.clone())]),
+        (Some(JarModKind::ModLoader), Some(v)) => {
+            ta(cx, "jarmods-kind-modloader", crate::args![("version", v.clone())])
+        }
         (Some(JarModKind::ModLoader), None) => t(cx, "jarmods-kind-modloader-unknown"),
         (Some(JarModKind::ModLoaderMp), _) => t(cx, "jarmods-kind-modloadermp"),
         (Some(JarModKind::Forge), _) => t(cx, "jarmods-kind-forge"),
@@ -201,14 +210,16 @@ impl HermesApp {
             .map(|(i, (tone, msg))| {
                 let text: SharedString = cx.global::<I18n>().message(msg).into();
                 let entity = st.downgrade();
-                let dismiss = icon_button(("jarmods-notice-dismiss", i), IconName::X, 24., false, cx).on_click(move |_, _, cx| {
-                    let _ = entity.update(cx, |s, cx| {
-                        if i < s.notices.len() {
-                            s.notices.remove(i);
-                        }
-                        cx.notify();
-                    });
-                });
+                let dismiss = icon_button(("jarmods-notice-dismiss", i), IconName::X, 24., false, cx).on_click(
+                    move |_, _, cx| {
+                        let _ = entity.update(cx, |s, cx| {
+                            if i < s.notices.len() {
+                                s.notices.remove(i);
+                            }
+                            cx.notify();
+                        });
+                    },
+                );
                 banner(*tone, text, Some(dismiss.into_any_element()), &c).into_any_element()
             })
             .collect();
@@ -289,23 +300,18 @@ impl HermesApp {
             .border_1()
             .border_color(c.border)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(48.))
-                    .rounded(px(12.))
-                    .bg(c.surface2)
-                    .child(icon(IconName::Puzzle, 22., c.muted)),
+                div().flex().items_center().justify_center().size(px(48.)).rounded(px(12.)).bg(c.surface2).child(icon(
+                    IconName::Puzzle,
+                    22.,
+                    c.muted,
+                )),
             )
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "jarmods-empty-title")))
-            .child(
-                div()
-                    .max_w(px(620.))
-                    .text_center()
-                    .text_color(c.muted)
-                    .child(ta(cx, "jarmods-empty-body", crate::args![("game", inst.mc_version.clone())])),
-            )
+            .child(div().max_w(px(620.)).text_center().text_color(c.muted).child(ta(
+                cx,
+                "jarmods-empty-body",
+                crate::args![("game", inst.mc_version.clone())],
+            )))
             .child(
                 div()
                     .max_w(px(620.))
@@ -318,7 +324,14 @@ impl HermesApp {
             .into_any_element()
     }
 
-    fn render_jar_mod_row(&self, index: usize, r: &JarModVm, rows: &[JarModVm], locked: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_jar_mod_row(
+        &self,
+        index: usize,
+        r: &JarModVm,
+        rows: &[JarModVm],
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let dim = !r.enabled;
         let (can_up, can_down) = svc::can_move(rows, index);
@@ -350,10 +363,12 @@ impl HermesApp {
         };
         let status: AnyElement = match &r.status {
             JarModStatus::Missing => {
-                tag(t(cx, "jarmods-status-missing"), Some(IconName::CircleX), c.danger, c.danger_soft).into_any_element()
+                tag(t(cx, "jarmods-status-missing"), Some(IconName::CircleX), c.danger, c.danger_soft)
+                    .into_any_element()
             }
             JarModStatus::Invalid => {
-                tag(t(cx, "jarmods-status-invalid"), Some(IconName::CircleX), c.danger, c.danger_soft).into_any_element()
+                tag(t(cx, "jarmods-status-invalid"), Some(IconName::CircleX), c.danger, c.danger_soft)
+                    .into_any_element()
             }
             _ if !r.enabled => tag(t(cx, "content-status-disabled"), None, c.subtle, c.surface2).into_any_element(),
             JarModStatus::Mismatch { built_for } => tag(
@@ -397,15 +412,13 @@ impl HermesApp {
             .border_color(c.border)
             .hover(move |s| s.bg(c.surface2))
             .child(div().w(px(COL_ORDER)).text_size(px(12.)).text_color(c.subtle).child((index + 1).to_string()))
-            .child(
-                div().w(px(COL_TOGGLE)).child(
-                    Switch::new(("jarmod-toggle", index)).checked(r.enabled).disabled(locked).on_click(move |on, _, cx| {
-                        let on = *on;
-                        let path = path.clone();
-                        entity.update(cx, |this, cx| this.set_jar_mod_enabled(&path, on, cx))
-                    }),
-                ),
-            )
+            .child(div().w(px(COL_TOGGLE)).child(
+                Switch::new(("jarmod-toggle", index)).checked(r.enabled).disabled(locked).on_click(move |on, _, cx| {
+                    let on = *on;
+                    let path = path.clone();
+                    entity.update(cx, |this, cx| this.set_jar_mod_enabled(&path, on, cx))
+                }),
+            ))
             .child(
                 div()
                     .flex()
@@ -456,23 +469,28 @@ impl HermesApp {
                     .flex()
                     .justify_end()
                     .gap(px(2.))
-                    .child(arrow(("jarmod-up", index), IconName::ChevronUp, can_up && !locked, cx).when(can_up && !locked, |b| {
-                        b.on_click(click(cx, move |this, _, cx| this.move_jar_mod(&path_up, true, cx)))
-                    }))
                     .child(
-                        arrow(("jarmod-down", index), IconName::ChevronDown, can_down && !locked, cx).when(can_down && !locked, |b| {
-                            b.on_click(click(cx, move |this, _, cx| this.move_jar_mod(&path_down, false, cx)))
-                        }),
+                        arrow(("jarmod-up", index), IconName::ChevronUp, can_up && !locked, cx)
+                            .when(can_up && !locked, |b| {
+                                b.on_click(click(cx, move |this, _, cx| this.move_jar_mod(&path_up, true, cx)))
+                            }),
                     )
-                    .child(icon_button(("jarmod-folder", index), IconName::FolderSearch, 28., false, cx).on_click(move |_, _, cx| {
-                        if let Some(p) = abs.as_ref().filter(|p| p.exists()) {
-                            cx.reveal_path(p);
-                        }
-                    }))
                     .child(
-                        arrow(("jarmod-remove", index), IconName::Trash, !locked, cx)
-                            .when(!locked, |b| b.on_click(click(cx, move |this, _, cx| this.remove_jar_mod(&path_rm, cx)))),
-                    ),
+                        arrow(("jarmod-down", index), IconName::ChevronDown, can_down && !locked, cx)
+                            .when(can_down && !locked, |b| {
+                                b.on_click(click(cx, move |this, _, cx| this.move_jar_mod(&path_down, false, cx)))
+                            }),
+                    )
+                    .child(icon_button(("jarmod-folder", index), IconName::FolderSearch, 28., false, cx).on_click(
+                        move |_, _, cx| {
+                            if let Some(p) = abs.as_ref().filter(|p| p.exists()) {
+                                cx.reveal_path(p);
+                            }
+                        },
+                    ))
+                    .child(arrow(("jarmod-remove", index), IconName::Trash, !locked, cx).when(!locked, |b| {
+                        b.on_click(click(cx, move |this, _, cx| this.remove_jar_mod(&path_rm, cx)))
+                    })),
             )
             .into_any_element()
     }
@@ -502,9 +520,13 @@ impl HermesApp {
         }
         let path = path.to_owned();
         AppModels::get(cx).instances.update(cx, |l, cx| {
-            l.edit_config(&inst.id, |c| {
-                svc::set_enabled(c, &path, on);
-            }, cx)
+            l.edit_config(
+                &inst.id,
+                |c| {
+                    svc::set_enabled(c, &path, on);
+                },
+                cx,
+            )
         });
     }
 
@@ -524,9 +546,13 @@ impl HermesApp {
             return;
         }
         AppModels::get(cx).instances.update(cx, |l, cx| {
-            l.edit_config(&inst.id, |c| {
-                svc::move_entry(c, &path, up);
-            }, cx)
+            l.edit_config(
+                &inst.id,
+                |c| {
+                    svc::move_entry(c, &path, up);
+                },
+                cx,
+            )
         });
     }
 
@@ -596,7 +622,9 @@ impl HermesApp {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(src) = paths.into_iter().next() else { return };
             // Re-read the config now: the picker may have stayed open for a while.
-            let Some(cfg) = cx.update(|cx| AppModels::get(cx).instances.read(cx).get(&id).and_then(|i| i.config.clone())) else {
+            let Some(cfg) =
+                cx.update(|cx| AppModels::get(cx).instances.read(cx).get(&id).and_then(|i| i.config.clone()))
+            else {
                 return;
             };
             let task = cx.update(|cx| crate::rt::spawn_blocking(cx, move || svc::add(&dir, &cfg, &src)));
@@ -633,17 +661,25 @@ impl HermesApp {
         let weak = self.screen_existing::<JarModsState>(cx).map(|e| e.downgrade());
         AppModels::get(cx).jobs.update(cx, |jobs, cx| {
             jobs.submit(
-                JobRequest::new(JobKind::UpdateContent, Message::new("job-install-modloadermp").arg("version", release.version))
-                    .instance(inst.id.clone()),
+                JobRequest::new(
+                    JobKind::UpdateContent,
+                    Message::new("job-install-modloadermp").arg("version", release.version),
+                )
+                .instance(inst.id.clone()),
                 move |ctx| {
                     let downloader = downloader.clone();
                     let dir = dir.clone();
                     let mut cfg = (*cfg).clone();
                     async move {
                         ctx.stage(hermes_core::Stage::DownloadingContent);
-                        let added = hermes_launch::legacy::modloader::install_modloader_mp(&downloader, &dir, &mut cfg, &ctx.cancel)
-                            .await
-                            .map_err(|e| user_error(&e))?;
+                        let added = hermes_launch::legacy::modloader::install_modloader_mp(
+                            &downloader,
+                            &dir,
+                            &mut cfg,
+                            &ctx.cancel,
+                        )
+                        .await
+                        .map_err(|e| user_error(&e))?;
                         Ok((cfg, added))
                     }
                 },
@@ -667,13 +703,15 @@ fn jar_mod_added(cfg: InstanceConfig, added: AddedJarMod, state: Option<WeakEnti
             cx.notify();
         });
     }
-    AppModels::get(cx).toasts.update(cx, |t, cx| {
-        t.push(ToastKind::Success, Message::new("toast-jarmod-added").arg("file", file), None, cx)
-    });
+    AppModels::get(cx)
+        .toasts
+        .update(cx, |t, cx| t.push(ToastKind::Success, Message::new("toast-jarmod-added").arg("file", file), None, cx));
 }
 
 fn undo_remove_jar_mod(instance_id: &str, removed: svc::Removed, cx: &mut App) {
-    let Some(cfg) = AppModels::get(cx).instances.read(cx).get(instance_id).and_then(|i| i.config.clone()) else { return };
+    let Some(cfg) = AppModels::get(cx).instances.read(cx).get(instance_id).and_then(|i| i.config.clone()) else {
+        return;
+    };
     let trash = Services::get(cx).repo.trash();
     let task = crate::rt::spawn_blocking(cx, move || {
         let mut cfg = (*cfg).clone();

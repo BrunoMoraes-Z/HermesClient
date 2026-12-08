@@ -48,7 +48,9 @@ pub fn error_toast_actions(err: &UserFacingError) -> Vec<ToastAction> {
             ErrorAction::ManualDownload { url, .. } => {
                 crate::services::missing_files::open_url_action("error-action-download-manually", url.clone())
             }
-            ErrorAction::OpenUrl(url) => crate::services::missing_files::open_url_action("error-action-open-link", url.clone()),
+            ErrorAction::OpenUrl(url) => {
+                crate::services::missing_files::open_url_action("error-action-open-link", url.clone())
+            }
             ErrorAction::Retry | ErrorAction::OpenLogs | ErrorAction::OpenFolder => None,
         })
         .take(2)
@@ -66,12 +68,24 @@ impl Toasts {
         Self { items: Vec::new(), next: 1, sweeper: None }
     }
 
-    pub fn push(&mut self, kind: ToastKind, message: Message, action: Option<ToastAction>, cx: &mut Context<Self>) -> u64 {
+    pub fn push(
+        &mut self,
+        kind: ToastKind,
+        message: Message,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.push_actions(kind, message, action.into_iter().collect(), cx)
     }
 
     /// Toast with several buttons (e.g. "Show" + "Launch anyway").
-    pub fn push_actions(&mut self, kind: ToastKind, message: Message, actions: Vec<ToastAction>, cx: &mut Context<Self>) -> u64 {
+    pub fn push_actions(
+        &mut self,
+        kind: ToastKind,
+        message: Message,
+        actions: Vec<ToastAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let id = self.next;
         self.next += 1;
         let ttl = if actions.len() > 1 { ACTION_TOAST_TTL } else { TOAST_TTL };
@@ -145,7 +159,10 @@ mod tests {
             message: Message::new("m"),
             actions: vec![
                 ErrorAction::Retry,
-                ErrorAction::ManualDownload { url: "https://www.curseforge.com/x/download/1".into(), file_name: "x.jar".into() },
+                ErrorAction::ManualDownload {
+                    url: "https://www.curseforge.com/x/download/1".into(),
+                    file_name: "x.jar".into(),
+                },
                 ErrorAction::OpenUrl("javascript:alert(1)".into()),
             ],
             technical: String::new(),

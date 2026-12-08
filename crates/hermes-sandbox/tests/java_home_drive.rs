@@ -203,7 +203,8 @@ async fn system_jdk_runs_from_its_own_drive() {
 
         // No grant was written under Program Files (ALL APPLICATION PACKAGES already reads it);
         // every recorded grant is a host path inside the data root.
-        let host_root = PathBuf::from(root.path().canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
+        let host_root =
+            PathBuf::from(root.path().canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
         let grants = AclLedger::load(&ledger).unwrap().grants;
         assert!(grants.iter().all(|g| g.path.starts_with(&host_root)), "{grants:?}");
         hermes_sandbox::revoke_ledger(&ledger).unwrap();

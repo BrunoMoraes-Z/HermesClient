@@ -289,7 +289,10 @@ async fn download_all_reports_progress() {
 #[tokio::test]
 async fn download_all_fails_fast_on_integrity_error() {
     let server = MockServer::start().await;
-    Mock::given(path("/bad")).respond_with(ResponseTemplate::new(200).set_body_bytes(b"x".to_vec())).mount(&server).await;
+    Mock::given(path("/bad"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"x".to_vec()))
+        .mount(&server)
+        .await;
     Mock::given(path("/slow"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"y".to_vec()).set_delay(Duration::from_secs(10)))
         .mount(&server)
@@ -300,7 +303,8 @@ async fn download_all_fails_fast_on_integrity_error() {
     let slow = spec(format!("{}/slow", server.uri()), dir.path().join("slow"), b"y");
     let progress = Arc::new(CountingProgress::default());
     let started = std::time::Instant::now();
-    let err = downloader().download_all(vec![slow, bad], progress.clone(), &CancellationToken::new()).await.unwrap_err();
+    let err =
+        downloader().download_all(vec![slow, bad], progress.clone(), &CancellationToken::new()).await.unwrap_err();
     assert!(matches!(err, NetError::HashMismatch { .. }), "{err:?}");
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(progress.errors.load(Ordering::SeqCst), 1);
@@ -318,7 +322,9 @@ async fn http_cache_revalidates_with_304_and_works_offline() {
         .await;
     Mock::given(method("GET"))
         .respond_with(
-            ResponseTemplate::new(200).insert_header("etag", "\"abc\"").set_body_json(serde_json::json!({"version": 1})),
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"abc\"")
+                .set_body_json(serde_json::json!({"version": 1})),
         )
         .with_priority(2)
         .expect(1)
@@ -374,10 +380,8 @@ async fn http_cache_does_not_mask_404_without_copy() {
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
     let cache = HttpCache::new(client(), dir.path().join("http"));
-    let err = cache
-        .get_json_cached::<serde_json::Value>(&format!("{}/x", server.uri()), Duration::ZERO)
-        .await
-        .unwrap_err();
+    let err =
+        cache.get_json_cached::<serde_json::Value>(&format!("{}/x", server.uri()), Duration::ZERO).await.unwrap_err();
     assert!(matches!(err, NetError::Status { status: 404, .. }));
 }
 

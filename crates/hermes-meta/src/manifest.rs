@@ -104,13 +104,8 @@ impl VersionManifest {
     }
 
     /// Versions of the given types, in manifest order.
-    pub fn filter<'a>(
-        &'a self,
-        types: &'a [VersionType],
-    ) -> impl Iterator<Item = &'a ManifestVersion> + 'a {
-        self.versions
-            .iter()
-            .filter(move |v| types.contains(&v.kind))
+    pub fn filter<'a>(&'a self, types: &'a [VersionType]) -> impl Iterator<Item = &'a ManifestVersion> + 'a {
+        self.versions.iter().filter(move |v| types.contains(&v.kind))
     }
 
     /// Compares two versions by recency: `Greater` if `a` is newer than `b`.
@@ -129,21 +124,14 @@ impl VersionManifest {
     /// Sorts ids newest first by manifest order. Ids missing from the manifest go last,
     /// keeping their relative order.
     pub fn sort_newest_first<S: AsRef<str>>(&self, ids: &mut [S]) {
-        let index: HashMap<&str, usize> = self
-            .versions
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (v.id.as_str(), i))
-            .collect();
+        let index: HashMap<&str, usize> = self.versions.iter().enumerate().map(|(i, v)| (v.id.as_str(), i)).collect();
         ids.sort_by_key(|id| index.get(id.as_ref()).copied().unwrap_or(usize::MAX));
     }
 
     /// Sorts the manifest's own entries by `releaseTime` (newest first), keeping the
     /// original order on ties or unparsable dates. Useful after merging sources.
     pub fn sort_by_release_time(&mut self) {
-        self.versions.sort_by(|a, b| {
-            compare_release_time(&b.release_time, &a.release_time).unwrap_or(Ordering::Equal)
-        });
+        self.versions.sort_by(|a, b| compare_release_time(&b.release_time, &a.release_time).unwrap_or(Ordering::Equal));
     }
 }
 

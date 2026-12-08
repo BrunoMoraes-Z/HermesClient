@@ -156,7 +156,9 @@ pub fn list_worlds(game_dir: &Path) -> Result<Vec<WorldInfo>> {
         .filter(|p| p.join(LEVEL_DAT).is_file())
         .map(|p| read_world(&p))
         .collect();
-    out.sort_by(|a, b| b.last_played_ms.cmp(&a.last_played_ms).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out.sort_by(|a, b| {
+        b.last_played_ms.cmp(&a.last_played_ms).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
     Ok(out)
 }
 
@@ -167,18 +169,21 @@ pub fn unique_folder(dir: &Path, base: &str) -> PathBuf {
     if !first.exists() {
         return first;
     }
-    (2..)
-        .map(|n| dir.join(format!("{base} ({n})")))
-        .find(|p| !p.exists())
-        .unwrap_or(first)
+    (2..).map(|n| dir.join(format!("{base} ({n})"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
 /// Removes characters Windows forbids in folder names.
 fn sanitize_folder(s: &str) -> String {
-    let cleaned: String = s
-        .chars()
-        .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
-        .collect();
+    let cleaned: String =
+        s.chars()
+            .map(|c| {
+                if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
     let trimmed = cleaned.trim().trim_end_matches('.').trim();
     if trimmed.is_empty() || trimmed == ".." { "World".into() } else { trimmed.to_owned() }
 }
@@ -270,7 +275,12 @@ pub fn list_backups(dir: &Path, world_folder: Option<&str>) -> Vec<BackupInfo> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let (folder, ts) = parse_backup_name(&name)?;
-            Some(BackupInfo { path: e.path(), world_folder: folder, created: Some(ts), size_bytes: e.metadata().map(|m| m.len()).unwrap_or(0) })
+            Some(BackupInfo {
+                path: e.path(),
+                world_folder: folder,
+                created: Some(ts),
+                size_bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+            })
         })
         .filter(|b| world_folder.is_none_or(|w| b.world_folder == w))
         .collect();
@@ -288,7 +298,10 @@ pub fn backup_world(
     progress: &dyn Fn(u64, u64),
     keep_going: &dyn Fn() -> bool,
 ) -> Result<PathBuf> {
-    let folder = world.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| InstanceError::InvalidPath(world.display().to_string()))?;
+    let folder = world
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| InstanceError::InvalidPath(world.display().to_string()))?;
     std::fs::create_dir_all(backups).map_err(io_err(backups))?;
     let mut dest = backups.join(format!("{folder}-{}.zip", stamp(OffsetDateTime::now_utc())));
     let mut n = 2;
@@ -385,7 +398,10 @@ pub fn restore_backup(zip_path: &Path, saves: &Path) -> Result<PathBuf> {
         let f = zip.by_index_raw(i).map_err(|e| zip_err(zip_path, e))?;
         declared = declared.saturating_add(f.size());
         let Some(p) = safe_entry(f.name()) else {
-            return Err(InstanceError::Zip { path: zip_path.to_owned(), message: format!("unsafe entry {:?}", f.name()) });
+            return Err(InstanceError::Zip {
+                path: zip_path.to_owned(),
+                message: format!("unsafe entry {:?}", f.name()),
+            });
         };
         if p.file_name().is_some_and(|n| n == LEVEL_DAT) {
             let parent = p.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -397,7 +413,10 @@ pub fn restore_backup(zip_path: &Path, saves: &Path) -> Result<PathBuf> {
     if declared > MAX_RESTORE_BYTES {
         return Err(InstanceError::LimitExceeded(format!("backup expands to more than {MAX_RESTORE_BYTES} bytes")));
     }
-    let root = root.ok_or_else(|| InstanceError::Zip { path: zip_path.to_owned(), message: "no level.dat in the archive".into() })?;
+    let root = root.ok_or_else(|| InstanceError::Zip {
+        path: zip_path.to_owned(),
+        message: "no level.dat in the archive".into(),
+    })?;
     let base = root
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -433,7 +452,9 @@ pub fn restore_backup(zip_path: &Path, saves: &Path) -> Result<PathBuf> {
                 }
                 written += n as u64;
                 if written > MAX_RESTORE_BYTES {
-                    return Err(InstanceError::LimitExceeded(format!("backup expands to more than {MAX_RESTORE_BYTES} bytes")));
+                    return Err(InstanceError::LimitExceeded(format!(
+                        "backup expands to more than {MAX_RESTORE_BYTES} bytes"
+                    )));
                 }
                 w.write_all(&buf[..n]).map_err(io_err(&out))?;
             }
@@ -591,7 +612,11 @@ pub fn set_datapack_enabled(world: &Path, file_name: &str, enabled: bool) -> Res
     let mut dis = packs.get_string_list("Disabled").unwrap_or_default();
     en.retain(|p| p != &id);
     dis.retain(|p| p != &id);
-    if enabled { en.push(id) } else { dis.push(id) }
+    if enabled {
+        en.push(id)
+    } else {
+        dis.push(id)
+    }
     packs.set_string_list("Enabled", en);
     packs.set_string_list("Disabled", dis);
     write_level(world, &root)
@@ -604,7 +629,10 @@ fn check_pack_name(name: &str) -> Result<()> {
 
 /// Copies a data pack (zip or folder with `pack.mcmeta`) into the world. Returns the new path.
 pub fn add_datapack(world: &Path, source: &Path) -> Result<PathBuf> {
-    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| InstanceError::InvalidPath(source.display().to_string()))?;
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| InstanceError::InvalidPath(source.display().to_string()))?;
     let is_zip = source.is_file() && name.to_ascii_lowercase().ends_with(".zip");
     if !is_zip && !(source.is_dir() && source.join("pack.mcmeta").is_file()) {
         return Err(InstanceError::InvalidPath(format!("{} is not a data pack", source.display())));
@@ -660,7 +688,8 @@ mod tests {
         data.insert("UnknownKeep", Tag::IntArray(vec![1, 2, 3]));
         let mut root = Compound::new();
         root.insert("Data", Tag::Compound(data));
-        std::fs::write(w.join(LEVEL_DAT), nbt::write_gzip(&NbtRoot { name: String::new(), compound: root }).unwrap()).unwrap();
+        std::fs::write(w.join(LEVEL_DAT), nbt::write_gzip(&NbtRoot { name: String::new(), compound: root }).unwrap())
+            .unwrap();
         std::fs::write(w.join("icon.png"), b"png").unwrap();
         w
     }
@@ -748,7 +777,11 @@ mod tests {
         let w = make_world(&d.path().join("saves"), "W", "W", 1, 0);
         let src = d.path().join("src");
         std::fs::create_dir_all(src.join("folderpack")).unwrap();
-        std::fs::write(src.join("folderpack/pack.mcmeta"), br#"{"pack":{"pack_format":48,"description":{"text":"\u00a7aGreen ","extra":["pack"]}}}"#).unwrap();
+        std::fs::write(
+            src.join("folderpack/pack.mcmeta"),
+            br#"{"pack":{"pack_format":48,"description":{"text":"\u00a7aGreen ","extra":["pack"]}}}"#,
+        )
+        .unwrap();
         let zp = src.join("zipped.zip");
         let mut z = zip::ZipWriter::new(File::create(&zp).unwrap());
         z.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default()).unwrap();
@@ -781,7 +814,10 @@ mod tests {
 
     #[test]
     fn backup_names_parse() {
-        assert_eq!(parse_backup_name("My-World-20261207-101112.zip"), Some(("My-World".into(), parse_stamp("20261207-101112").unwrap())));
+        assert_eq!(
+            parse_backup_name("My-World-20261207-101112.zip"),
+            Some(("My-World".into(), parse_stamp("20261207-101112").unwrap()))
+        );
         assert_eq!(parse_backup_name("x.zip"), None);
         assert_eq!(unique_folder(Path::new("/nonexistent-dir"), "a:b").file_name().unwrap(), "a_b");
     }

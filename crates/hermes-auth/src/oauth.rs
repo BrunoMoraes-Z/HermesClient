@@ -168,7 +168,10 @@ impl OAuthCtx {
         }
         let resp: DeviceCodeResponse = self
             .http
-            .post_form(&self.cfg.endpoints.device_code_url(), &[("client_id", client_id), ("scope", self.cfg.scope.as_str())])
+            .post_form(
+                &self.cfg.endpoints.device_code_url(),
+                &[("client_id", client_id), ("scope", self.cfg.scope.as_str())],
+            )
             .await
             .map_err(oauth_error)?;
         if !resp.verification_uri.starts_with("https://") && !resp.verification_uri.starts_with("http://") {
@@ -264,7 +267,8 @@ async fn accept_callback(listener: &TcpListener, expected_state: &str, locale: L
         let outcome = match tokio::time::timeout(Duration::from_secs(10), read_request(&mut stream)).await {
             Ok(Ok(target)) => parse_callback(&target, expected_state),
             _ => {
-                let _ = respond(&mut stream, "400 Bad Request", &page(locale, false, t("auth-loopback-bad-request"))).await;
+                let _ =
+                    respond(&mut stream, "400 Bad Request", &page(locale, false, t("auth-loopback-bad-request"))).await;
                 continue;
             }
         };

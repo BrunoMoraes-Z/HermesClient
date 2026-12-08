@@ -117,7 +117,13 @@ pub fn detect_technic_pack(game_dir: &Path, platform_minecraft: Option<&str>) ->
             .map_err(|e| LegacyError::TechnicInvalid { detail: format!("bin/version.json: {e}") })?;
         return Ok(from_json(v));
     }
-    Ok(TechnicLegacyPack { minecraft: fallback, loader: LoaderKind::Vanilla, loader_version: None, jar_mod: None, version_json: None })
+    Ok(TechnicLegacyPack {
+        minecraft: fallback,
+        loader: LoaderKind::Vanilla,
+        loader_version: None,
+        jar_mod: None,
+        version_json: None,
+    })
 }
 
 /// Updates an instance configuration for the detected pack: game version, loader, and the
@@ -135,7 +141,13 @@ pub fn apply_to_config(pack: &TechnicLegacyPack, cfg: &mut InstanceConfig, game_
     if let Some(rel) = &pack.jar_mod {
         let path = PathBuf::from(game_dir_name).join(rel).to_string_lossy().replace('\\', "/");
         cfg.jar_mods.retain(|j| j.path != path);
-        cfg.jar_mods.push(JarMod { path, source: Some("technic".into()), sha1: None, enabled: true, before_loader: false });
+        cfg.jar_mods.push(JarMod {
+            path,
+            source: Some("technic".into()),
+            sha1: None,
+            enabled: true,
+            before_loader: false,
+        });
     }
     Ok(())
 }
@@ -187,7 +199,10 @@ mod tests {
         )
         .unwrap();
         let p = detect_technic_pack(d.path(), Some("1.6.4")).unwrap();
-        assert_eq!((p.loader, p.loader_version.as_deref(), p.minecraft.as_deref()), (LoaderKind::Forge, Some("9.11.1.1345"), Some("1.6.4")));
+        assert_eq!(
+            (p.loader, p.loader_version.as_deref(), p.minecraft.as_deref()),
+            (LoaderKind::Forge, Some("9.11.1.1345"), Some("1.6.4"))
+        );
     }
 
     #[test]

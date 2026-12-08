@@ -38,15 +38,17 @@ pub use args::{
     gc_flags_for, memory_flags, recommend_memory, system_ram_mb, validate_memory,
 };
 pub use cache::{CacheEntry, DetectCache, Fingerprint};
-pub use discover::{Candidate, DiscoverOptions, dedupe_installs, detect_installs, discover_candidates, parse_java_home_v};
+pub use discover::{
+    Candidate, DiscoverOptions, dedupe_installs, detect_installs, discover_candidates, parse_java_home_v,
+};
 pub use extract::{ExtractLimits, ExtractStats, extract_tar_gz, extract_zip, safe_relative_path};
 pub use flags::{
     ConflictKind, FlagConflict, FlagProblem, InvalidFlag, RemovalReason, RemovedArg, SanitizeReport, find_conflicts,
     parse_jvm_errors, sanitize_jvm_args, validate_jvm_args,
 };
 pub use import::{
-    IMPORT_MANIFEST_FILE, IMPORT_MAX_BYTES, IMPORT_MAX_FILES, ImportManifest, ImportNotice, ImportedFile, import_dir_name, import_runtime,
-    read_import_manifest, vendor_slug, verify_import,
+    IMPORT_MANIFEST_FILE, IMPORT_MAX_BYTES, IMPORT_MAX_FILES, ImportManifest, ImportNotice, ImportedFile,
+    import_dir_name, import_runtime, read_import_manifest, vendor_slug, verify_import,
 };
 pub use model::{Arch, JavaInstall, JavaSource, OsKind, VmKind, launch_binary_for, parse_major, probe_binary_for};
 pub use probe::{PROBE_TIMEOUT, ProbeResult, parse_properties, parse_show_settings, probe_java};

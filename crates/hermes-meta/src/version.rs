@@ -241,10 +241,7 @@ impl VersionJson {
 
     /// JVM arguments declared in the JSON (empty in the legacy format). Not substituted.
     pub fn jvm_arguments(&self, ctx: &RuleContext) -> Vec<String> {
-        self.arguments
-            .as_ref()
-            .map(|a| evaluate_arguments(&a.jvm, ctx))
-            .unwrap_or_default()
+        self.arguments.as_ref().map(|a| evaluate_arguments(&a.jvm, ctx)).unwrap_or_default()
     }
 
     /// Does the JSON already carry the essential JVM arguments (`-cp ${classpath}`)? When
@@ -254,20 +251,14 @@ impl VersionJson {
         self.arguments.as_ref().is_some_and(|a| {
             a.jvm.iter().any(|arg| match arg {
                 Argument::Plain(s) => s.contains("${classpath}"),
-                Argument::Conditional { value, .. } => {
-                    value.as_slice().iter().any(|s| s.contains("${classpath}"))
-                }
+                Argument::Conditional { value, .. } => value.as_slice().iter().any(|s| s.contains("${classpath}")),
             })
         })
     }
 
     /// Asset index id: `assetIndex.id`, else `assets`, else `legacy`.
     pub fn asset_index_id(&self) -> &str {
-        self.asset_index
-            .as_ref()
-            .map(|a| a.id.as_str())
-            .or(self.assets.as_deref())
-            .unwrap_or("legacy")
+        self.asset_index.as_ref().map(|a| a.id.as_str()).or(self.assets.as_deref()).unwrap_or("legacy")
     }
 
     pub fn client_download(&self) -> Option<&Download> {
@@ -286,10 +277,7 @@ pub fn split_legacy_arguments(s: &str) -> Vec<String> {
 
 /// Required Java major version (`javaVersion.majorVersion`); missing field → 8.
 pub fn required_java_major(version: &VersionJson) -> u32 {
-    version
-        .java_version
-        .as_ref()
-        .map_or(DEFAULT_JAVA_MAJOR, |j| j.major_version)
+    version.java_version.as_ref().map_or(DEFAULT_JAVA_MAJOR, |j| j.major_version)
 }
 
 /// Accepts integers, whole floats (`14.0`, written by some third-party tools such as old

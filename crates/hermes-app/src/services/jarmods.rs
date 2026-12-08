@@ -81,7 +81,12 @@ pub struct JarModVm {
 pub fn is_legacy_game(version: &str) -> bool {
     let v = version.trim();
     let old_id = |p: &str| v.strip_prefix(p).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
-    old_id("a") || old_id("b") || old_id("c") || v.starts_with("rd-") || v.starts_with("inf-") || hermes_launch::forge::is_jar_mod_era(v)
+    old_id("a")
+        || old_id("b")
+        || old_id("c")
+        || v.starts_with("rd-")
+        || v.starts_with("inf-")
+        || hermes_launch::forge::is_jar_mod_era(v)
 }
 
 /// Should the instance show the Jar mods section? Legacy versions, or any instance that already
@@ -146,7 +151,11 @@ fn inspect_row(instance_dir: &Path, j: &JarMod, game: &str) -> JarModVm {
 }
 
 /// "Add to Minecraft.jar…": validates and copies `src`, returns the edited config to save.
-pub fn add(instance_dir: &Path, cfg: &InstanceConfig, src: &Path) -> Result<(InstanceConfig, AddedJarMod), LegacyError> {
+pub fn add(
+    instance_dir: &Path,
+    cfg: &InstanceConfig,
+    src: &Path,
+) -> Result<(InstanceConfig, AddedJarMod), LegacyError> {
     let mut cfg = cfg.clone();
     let added = modloader::add_jar_mod(instance_dir, &mut cfg, src, None)?;
     Ok((cfg, added))
@@ -204,7 +213,12 @@ pub struct Removed {
 
 /// Removes the entry from the list; files Hermes copied (`jarmods/`) go to the trash, files that
 /// belong to something else (a Technic `bin/modpack.jar`) stay. Blocking.
-pub fn remove(instance_dir: &Path, cfg: &mut InstanceConfig, path: &str, trash: &Trash) -> Result<Option<Removed>, InstanceError> {
+pub fn remove(
+    instance_dir: &Path,
+    cfg: &mut InstanceConfig,
+    path: &str,
+    trash: &Trash,
+) -> Result<Option<Removed>, InstanceError> {
     let Some(index) = cfg.jar_mods.iter().position(|j| j.path == path) else { return Ok(None) };
     let owned = path.starts_with(&format!("{}/", modloader::JARMODS_DIR));
     let mut file = None;
@@ -288,7 +302,13 @@ mod tests {
         }
         let mut c = cfg("1.7.10");
         assert!(!applicable("1.7.10", Some(&c)));
-        c.jar_mods.push(JarMod { path: "jarmods/x.zip".into(), source: None, sha1: None, enabled: true, before_loader: false });
+        c.jar_mods.push(JarMod {
+            path: "jarmods/x.zip".into(),
+            source: None,
+            sha1: None,
+            enabled: true,
+            before_loader: false,
+        });
         assert!(applicable("1.7.10", Some(&c)));
         assert!(applicable("1.2.5", None));
     }

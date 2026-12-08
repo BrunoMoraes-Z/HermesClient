@@ -128,10 +128,7 @@ impl DriveMapping {
 /// JDK home) whose root contains `host`; the most specific root wins when
 /// roots are nested.
 pub fn mapping_for<'a>(mappings: &'a [DriveMapping], host: &Path) -> Option<&'a DriveMapping> {
-    mappings
-        .iter()
-        .filter(|m| m.to_drive(host).is_some())
-        .max_by_key(|m| m.host_root.as_os_str().len())
+    mappings.iter().filter(|m| m.to_drive(host).is_some()).max_by_key(|m| m.host_root.as_os_str().len())
 }
 
 /// Host path → drive path through whichever mapping contains it (see
@@ -179,11 +176,7 @@ fn strip_root_ci<'a>(s: &'a str, root: &str) -> Option<&'a str> {
     let mut sc = s.char_indices();
     for rc in root.chars() {
         let (_, c) = sc.next()?;
-        let same = if rc == '\\' || rc == '/' {
-            c == '\\' || c == '/'
-        } else {
-            c.to_lowercase().eq(rc.to_lowercase())
-        };
+        let same = if rc == '\\' || rc == '/' { c == '\\' || c == '/' } else { c.to_lowercase().eq(rc.to_lowercase()) };
         if !same {
             return None;
         }
@@ -476,7 +469,10 @@ mod tests {
     fn host_to_drive() {
         let m = m();
         let p = |s: &str| m.to_drive(Path::new(s)).map(|p| p.to_string_lossy().into_owned());
-        assert_eq!(p(r"C:\Users\Me\AppData\Local\HermesClient\libraries\a\b.jar").as_deref(), Some(r"Z:\libraries\a\b.jar"));
+        assert_eq!(
+            p(r"C:\Users\Me\AppData\Local\HermesClient\libraries\a\b.jar").as_deref(),
+            Some(r"Z:\libraries\a\b.jar")
+        );
         // Case-insensitive, forward slashes, verbatim prefix.
         assert_eq!(p(r"c:/users/me/appdata/local/hermesclient/java/x").as_deref(), Some(r"Z:\java\x"));
         assert_eq!(p(r"\\?\C:\Users\Me\AppData\Local\HermesClient\assets").as_deref(), Some(r"Z:\assets"));
@@ -496,7 +492,10 @@ mod tests {
         let drive = m.to_drive(host).unwrap();
         assert_eq!(drive, PathBuf::from(r"Z:\instances\a-1\.minecraft"));
         assert_eq!(m.to_host(&drive).unwrap(), host);
-        assert_eq!(m.to_host(Path::new(r"z:/instances")).unwrap(), PathBuf::from(r"C:\Users\Me\AppData\Local\HermesClient\instances"));
+        assert_eq!(
+            m.to_host(Path::new(r"z:/instances")).unwrap(),
+            PathBuf::from(r"C:\Users\Me\AppData\Local\HermesClient\instances")
+        );
         assert_eq!(m.to_host(Path::new(r"Z:\")).unwrap(), m.host_root);
         assert_eq!(m.to_host(Path::new(r"Y:\instances")), None);
         assert_eq!(m.to_host(Path::new(r"Z:instances")), None);
@@ -510,7 +509,11 @@ mod tests {
         let a = m.listable_ancestors(Path::new(&format!(r"{r}\instances\abc-1\.minecraft")));
         assert_eq!(
             a,
-            vec![PathBuf::from(r), PathBuf::from(format!(r"{r}\instances")), PathBuf::from(format!(r"{r}\instances\abc-1"))]
+            vec![
+                PathBuf::from(r),
+                PathBuf::from(format!(r"{r}\instances")),
+                PathBuf::from(format!(r"{r}\instances\abc-1"))
+            ]
         );
         assert_eq!(m.listable_ancestors(Path::new(&format!(r"{r}\libraries"))), vec![PathBuf::from(r)]);
         assert!(m.listable_ancestors(Path::new(r)).is_empty());
@@ -544,7 +547,8 @@ mod tests {
         let a2 = r.acquire(&key_of(data), data, |_, _| panic!("must reuse")).unwrap().unwrap();
         assert_eq!(a2, a);
         // Case-insensitive key.
-        let b2 = r.acquire(&key_of(Path::new(r"c:\program files\java\JDK-25\")), jdk, |_, _| panic!("must reuse")).unwrap();
+        let b2 =
+            r.acquire(&key_of(Path::new(r"c:\program files\java\JDK-25\")), jdk, |_, _| panic!("must reuse")).unwrap();
         assert_eq!(b2.unwrap().letter, 'Y');
         // Reference counting is per root.
         let mut release = |k: &str| r.release(k).map(|(m, _)| m);
@@ -586,17 +590,26 @@ mod tests {
         // Most specific root wins.
         assert_eq!(p(r"C:\Users\Me\AppData\Local\HermesClient\java\imported-x\bin"), PathBuf::from(r"X:\bin"));
         // Outside every root: unchanged.
-        assert_eq!(p(r"C:\Program Files\Java\jdk-21\bin\java.exe"), PathBuf::from(r"C:\Program Files\Java\jdk-21\bin\java.exe"));
-        assert_eq!(host_any(&all, Path::new(r"Y:\conf\security")), Some(PathBuf::from(r"C:\Program Files\Java\jdk-25\conf\security")));
-        assert_eq!(host_any(&all, Path::new(r"Z:\instances")), Some(PathBuf::from(r"C:\Users\Me\AppData\Local\HermesClient\instances")));
+        assert_eq!(
+            p(r"C:\Program Files\Java\jdk-21\bin\java.exe"),
+            PathBuf::from(r"C:\Program Files\Java\jdk-21\bin\java.exe")
+        );
+        assert_eq!(
+            host_any(&all, Path::new(r"Y:\conf\security")),
+            Some(PathBuf::from(r"C:\Program Files\Java\jdk-25\conf\security"))
+        );
+        assert_eq!(
+            host_any(&all, Path::new(r"Z:\instances")),
+            Some(PathBuf::from(r"C:\Users\Me\AppData\Local\HermesClient\instances"))
+        );
         assert_eq!(host_any(&all, Path::new(r"W:\x")), None);
         assert_eq!(mapping_for(&all, Path::new(r"C:\Program Files\Java\jdk-25\lib")), Some(&jdk));
         assert_eq!(mapping_for(&[data, jdk], Path::new(r"C:\Windows")), None);
         // The JDK home is a drive root: nothing above it needs listing.
         assert!(all[1].listable_ancestors(Path::new(r"C:\Program Files\Java\jdk-25")).is_empty());
-        assert_eq!(all[1].listable_ancestors(Path::new(r"C:\Program Files\Java\jdk-25\conf\security")), vec![
-            PathBuf::from(r"C:\Program Files\Java\jdk-25"),
-            PathBuf::from(r"C:\Program Files\Java\jdk-25\conf")
-        ]);
+        assert_eq!(
+            all[1].listable_ancestors(Path::new(r"C:\Program Files\Java\jdk-25\conf\security")),
+            vec![PathBuf::from(r"C:\Program Files\Java\jdk-25"), PathBuf::from(r"C:\Program Files\Java\jdk-25\conf")]
+        );
     }
 }

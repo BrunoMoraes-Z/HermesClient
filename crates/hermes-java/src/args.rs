@@ -48,9 +48,9 @@ impl Localize for MemoryIssue {
             MemoryIssueKind::MaxAboveSystemRam { max_mb, ram_mb } => {
                 Message::new("java-memory-above-system-ram").arg("max_mb", max_mb).arg("ram_mb", ram_mb)
             }
-            MemoryIssueKind::LittleRamLeft { max_mb, recommended_mb } => Message::new("java-memory-little-ram-left")
-                .arg("max_mb", max_mb)
-                .arg("recommended_mb", recommended_mb),
+            MemoryIssueKind::LittleRamLeft { max_mb, recommended_mb } => {
+                Message::new("java-memory-little-ram-left").arg("max_mb", max_mb).arg("recommended_mb", recommended_mb)
+            }
             MemoryIssueKind::Exceeds32BitLimit { limit_mb } => {
                 Message::new("java-memory-32-bit-limit").arg("limit_mb", limit_mb)
             }
@@ -162,9 +162,7 @@ impl Localize for GcNote {
             Self::NotHotSpot => Message::new("java-gc-not-hotspot"),
             Self::ZgcNonGenerational { major } => Message::new("java-gc-zgc-non-generational").arg("major", major),
             Self::ZgcUnavailable { major } => Message::new("java-gc-zgc-unavailable").arg("major", major),
-            Self::ShenandoahUnavailable { major } => {
-                Message::new("java-gc-shenandoah-unavailable").arg("major", major)
-            }
+            Self::ShenandoahUnavailable { major } => Message::new("java-gc-shenandoah-unavailable").arg("major", major),
             Self::ShenandoahOracle => Message::new("java-gc-shenandoah-oracle"),
             Self::LargeHeapPreferZgc => Message::new("java-gc-large-heap-prefer-zgc"),
         }

@@ -112,7 +112,8 @@ impl AccountManager {
     /// Opens (or starts empty) the registry at `<data>/accounts.json`.
     pub fn open(dirs: &DataDirs, http: HttpClient, cfg: AuthConfig, tokens: Arc<dyn TokenStore>) -> Result<Self> {
         let path = dirs.root.join(FILE_NAME);
-        let data = if path.is_file() { hermes_store::read_json::<AccountsFile>(&path)? } else { AccountsFile::default() };
+        let data =
+            if path.is_file() { hermes_store::read_json::<AccountsFile>(&path)? } else { AccountsFile::default() };
         Ok(Self {
             path,
             ctx: OAuthCtx { http, cfg: Arc::new(cfg) },
@@ -350,11 +351,7 @@ impl AccountManager {
         let access_token = mc.access_token.clone();
         let info = self.store_login(id, mc, now)?;
         progress.step(LoginStep::Done);
-        Ok(MinecraftSession {
-            profile: info.profile,
-            access_token,
-            expires_at: info.token_expires_at.unwrap_or(now),
-        })
+        Ok(MinecraftSession { profile: info.profile, access_token, expires_at: info.token_expires_at.unwrap_or(now) })
     }
 
     // ----------------------------------------------------------------------------- offline

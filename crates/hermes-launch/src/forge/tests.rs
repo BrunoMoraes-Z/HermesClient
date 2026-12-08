@@ -21,8 +21,7 @@ fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut w = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for (name, data) in entries {
             w.start_file(*name, opts).unwrap();
             w.write_all(data).unwrap();
@@ -34,10 +33,7 @@ fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
 
 fn jar_with_main(main: &str) -> Vec<u8> {
     let manifest = format!("Manifest-Version: 1.0\r\nMain-Class: {main}\r\n\r\n");
-    zip_bytes(&[
-        ("META-INF/MANIFEST.MF", manifest.as_bytes()),
-        ("test/Main.class", b"\xca\xfe\xba\xbe"),
-    ])
+    zip_bytes(&[("META-INF/MANIFEST.MF", manifest.as_bytes()), ("test/Main.class", b"\xca\xfe\xba\xbe")])
 }
 
 async fn serve(server: &MockServer, url_path: &str, body: Vec<u8>) {
@@ -64,11 +60,7 @@ struct FakeRunner {
 
 impl FakeRunner {
     fn new(content: &[u8]) -> Arc<Self> {
-        Arc::new(Self {
-            calls: Mutex::new(Vec::new()),
-            content: content.to_vec(),
-            exit_code: 0,
-        })
+        Arc::new(Self { calls: Mutex::new(Vec::new()), content: content.to_vec(), exit_code: 0 })
     }
 
     fn calls(&self) -> Vec<ProcessorInvocation> {
@@ -78,11 +70,7 @@ impl FakeRunner {
 
 #[async_trait::async_trait]
 impl ProcessorRunner for FakeRunner {
-    async fn run(
-        &self,
-        inv: &ProcessorInvocation,
-        _cancel: &CancellationToken,
-    ) -> Result<ProcessorOutput> {
+    async fn run(&self, inv: &ProcessorInvocation, _cancel: &CancellationToken) -> Result<ProcessorOutput> {
         self.calls.lock().unwrap().push(inv.clone());
         if let Some(i) = inv.args.iter().position(|a| a == "--output") {
             let out = PathBuf::from(&inv.args[i + 1]);
@@ -94,10 +82,7 @@ impl ProcessorRunner for FakeRunner {
             );
             std::fs::write(out, &self.content).unwrap();
         }
-        Ok(ProcessorOutput {
-            exit_code: self.exit_code,
-            log_tail: "fake processor log".into(),
-        })
+        Ok(ProcessorOutput { exit_code: self.exit_code, log_tail: "fake processor log".into() })
     }
 }
 
@@ -129,10 +114,7 @@ impl Fixture {
     }
 
     fn vanilla(&self, game: &str, client: &[u8], mappings: &[u8]) -> VersionJson {
-        let mut v = VersionJson {
-            id: game.to_owned(),
-            ..VersionJson::default()
-        };
+        let mut v = VersionJson { id: game.to_owned(), ..VersionJson::default() };
         v.downloads.insert(
             "client".into(),
             Download {
@@ -167,12 +149,7 @@ async fn modern_fixture(f: &Fixture, patched_sha: &str) -> Vec<u8> {
     serve(&f.server, "/forge/test/tools/1/tools-1.jar", tools.clone()).await;
     serve(&f.server, "/forge/test/dep/1/dep-1.jar", dep.clone()).await;
     // No declared hash: the published `.sha1` is used.
-    serve_with_sha1(
-        &f.server,
-        "/forge/test/runtime/1/runtime-1.jar",
-        runtime.clone(),
-    )
-    .await;
+    serve_with_sha1(&f.server, "/forge/test/runtime/1/runtime-1.jar", runtime.clone()).await;
     serve(&f.server, "/mc/1.20.1/client.jar", CLIENT.to_vec()).await;
     serve(&f.server, "/mc/1.20.1/client.txt", MAPPINGS.to_vec()).await;
 
@@ -227,10 +204,7 @@ async fn modern_fixture(f: &Fixture, patched_sha: &str) -> Vec<u8> {
         ("version.json", version.to_string().as_bytes()),
         ("data/client.lzma", b"binpatch"),
         ("data/server.lzma", b"server binpatch"),
-        (
-            "maven/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-universal.jar",
-            &universal,
-        ),
+        ("maven/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-universal.jar", &universal),
     ]);
     serve_with_sha1(
         &f.server,
@@ -241,13 +215,7 @@ async fn modern_fixture(f: &Fixture, patched_sha: &str) -> Vec<u8> {
     installer
 }
 
-fn request(
-    f: &Fixture,
-    kind: LoaderKind,
-    game: &str,
-    loader: &str,
-    vanilla: VersionJson,
-) -> ForgeInstallRequest {
+fn request(f: &Fixture, kind: LoaderKind, game: &str, loader: &str, vanilla: VersionJson) -> ForgeInstallRequest {
     ForgeInstallRequest {
         kind,
         game_version: game.into(),
@@ -284,82 +252,38 @@ async fn modern_spec1_install_runs_client_processors_and_caches() {
     let call = &calls[0];
     let libs = f.dirs.libraries();
     assert_eq!(call.main_class, "test.Main");
-    assert_eq!(
-        call.classpath,
-        vec![
-            libs.join("test/tools/1/tools-1.jar"),
-            libs.join("test/dep/1/dep-1.jar")
-        ]
-    );
+    assert_eq!(call.classpath, vec![libs.join("test/tools/1/tools-1.jar"), libs.join("test/dep/1/dep-1.jar")]);
     assert_eq!(call.args[1], path_string(&req.minecraft_jar));
     assert!(call.args[3].ends_with("client.lzma"));
     assert!(Path::new(&call.args[3]).starts_with(&call.work_dir));
-    assert_eq!(
-        PathBuf::from(&call.args[5]),
-        libs.join("net/minecraft/client/1.20.1/client-1.20.1-mappings.txt")
-    );
+    assert_eq!(PathBuf::from(&call.args[5]), libs.join("net/minecraft/client/1.20.1/client-1.20.1-mappings.txt"));
     assert_eq!(PathBuf::from(&call.args[9]), f.dirs.root);
     assert!(call.read_only.contains(&libs));
-    let patched =
-        libs.join("net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-client.jar");
-    assert!(
-        call.read_write
-            .contains(&patched.parent().unwrap().to_owned())
-    );
-    assert!(
-        !call.read_write.contains(&libs),
-        "libraries must not be writable as a whole"
-    );
+    let patched = libs.join("net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-client.jar");
+    assert!(call.read_write.contains(&patched.parent().unwrap().to_owned()));
+    assert!(!call.read_write.contains(&libs), "libraries must not be writable as a whole");
 
     // Files on disk: bundled universal, downloaded runtime lib, mappings, patched jar.
     assert_eq!(std::fs::read(&patched).unwrap(), PATCHED);
-    assert_eq!(
-        std::fs::read(libs.join("net/minecraft/client/1.20.1/client-1.20.1-mappings.txt")).unwrap(),
-        MAPPINGS
-    );
+    assert_eq!(std::fs::read(libs.join("net/minecraft/client/1.20.1/client-1.20.1-mappings.txt")).unwrap(), MAPPINGS);
     assert!(libs.join("test/runtime/1/runtime-1.jar").is_file());
     assert_eq!(std::fs::read(&req.minecraft_jar).unwrap(), CLIENT);
 
     // The produced library is annotated with its hash for the launch pipeline.
-    let client_lib = out
-        .version
-        .libraries
-        .iter()
-        .find(|l| l.name.ends_with(":client"))
-        .unwrap();
-    let art = client_lib
-        .downloads
-        .as_ref()
-        .unwrap()
-        .artifact
-        .as_ref()
-        .unwrap();
+    let client_lib = out.version.libraries.iter().find(|l| l.name.ends_with(":client")).unwrap();
+    let art = client_lib.downloads.as_ref().unwrap().artifact.as_ref().unwrap();
     assert_eq!(art.sha1.as_deref(), Some(sha1_hex(PATCHED).as_str()));
     assert_eq!(art.url, "");
 
     let by_path = |suffix: &str| out.files.iter().find(|p| p.path.ends_with(suffix)).cloned();
-    assert_eq!(
-        by_path("forge-1.20.1-47.3.0-client.jar").unwrap().origin,
-        FileOrigin::Processor
-    );
-    assert_eq!(
-        by_path("forge-1.20.1-47.3.0-universal.jar").unwrap().origin,
-        FileOrigin::Bundled
-    );
-    assert_eq!(
-        by_path("runtime-1.jar").unwrap().origin,
-        FileOrigin::Downloaded
-    );
+    assert_eq!(by_path("forge-1.20.1-47.3.0-client.jar").unwrap().origin, FileOrigin::Processor);
+    assert_eq!(by_path("forge-1.20.1-47.3.0-universal.jar").unwrap().origin, FileOrigin::Bundled);
+    assert_eq!(by_path("runtime-1.jar").unwrap().origin, FileOrigin::Downloaded);
     assert!(by_path("client-1.20.1-mappings.txt").is_some());
     assert!(out.files.iter().all(|p| p.path.starts_with("libraries/")));
 
     // Cached under meta/forge/installed and readable by hermes-meta.
-    assert_eq!(
-        out.profile_path,
-        f.dirs
-            .meta()
-            .join("forge/installed/1.20.1/1.20.1-47.3.0.json")
-    );
+    assert_eq!(out.profile_path, f.dirs.meta().join("forge/installed/1.20.1/1.20.1-47.3.0.json"));
     let cached = VersionJson::parse(&std::fs::read(&out.profile_path).unwrap()).unwrap();
     assert_eq!(cached, out.version);
     // Work directory cleaned up.
@@ -371,13 +295,7 @@ async fn modern_spec1_install_runs_client_processors_and_caches() {
     assert!(again.from_cache);
     assert_eq!(again.version, out.version);
     assert_eq!(runner.calls().len(), 1);
-    assert!(
-        installer
-            .cached(LoaderKind::Forge, "1.20.1", "1.20.1-47.3.0")
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(installer.cached(LoaderKind::Forge, "1.20.1", "1.20.1-47.3.0").await.unwrap().is_some());
 
     // A modified produced file invalidates the cache and the processor runs again.
     std::fs::write(&patched, b"tampered").unwrap();
@@ -393,52 +311,22 @@ async fn processor_output_hash_is_verified() {
     modern_fixture(&f, &sha1_hex(b"something else")).await;
     let runner = FakeRunner::new(PATCHED);
     let installer = f.installer(runner.clone());
-    let req = request(
-        &f,
-        LoaderKind::Forge,
-        "1.20.1",
-        "47.3.0",
-        f.vanilla("1.20.1", CLIENT, MAPPINGS),
-    );
-    let err = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForgeError::ProcessorOutputMismatch { .. }),
-        "{err:?}"
-    );
+    let req = request(&f, LoaderKind::Forge, "1.20.1", "47.3.0", f.vanilla("1.20.1", CLIENT, MAPPINGS));
+    let err = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap_err();
+    assert!(matches!(err, ForgeError::ProcessorOutputMismatch { .. }), "{err:?}");
     assert_eq!(err.message().id, "launch-forge-processor-output-mismatch");
     // Nothing cached.
-    assert!(
-        !f.dirs
-            .meta()
-            .join("forge/installed/1.20.1/1.20.1-47.3.0.json")
-            .exists()
-    );
+    assert!(!f.dirs.meta().join("forge/installed/1.20.1/1.20.1-47.3.0.json").exists());
 }
 
 #[tokio::test]
 async fn failing_processor_is_reported() {
     let f = Fixture::new().await;
     modern_fixture(&f, &sha1_hex(PATCHED)).await;
-    let runner = Arc::new(FakeRunner {
-        calls: Mutex::new(Vec::new()),
-        content: PATCHED.to_vec(),
-        exit_code: 3,
-    });
+    let runner = Arc::new(FakeRunner { calls: Mutex::new(Vec::new()), content: PATCHED.to_vec(), exit_code: 3 });
     let installer = f.installer(runner);
-    let req = request(
-        &f,
-        LoaderKind::Forge,
-        "1.20.1",
-        "1.20.1-47.3.0",
-        f.vanilla("1.20.1", CLIENT, MAPPINGS),
-    );
-    let err = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap_err();
+    let req = request(&f, LoaderKind::Forge, "1.20.1", "1.20.1-47.3.0", f.vanilla("1.20.1", CLIENT, MAPPINGS));
+    let err = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap_err();
     match err {
         ForgeError::ProcessorFailed { code, detail, .. } => {
             assert_eq!(code, Some(3));
@@ -453,28 +341,11 @@ async fn installer_hash_mismatch_is_rejected() {
     let f = Fixture::new().await;
     let p = "/forge/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-installer.jar";
     serve(&f.server, p, b"not the real installer".to_vec()).await;
-    serve(
-        &f.server,
-        &format!("{p}.sha1"),
-        sha1_hex(b"other").into_bytes(),
-    )
-    .await;
+    serve(&f.server, &format!("{p}.sha1"), sha1_hex(b"other").into_bytes()).await;
     let installer = f.installer(FakeRunner::new(b""));
-    let req = request(
-        &f,
-        LoaderKind::Forge,
-        "1.20.1",
-        "47.3.0",
-        VersionJson::default(),
-    );
-    let err = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForgeError::Net(NetError::HashMismatch { .. })),
-        "{err:?}"
-    );
+    let req = request(&f, LoaderKind::Forge, "1.20.1", "47.3.0", VersionJson::default());
+    let err = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap_err();
+    assert!(matches!(err, ForgeError::Net(NetError::HashMismatch { .. })), "{err:?}");
 }
 
 #[tokio::test]
@@ -494,17 +365,8 @@ async fn zip_slip_entries_are_rejected() {
     )
     .await;
     let installer = f.installer(FakeRunner::new(b""));
-    let req = request(
-        &f,
-        LoaderKind::Forge,
-        "1.20.1",
-        "47.3.0",
-        VersionJson::default(),
-    );
-    let err = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap_err();
+    let req = request(&f, LoaderKind::Forge, "1.20.1", "47.3.0", VersionJson::default());
+    let err = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap_err();
     assert!(matches!(err, ForgeError::UnsafePath(_)), "{err:?}");
     assert!(!f.dir.path().join("evil.jar").exists());
     assert!(!f.dirs.root.join("evil.jar").exists());
@@ -523,12 +385,7 @@ async fn legacy_spec0_install_uses_universal_jar_and_version_info() {
         launchwrapper.clone(),
     )
     .await;
-    serve(
-        &f.server,
-        "/forge/org/scala-lang/scala-library/2.11.1/scala-library-2.11.1.jar",
-        scala.clone(),
-    )
-    .await;
+    serve(&f.server, "/forge/org/scala-lang/scala-library/2.11.1/scala-library-2.11.1.jar", scala.clone()).await;
     let full = "1.7.10-10.13.4.1614-1.7.10";
     let profile = serde_json::json!({
         "install": {
@@ -564,90 +421,42 @@ async fn legacy_spec0_install_uses_universal_jar_and_version_info() {
         installer,
     )
     .await;
-    let mut vanilla = VersionJson {
-        id: "1.7.10".into(),
-        ..VersionJson::default()
-    };
-    vanilla.libraries.push(Library {
-        name: "com.google.code.gson:gson:2.2.4".into(),
-        ..Library::default()
-    });
+    let mut vanilla = VersionJson { id: "1.7.10".into(), ..VersionJson::default() };
+    vanilla.libraries.push(Library { name: "com.google.code.gson:gson:2.2.4".into(), ..Library::default() });
     let runner = FakeRunner::new(b"");
     let installer = f.installer(runner.clone());
     let req = request(&f, LoaderKind::Forge, "1.7.10", "10.13.4.1614", vanilla);
-    let out = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap();
-    assert!(
-        runner.calls().is_empty(),
-        "legacy installers have no processors"
-    );
+    let out = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap();
+    assert!(runner.calls().is_empty(), "legacy installers have no processors");
     assert_eq!(out.maven_version, full);
     let v = &out.version;
     assert_eq!(v.inherits_from.as_deref(), Some("1.7.10"));
     assert_eq!(v.jar.as_deref(), Some("1.7.10"));
-    assert_eq!(
-        v.main_class.as_deref(),
-        Some("net.minecraft.launchwrapper.Launch")
-    );
+    assert_eq!(v.main_class.as_deref(), Some("net.minecraft.launchwrapper.Launch"));
     assert!(v.is_legacy_arguments());
     let names: Vec<&str> = v.libraries.iter().map(|l| l.name.as_str()).collect();
-    assert!(
-        !names.contains(&"com.google.code.gson:gson:2.2.4"),
-        "vanilla duplicate dropped"
-    );
+    assert!(!names.contains(&"com.google.code.gson:gson:2.2.4"), "vanilla duplicate dropped");
     assert!(names.contains(&"org.lwjgl.lwjgl:lwjgl-platform:2.9.1"));
-    let scala_lib = v
-        .libraries
-        .iter()
-        .find(|l| l.name.starts_with("org.scala-lang"))
-        .unwrap();
-    assert_eq!(
-        scala_lib.url.as_deref(),
-        Some(format!("{uri}/forge/").as_str())
-    );
-    let universal_lib = v
-        .libraries
-        .iter()
-        .find(|l| l.name.contains("forge:"))
-        .unwrap();
-    let art = universal_lib
-        .downloads
-        .as_ref()
-        .unwrap()
-        .artifact
-        .as_ref()
-        .unwrap();
+    let scala_lib = v.libraries.iter().find(|l| l.name.starts_with("org.scala-lang")).unwrap();
+    assert_eq!(scala_lib.url.as_deref(), Some(format!("{uri}/forge/").as_str()));
+    let universal_lib = v.libraries.iter().find(|l| l.name.contains("forge:")).unwrap();
+    let art = universal_lib.downloads.as_ref().unwrap().artifact.as_ref().unwrap();
     assert_eq!(art.sha1.as_deref(), Some(sha1_hex(&universal).as_str()));
 
     let libs = f.dirs.libraries();
     assert_eq!(
-        std::fs::read(libs.join(format!("net/minecraftforge/forge/{full}/forge-{full}.jar")))
-            .unwrap(),
+        std::fs::read(libs.join(format!("net/minecraftforge/forge/{full}/forge-{full}.jar"))).unwrap(),
         universal
     );
     assert_eq!(
-        std::fs::read(libs.join("org/scala-lang/scala-library/2.11.1/scala-library-2.11.1.jar"))
-            .unwrap(),
+        std::fs::read(libs.join("org/scala-lang/scala-library/2.11.1/scala-library-2.11.1.jar")).unwrap(),
         scala
     );
-    assert!(
-        libs.join("net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar")
-            .is_file()
-    );
+    assert!(libs.join("net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar").is_file());
     assert_eq!(out.files.len(), 3);
     // Keyed by the requested version (what the instance stores).
-    assert_eq!(
-        out.profile_path,
-        f.dirs
-            .meta()
-            .join("forge/installed/1.7.10/1.7.10-10.13.4.1614.json")
-    );
-    let again = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap();
+    assert_eq!(out.profile_path, f.dirs.meta().join("forge/installed/1.7.10/1.7.10-10.13.4.1614.json"));
+    let again = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap();
     assert!(again.from_cache);
     assert_eq!(again.maven_version, full);
 }
@@ -656,22 +465,14 @@ async fn legacy_spec0_install_uses_universal_jar_and_version_info() {
 async fn legacy_multi_checksum_mismatch_is_rejected() {
     let f = Fixture::new().await;
     let full = "1.6.4-9.11.1.1345";
-    serve(
-        &f.server,
-        "/forge/org/scala-lang/scala-library/2.10.2/scala-library-2.10.2.jar",
-        b"tampered".to_vec(),
-    )
-    .await;
+    serve(&f.server, "/forge/org/scala-lang/scala-library/2.10.2/scala-library-2.10.2.jar", b"tampered".to_vec()).await;
     let profile = serde_json::json!({
         "install": {"path": format!("net.minecraftforge:forge:{full}"), "filePath": "u.jar", "minecraft": "1.6.4"},
         "versionInfo": {"id": "1.6.4-Forge9.11.1.1345", "minecraftArguments": "x", "mainClass": "m",
             "libraries": [{"name": "org.scala-lang:scala-library:2.10.2", "url": "http://files.minecraftforge.net/maven/",
                 "checksums": [sha1_hex(b"a"), sha1_hex(b"b")]}]}
     });
-    let installer = zip_bytes(&[
-        ("install_profile.json", profile.to_string().as_bytes()),
-        ("u.jar", b"universal"),
-    ]);
+    let installer = zip_bytes(&[("install_profile.json", profile.to_string().as_bytes()), ("u.jar", b"universal")]);
     serve_with_sha1(
         &f.server,
         &format!("/forge/net/minecraftforge/forge/{full}/forge-{full}-installer.jar"),
@@ -680,38 +481,18 @@ async fn legacy_multi_checksum_mismatch_is_rejected() {
     .await;
     let installer = f.installer(FakeRunner::new(b""));
     let req = request(&f, LoaderKind::Forge, "1.6.4", full, VersionJson::default());
-    let err = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap_err();
+    let err = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap_err();
     assert!(matches!(err, ForgeError::HashMismatch { .. }), "{err:?}");
-    assert!(
-        !f.dirs
-            .libraries()
-            .join("org/scala-lang/scala-library/2.10.2/scala-library-2.10.2.jar")
-            .exists()
-    );
+    assert!(!f.dirs.libraries().join("org/scala-lang/scala-library/2.10.2/scala-library-2.10.2.jar").exists());
 }
 
 #[tokio::test]
 async fn missing_installer_is_reported() {
     let f = Fixture::new().await;
     let installer = f.installer(FakeRunner::new(b""));
-    let req = request(
-        &f,
-        LoaderKind::NeoForge,
-        "1.21.1",
-        "21.1.999",
-        VersionJson::default(),
-    );
-    let err = installer
-        .install(&req, progress(), &CancellationToken::new())
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, ForgeError::InstallerNotFound { .. }),
-        "{err:?}"
-    );
+    let req = request(&f, LoaderKind::NeoForge, "1.21.1", "21.1.999", VersionJson::default());
+    let err = installer.install(&req, progress(), &CancellationToken::new()).await.unwrap_err();
+    assert!(matches!(err, ForgeError::InstallerNotFound { .. }), "{err:?}");
     assert_eq!(err.message().id, "launch-forge-installer-not-found");
 }
 
@@ -736,10 +517,7 @@ fn installer_artifacts() {
         "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.77/neoforge-21.1.77-installer.jar"
     );
     let a = installer_artifact(LoaderKind::NeoForge, "26.1", "26.1.0.10-beta", &e).unwrap();
-    assert!(
-        a.url
-            .ends_with("neoforge/26.1.0.10-beta/neoforge-26.1.0.10-beta-installer.jar")
-    );
+    assert!(a.url.ends_with("neoforge/26.1.0.10-beta/neoforge-26.1.0.10-beta-installer.jar"));
 
     let err = installer_artifact(LoaderKind::Forge, "1.5.2", "7.8.1.738", &e).unwrap_err();
     assert!(matches!(err, ForgeError::LegacyJarMod { .. }));

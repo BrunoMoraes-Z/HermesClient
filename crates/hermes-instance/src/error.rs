@@ -68,9 +68,9 @@ impl Localize for InstanceError {
             Self::InvalidName(NameProblem::Empty) => Message::new("instance-error-name-empty"),
             Self::InvalidName(NameProblem::TooLong) => Message::new("instance-error-name-too-long").arg("max", 128u32),
             Self::InvalidName(NameProblem::ControlChars) => Message::new("instance-error-name-control-chars"),
-            Self::SchemaTooNew { found, supported, .. } => Message::new("instance-error-schema-too-new")
-                .arg("found", *found)
-                .arg("supported", *supported),
+            Self::SchemaTooNew { found, supported, .. } => {
+                Message::new("instance-error-schema-too-new").arg("found", *found).arg("supported", *supported)
+            }
             Self::InvalidConfig { .. } => Message::new("instance-error-invalid-config"),
             Self::GroupNotFound(g) => Message::new("instance-error-group-not-found").arg("group", g.as_str()),
             Self::EnableConflict(p) => Message::new("instance-error-enable-conflict")

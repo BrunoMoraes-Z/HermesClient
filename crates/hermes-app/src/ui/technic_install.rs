@@ -19,9 +19,9 @@ use hermes_core::instance::SourceSpec;
 use hermes_core::{LoaderKind, Localize, Message, SandboxProfile, Stage};
 use hermes_instance::{IconLibrary, InstanceRepo, NewInstance};
 use hermes_net::{DownloadSpec, HttpClient};
+use hermes_platforms::PlatformError;
 use hermes_platforms::pack::{PackError, PackLimits, SafeArchive};
 use hermes_platforms::technic::{SolderBuild, SolderClient, SolderModpack, TechnicClient, TechnicModpack, verify_md5};
-use hermes_platforms::PlatformError;
 
 use crate::services::JobCtx;
 
@@ -150,12 +150,18 @@ struct Piece {
     label: String,
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, TechnicError> + Send + 'static) -> Result<T, TechnicError> {
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, TechnicError> + Send + 'static,
+) -> Result<T, TechnicError> {
     tokio::task::spawn_blocking(f).await.map_err(|_| TechnicError::Task)?
 }
 
 fn safe_segment(s: &str) -> String {
-    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' }).take(64).collect();
+    let out: String = s
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .take(64)
+        .collect();
     if out.is_empty() || out.chars().all(|c| c == '.') { "_".into() } else { out }
 }
 
@@ -206,12 +212,20 @@ pub async fn install(deps: TechnicDeps, req: TechnicRequest, ctx: JobCtx) -> Res
         }
         let dir = slug_dir.join(safe_segment(&build));
         for m in &b.mods {
-            pieces.push(Piece { spec: m.to_download_spec(&dir)?, md5: Some(m.md5.clone()), label: format!("{}-{}", m.name, m.version) });
+            pieces.push(Piece {
+                spec: m.to_download_spec(&dir)?,
+                md5: Some(m.md5.clone()),
+                label: format!("{}-{}", m.name, m.version),
+            });
         }
         version_id = Some(build);
     } else if let Some(url) = direct_url(&pack) {
         let dest = slug_dir.join(format!("{}.zip", safe_segment(pack.version.as_deref().unwrap_or("pack"))));
-        pieces.push(Piece { spec: DownloadSpec { url: url.to_owned(), dest, hash: None, size: None }, md5: None, label: pack.name.clone() });
+        pieces.push(Piece {
+            spec: DownloadSpec { url: url.to_owned(), dest, hash: None, size: None },
+            md5: None,
+            label: pack.name.clone(),
+        });
     } else {
         return Err(TechnicError::NothingToInstall);
     }
@@ -225,7 +239,11 @@ pub async fn install(deps: TechnicDeps, req: TechnicRequest, ctx: JobCtx) -> Res
         game_version: minecraft_hint.clone(),
         loader: LoaderKind::Vanilla,
         loader_version: None,
-        source: Some(SourceSpec { platform: hermes_core::instance::Platform::Technic, project_id: req.slug.clone(), version_id }),
+        source: Some(SourceSpec {
+            platform: hermes_core::instance::Platform::Technic,
+            project_id: req.slug.clone(),
+            version_id,
+        }),
     };
     let (repo, sandbox) = (deps.repo.clone(), req.sandbox);
     let loaded = blocking(move || {
@@ -241,25 +259,35 @@ pub async fn install(deps: TechnicDeps, req: TechnicRequest, ctx: JobCtx) -> Res
         ctx.detail(Message::new("discover-job-files").arg("count", pieces.len() as i64));
         let specs: Vec<DownloadSpec> = pieces.iter().map(|p| p.spec.clone()).collect();
         // Solder files are re-downloaded when the cached copy fails the MD5 below.
-        crate::ui::content_install::download_all(deps.http.clone(), deps.parallel, specs, ctx.sink(), ctx.cancel.clone()).await?;
+        crate::ui::content_install::download_all(
+            deps.http.clone(),
+            deps.parallel,
+            specs,
+            ctx.sink(),
+            ctx.cancel.clone(),
+        )
+        .await?;
 
         ctx.stage(Stage::VerifyingFiles);
         let game_dir = loaded.game_dir();
-        let checks: Vec<(PathBuf, Option<String>, String)> = pieces.iter().map(|p| (p.spec.dest.clone(), p.md5.clone(), p.label.clone())).collect();
+        let checks: Vec<(PathBuf, Option<String>, String)> =
+            pieces.iter().map(|p| (p.spec.dest.clone(), p.md5.clone(), p.label.clone())).collect();
         let mut cfg = loaded.config.clone();
         let mc = minecraft.clone();
         let cancel = ctx.cancel.clone();
         let cfg = blocking(move || {
             for (path, md5, label) in &checks {
                 if let Some(expected) = md5 {
-                    let ok = verify_md5(path, expected).map_err(|e| PackError::Io { path: path.display().to_string(), source: e })?;
+                    let ok = verify_md5(path, expected)
+                        .map_err(|e| PackError::Io { path: path.display().to_string(), source: e })?;
                     if !ok {
                         let _ = std::fs::remove_file(path);
                         return Err(TechnicError::Md5Mismatch { file: label.clone() });
                     }
                 }
             }
-            std::fs::create_dir_all(&game_dir).map_err(|e| PackError::Io { path: game_dir.display().to_string(), source: e })?;
+            std::fs::create_dir_all(&game_dir)
+                .map_err(|e| PackError::Io { path: game_dir.display().to_string(), source: e })?;
             for (path, _, _) in &checks {
                 if cancel.is_cancelled() {
                     return Err(TechnicError::Task);
@@ -334,7 +362,10 @@ mod tests {
         let inner = d.path().join("modpack.jar");
         zip(&inner, &[("ModLoader.class", b"ml"), ("fmlversion.properties", b"fmlbuild.mcclientversion=1.2.5\n")]);
         let base = d.path().join("basemods.zip");
-        zip(&base, &[("bin/modpack.jar", &std::fs::read(&inner).unwrap()), ("mods/a.zip", b"a"), ("config/x.cfg", b"x")]);
+        zip(
+            &base,
+            &[("bin/modpack.jar", &std::fs::read(&inner).unwrap()), ("mods/a.zip", b"a"), ("config/x.cfg", b"x")],
+        );
         extract_into(&base, &game).unwrap();
         assert!(game.join("mods/a.zip").is_file());
         let mut cfg = config();
@@ -389,11 +420,29 @@ mod tests {
             parallel: 6,
         };
         let details = load_details(http, &slug).await.unwrap();
-        println!("details: name={} minecraft={:?} solder={:?} builds={:?}", details.pack.display_name, details.pack.minecraft, details.pack.solder_url(), details.builds());
-        let req = TechnicRequest { slug: slug.clone(), build: None, name: details.pack.display_name.clone(), sandbox: SandboxProfile::Balanced };
+        println!(
+            "details: name={} minecraft={:?} solder={:?} builds={:?}",
+            details.pack.display_name,
+            details.pack.minecraft,
+            details.pack.solder_url(),
+            details.builds()
+        );
+        let req = TechnicRequest {
+            slug: slug.clone(),
+            build: None,
+            name: details.pack.display_name.clone(),
+            sandbox: SandboxProfile::Balanced,
+        };
         let id = install(deps.clone(), req, crate::services::JobCtx::detached()).await.unwrap();
         let li = deps.repo.load(&hermes_core::InstanceId::parse(&id).unwrap()).unwrap();
-        println!("instance {id}: game={} loader={:?} {:?} jar_mods={:?} source={:?}", li.config.game.version, li.config.loader.kind, li.config.loader.version, li.config.jar_mods, li.config.source);
+        println!(
+            "instance {id}: game={} loader={:?} {:?} jar_mods={:?} source={:?}",
+            li.config.game.version,
+            li.config.loader.kind,
+            li.config.loader.version,
+            li.config.jar_mods,
+            li.config.source
+        );
         assert!(li.game_dir().join("mods").is_dir() || !li.config.jar_mods.is_empty());
     }
 

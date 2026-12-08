@@ -195,7 +195,8 @@ fn mock_jobs(jobs: &Entity<JobManager>, cx: &mut App) {
         ("Xaero's World Map 24.6.1", Stage::DownloadingContent, 0.64, None),
     ];
     for (name, stage, fraction, instance) in specs {
-        let mut request = JobRequest::new(JobKind::InstallInstance, Message::new("job-update-content").arg("name", name));
+        let mut request =
+            JobRequest::new(JobKind::InstallInstance, Message::new("job-update-content").arg("name", name));
         if let Some(i) = instance {
             request = request.shared_instance(i);
         }
@@ -219,15 +220,20 @@ fn mock_jobs(jobs: &Entity<JobManager>, cx: &mut App) {
     // A content install that failed on a file its author only lets users download by hand (the
     // tasks panel renders the error's actions as buttons). Only with `HERMES_MOCK_MANUAL=job`.
     let wanted = std::env::var("HERMES_MOCK_MANUAL").is_ok_and(|v| v == "job");
-    let blocked = crate::mock::pending_manual().remove("cobblemon").and_then(|v| v.into_iter().next()).filter(|_| wanted);
+    let blocked =
+        crate::mock::pending_manual().remove("cobblemon").and_then(|v| v.into_iter().next()).filter(|_| wanted);
     if let Some(file) = blocked {
-        let request = JobRequest::new(JobKind::UpdateContent, Message::new("job-update-content").arg("name", "Xaero's World Map"))
-            .instance("cobblemon");
+        let request = JobRequest::new(
+            JobKind::UpdateContent,
+            Message::new("job-update-content").arg("name", "Xaero's World Map"),
+        )
+        .instance("cobblemon");
         jobs.update(cx, |j, cx| {
             j.submit(
                 request,
                 move |_| {
-                    let err = hermes_platforms::PlatformError::ManualDownload(Box::new(file.download.clone())).to_user_error();
+                    let err = hermes_platforms::PlatformError::ManualDownload(Box::new(file.download.clone()))
+                        .to_user_error();
                     async move { Err::<(), _>(err) }
                 },
                 |_: (), _| {},

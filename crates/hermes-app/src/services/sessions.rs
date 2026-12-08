@@ -88,7 +88,11 @@ impl RunningSessions {
                 session.push(LogLine::new(time, LogKind::parse(level).unwrap_or(LogKind::Info), thread, text));
             }
             // The Logs tab of the mock Cobblemon instance shows the same log as its last session.
-            let mut cobble = GameSession { instance_id: "cobblemon".into(), instance_name: "Cobblemon Official".into(), ..session.clone_view() };
+            let mut cobble = GameSession {
+                instance_id: "cobblemon".into(),
+                instance_name: "Cobblemon Official".into(),
+                ..session.clone_view()
+            };
             cobble.exit = Some(Some(0));
             s.sessions.push(session);
             s.finished.insert("cobblemon".into(), cobble);
@@ -151,7 +155,8 @@ impl RunningSessions {
         let sessions = cx.entity().downgrade();
         models.jobs.update(cx, |jobs, cx| {
             jobs.submit(
-                JobRequest::new(JobKind::Launch, Message::new("job-launch").arg("name", name.clone())).instance(id.clone()),
+                JobRequest::new(JobKind::Launch, Message::new("job-launch").arg("name", name.clone()))
+                    .instance(id.clone()),
                 move |ctx| launch::launch(request.clone(), ctx),
                 move |game: LaunchedGame, cx: &mut App| {
                     let _ = sessions.update(cx, |s, cx| s.attach(&id, &name, game, cx));

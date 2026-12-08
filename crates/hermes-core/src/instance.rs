@@ -343,8 +343,20 @@ mod tests {
     fn jar_mods_roundtrip_and_defaults() {
         let mut cfg = sample();
         cfg.jar_mods = vec![
-            JarMod { path: "jarmods/ModLoader.zip".into(), source: None, sha1: None, enabled: true, before_loader: true },
-            JarMod { path: ".minecraft/bin/modpack.jar".into(), source: Some("technic".into()), sha1: None, enabled: false, before_loader: false },
+            JarMod {
+                path: "jarmods/ModLoader.zip".into(),
+                source: None,
+                sha1: None,
+                enabled: true,
+                before_loader: true,
+            },
+            JarMod {
+                path: ".minecraft/bin/modpack.jar".into(),
+                source: Some("technic".into()),
+                sha1: None,
+                enabled: false,
+                before_loader: false,
+            },
         ];
         let text = toml::to_string_pretty(&cfg).unwrap();
         assert!(text.contains("[[jar_mods]]"), "{text}");

@@ -177,11 +177,17 @@ fn parse_pattern_line(line: &str) -> (Option<String>, Option<LogLevel>, Option<S
 /// Heuristic for lines without structure.
 fn guess_level(line: &str, stream: LogStream) -> LogLevel {
     let t = line.trim_start();
-    let upper_has = |w: &str| line.contains(&format!("[{w}]")) || line.contains(&format!("/{w}]")) || line.contains(&format!(" {w} "));
+    let upper_has = |w: &str| {
+        line.contains(&format!("[{w}]")) || line.contains(&format!("/{w}]")) || line.contains(&format!(" {w} "))
+    };
     if upper_has("ERROR") || upper_has("FATAL") || upper_has("SEVERE") {
         return LogLevel::Error;
     }
-    if t.starts_with("at ") || t.starts_with("Caused by:") || t.starts_with("... ") || t.starts_with("Exception in thread") {
+    if t.starts_with("at ")
+        || t.starts_with("Caused by:")
+        || t.starts_with("... ")
+        || t.starts_with("Exception in thread")
+    {
         return LogLevel::Error;
     }
     if (t.contains("Exception") || t.contains("Error:")) && !t.contains(' ') {
@@ -309,9 +315,15 @@ mod tests {
         assert_eq!(out[1].message, "token=********");
         assert_eq!(out[1].level, LogLevel::Warn);
         assert_eq!(out[2].level, LogLevel::Error);
-        assert_eq!((out[3].thread.as_deref(), out[3].level, out[3].logger.as_deref()), (Some("Server thread"), LogLevel::Warn, Some("FML")));
+        assert_eq!(
+            (out[3].thread.as_deref(), out[3].level, out[3].logger.as_deref()),
+            (Some("Server thread"), LogLevel::Warn, Some("FML"))
+        );
         assert_eq!(out[3].message, "careful");
-        assert_eq!((out[4].thread.as_deref(), out[4].level, out[4].message.as_str()), (Some("main"), LogLevel::Info, "plain info"));
+        assert_eq!(
+            (out[4].thread.as_deref(), out[4].level, out[4].message.as_str()),
+            (Some("main"), LogLevel::Info, "plain info")
+        );
     }
 
     #[test]

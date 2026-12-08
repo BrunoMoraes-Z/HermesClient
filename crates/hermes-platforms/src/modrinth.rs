@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::hashes::FileHashes;
 use crate::model::{
-    Dependency, DependencyKind, Platform, ProjectDetails, ProjectType, ProjectVersion, ReleaseChannel,
-    SearchQuery, SearchResults, SearchSort, SideSupport, VersionFile, VersionFilter,
+    Dependency, DependencyKind, Platform, ProjectDetails, ProjectType, ProjectVersion, ReleaseChannel, SearchQuery,
+    SearchResults, SearchSort, SideSupport, VersionFile, VersionFilter,
 };
 use crate::urlutil::{build_url, json_array};
 use crate::{ContentProvider, PlatformError, Result};
@@ -196,7 +196,8 @@ impl ModrinthClient {
         let url = self.url(&["version_files"], &[])?;
         let mut out = HashMap::new();
         for chunk in hashes.chunks(HASH_BATCH) {
-            let body = wire::HashesBody { hashes: chunk, algorithm: algorithm.as_str(), loaders: None, game_versions: None };
+            let body =
+                wire::HashesBody { hashes: chunk, algorithm: algorithm.as_str(), loaders: None, game_versions: None };
             let map: HashMap<String, wire::Version> = self.http.post_json(&url, &body, &[]).await?;
             out.extend(map.into_iter().map(|(h, v)| (h.to_ascii_lowercase(), v.into_model())));
         }
@@ -239,13 +240,18 @@ impl ModrinthClient {
     pub async fn categories(&self) -> Result<Vec<Category>> {
         let url = self.url(&["tag", "category"], &[])?;
         let cats: Vec<wire::Category> = self.http.get_json(&url).await?;
-        Ok(cats.into_iter().map(|c| Category { name: c.name, project_type: c.project_type, header: c.header }).collect())
+        Ok(cats
+            .into_iter()
+            .map(|c| Category { name: c.name, project_type: c.project_type, header: c.header })
+            .collect())
     }
 }
 
 fn not_found(e: NetError, what: &str) -> PlatformError {
     match e {
-        NetError::Status { status: 404, .. } => PlatformError::NotFound { platform: Platform::Modrinth, what: what.to_owned() },
+        NetError::Status { status: 404, .. } => {
+            PlatformError::NotFound { platform: Platform::Modrinth, what: what.to_owned() }
+        }
         other => other.into(),
     }
 }
@@ -539,7 +545,12 @@ pub(crate) mod wire {
                             "embedded" => DependencyKind::Embedded,
                             _ => return None,
                         };
-                        Some(Dependency { project_id: d.project_id, version_id: d.version_id, file_name: d.file_name, kind })
+                        Some(Dependency {
+                            project_id: d.project_id,
+                            version_id: d.version_id,
+                            file_name: d.file_name,
+                            kind,
+                        })
                     })
                     .collect(),
                 changelog: self.changelog,

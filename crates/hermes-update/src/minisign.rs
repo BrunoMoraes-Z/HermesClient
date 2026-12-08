@@ -39,9 +39,7 @@ pub enum SignatureError {
     KeyIdMismatch { expected: String, actual: String },
     #[error("signature verification failed")]
     Invalid,
-    #[error(
-        "the secret key is encrypted; generate an unencrypted key (hermes-release keygen or minisign -G -W)"
-    )]
+    #[error("the secret key is encrypted; generate an unencrypted key (hermes-release keygen or minisign -G -W)")]
     EncryptedSecretKey,
     #[error("the secret key checksum does not match")]
     BadChecksum,
@@ -59,8 +57,7 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn decode(b64: &str, what: &'static str) -> Result<Vec<u8>, SignatureError> {
-    B64.decode(b64.trim())
-        .map_err(|_| SignatureError::Malformed(what))
+    B64.decode(b64.trim()).map_err(|_| SignatureError::Malformed(what))
 }
 
 /// Ed25519 public key with its minisign key id.
@@ -87,8 +84,7 @@ impl PublicKey {
         key_id.copy_from_slice(&raw[2..10]);
         let mut pk = [0u8; 32];
         pk.copy_from_slice(&raw[10..42]);
-        let key =
-            VerifyingKey::from_bytes(&pk).map_err(|_| SignatureError::Malformed("public key"))?;
+        let key = VerifyingKey::from_bytes(&pk).map_err(|_| SignatureError::Malformed("public key"))?;
         Ok(Self { key_id, key })
     }
 
@@ -108,20 +104,13 @@ impl PublicKey {
 
     /// Contents of a minisign `.pub` file.
     pub fn to_file_string(&self) -> String {
-        format!(
-            "untrusted comment: minisign public key {}\n{}\n",
-            self.key_id(),
-            self.to_base64()
-        )
+        format!("untrusted comment: minisign public key {}\n{}\n", self.key_id(), self.to_base64())
     }
 
     /// Verifies `sig` over `message`, including the trusted comment (global signature).
     pub fn verify(&self, message: &[u8], sig: &SignatureBox) -> Result<(), SignatureError> {
         if sig.key_id != self.key_id {
-            return Err(SignatureError::KeyIdMismatch {
-                expected: self.key_id(),
-                actual: key_id_hex(&sig.key_id),
-            });
+            return Err(SignatureError::KeyIdMismatch { expected: self.key_id(), actual: key_id_hex(&sig.key_id) });
         }
         let digest;
         let signed: &[u8] = match sig.alg {
@@ -132,14 +121,10 @@ impl PublicKey {
             ALG_ED => message,
             _ => return Err(SignatureError::UnsupportedAlgorithm),
         };
-        self.key
-            .verify_strict(signed, &sig.signature)
-            .map_err(|_| SignatureError::Invalid)?;
+        self.key.verify_strict(signed, &sig.signature).map_err(|_| SignatureError::Invalid)?;
         let mut global = sig.signature.to_bytes().to_vec();
         global.extend_from_slice(sig.trusted_comment.as_bytes());
-        self.key
-            .verify_strict(&global, &sig.global_signature)
-            .map_err(|_| SignatureError::Invalid)
+        self.key.verify_strict(&global, &sig.global_signature).map_err(|_| SignatureError::Invalid)
     }
 }
 
@@ -158,46 +143,27 @@ impl SignatureBox {
     pub fn parse(text: &str) -> Result<Self, SignatureError> {
         let mut it = lines(text);
         let untrusted = it.next().ok_or(SignatureError::Malformed("signature"))?;
-        let untrusted_comment = untrusted
-            .strip_prefix(UNTRUSTED_PREFIX)
-            .ok_or(SignatureError::Malformed("signature"))?
-            .trim()
-            .to_owned();
-        let raw = decode(
-            it.next().ok_or(SignatureError::Malformed("signature"))?,
-            "signature",
-        )?;
+        let untrusted_comment =
+            untrusted.strip_prefix(UNTRUSTED_PREFIX).ok_or(SignatureError::Malformed("signature"))?.trim().to_owned();
+        let raw = decode(it.next().ok_or(SignatureError::Malformed("signature"))?, "signature")?;
         if raw.len() != 74 {
             return Err(SignatureError::Malformed("signature"));
         }
         let trusted_line = it.next().ok_or(SignatureError::Malformed("signature"))?;
-        let trusted_comment = trusted_line
-            .strip_prefix(TRUSTED_PREFIX)
-            .ok_or(SignatureError::Malformed("trusted comment"))?
-            .to_owned();
-        let global = decode(
-            it.next().ok_or(SignatureError::Malformed("signature"))?,
-            "global signature",
-        )?;
+        let trusted_comment =
+            trusted_line.strip_prefix(TRUSTED_PREFIX).ok_or(SignatureError::Malformed("trusted comment"))?.to_owned();
+        let global = decode(it.next().ok_or(SignatureError::Malformed("signature"))?, "global signature")?;
         if it.next().is_some() {
             return Err(SignatureError::Malformed("signature"));
         }
-        let global_signature = Signature::from_slice(&global)
-            .map_err(|_| SignatureError::Malformed("global signature"))?;
+        let global_signature =
+            Signature::from_slice(&global).map_err(|_| SignatureError::Malformed("global signature"))?;
         let mut alg = [0u8; 2];
         alg.copy_from_slice(&raw[..2]);
         let mut key_id = [0u8; 8];
         key_id.copy_from_slice(&raw[2..10]);
-        let signature = Signature::from_slice(&raw[10..74])
-            .map_err(|_| SignatureError::Malformed("signature"))?;
-        Ok(Self {
-            untrusted_comment,
-            alg,
-            key_id,
-            signature,
-            trusted_comment,
-            global_signature,
-        })
+        let signature = Signature::from_slice(&raw[10..74]).map_err(|_| SignatureError::Malformed("signature"))?;
+        Ok(Self { untrusted_comment, alg, key_id, signature, trusted_comment, global_signature })
     }
 
     /// The trusted comment (covered by the global signature).
@@ -229,9 +195,7 @@ pub struct SecretKey {
 
 impl std::fmt::Debug for SecretKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SecretKey")
-            .field("key_id", &key_id_hex(&self.key_id))
-            .finish_non_exhaustive()
+        f.debug_struct("SecretKey").field("key_id", &key_id_hex(&self.key_id)).finish_non_exhaustive()
     }
 }
 
@@ -246,17 +210,11 @@ impl SecretKey {
     }
 
     pub fn from_seed(key_id: [u8; 8], seed: [u8; 32]) -> Self {
-        Self {
-            key_id,
-            key: SigningKey::from_bytes(&seed),
-        }
+        Self { key_id, key: SigningKey::from_bytes(&seed) }
     }
 
     pub fn public_key(&self) -> PublicKey {
-        PublicKey {
-            key_id: self.key_id,
-            key: self.key.verifying_key(),
-        }
+        PublicKey { key_id: self.key_id, key: self.key.verifying_key() }
     }
 
     /// Parses an unencrypted minisign secret key file (or its base64 line).
@@ -303,10 +261,7 @@ impl SecretKey {
         raw.extend_from_slice(&self.key_id);
         raw.extend_from_slice(&sk);
         raw.extend_from_slice(&checksum(&self.key_id, &sk));
-        format!(
-            "{UNTRUSTED_PREFIX} minisign secret key (unencrypted)\n{}\n",
-            B64.encode(raw)
-        )
+        format!("{UNTRUSTED_PREFIX} minisign secret key (unencrypted)\n{}\n", B64.encode(raw))
     }
 
     /// Signs `message` (prehashed `ED` algorithm, the minisign default).
@@ -319,10 +274,7 @@ impl SecretKey {
         global.extend_from_slice(trusted_comment.as_bytes());
         let global_signature = self.key.sign(&global);
         SignatureBox {
-            untrusted_comment: format!(
-                "signature from hermes-release secret key {}",
-                key_id_hex(&self.key_id)
-            ),
+            untrusted_comment: format!("signature from hermes-release secret key {}", key_id_hex(&self.key_id)),
             alg: ALG_PREHASHED,
             key_id: self.key_id,
             signature,
@@ -366,17 +318,12 @@ mod tests {
         let sig = sk.sign(b"hello", "ok");
         assert_eq!(pk.verify(b"hellO", &sig), Err(SignatureError::Invalid));
 
-        let text = sig
-            .to_file_string()
-            .replace("trusted comment: ok", "trusted comment: evil");
+        let text = sig.to_file_string().replace("trusted comment: ok", "trusted comment: evil");
         let tampered = SignatureBox::parse(&text).unwrap();
         assert_eq!(pk.verify(b"hello", &tampered), Err(SignatureError::Invalid));
 
         let other = key();
-        assert!(matches!(
-            other.public_key().verify(b"hello", &sig),
-            Err(SignatureError::KeyIdMismatch { .. })
-        ));
+        assert!(matches!(other.public_key().verify(b"hello", &sig), Err(SignatureError::KeyIdMismatch { .. })));
         // Same key id, different key: still rejected.
         let impostor = SecretKey::from_seed(sk.key_id, [7u8; 32]);
         let forged = impostor.sign(b"hello", "ok");
@@ -393,16 +340,10 @@ mod tests {
         let line = text.lines().nth(1).unwrap();
         let mut raw = B64.decode(line).unwrap();
         raw[100] ^= 1;
-        assert_eq!(
-            SecretKey::parse(&B64.encode(&raw)).unwrap_err(),
-            SignatureError::BadChecksum
-        );
+        assert_eq!(SecretKey::parse(&B64.encode(&raw)).unwrap_err(), SignatureError::BadChecksum);
         raw[100] ^= 1;
         raw[2..4].copy_from_slice(b"Sc");
-        assert_eq!(
-            SecretKey::parse(&B64.encode(&raw)).unwrap_err(),
-            SignatureError::EncryptedSecretKey
-        );
+        assert_eq!(SecretKey::parse(&B64.encode(&raw)).unwrap_err(), SignatureError::EncryptedSecretKey);
     }
 
     #[test]
@@ -427,9 +368,7 @@ mod tests {
     fn rejects_garbage() {
         assert!(PublicKey::parse("").is_err());
         assert!(PublicKey::parse("untrusted comment: x\nnot base64!").is_err());
-        assert!(
-            SignatureBox::parse("untrusted comment: x\nAAAA\ntrusted comment: y\nAAAA").is_err()
-        );
+        assert!(SignatureBox::parse("untrusted comment: x\nAAAA\ntrusted comment: y\nAAAA").is_err());
         assert!(SignatureBox::parse("garbage").is_err());
     }
 }

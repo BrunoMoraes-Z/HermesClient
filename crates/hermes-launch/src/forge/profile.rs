@@ -110,9 +110,7 @@ pub struct Processor {
 
 impl Processor {
     pub fn runs_on_client(&self) -> bool {
-        self.sides
-            .as_ref()
-            .is_none_or(|s| s.iter().any(|x| x == "client"))
+        self.sides.as_ref().is_none_or(|s| s.iter().any(|x| x == "client"))
     }
 
     /// Value following `--task` (installertools), if any.
@@ -130,28 +128,19 @@ impl Processor {
 
 impl InstallProfile {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let value: serde_json::Value = serde_json::from_slice(bytes)
-            .map_err(|e| ForgeError::invalid("install_profile.json", e.to_string()))?;
-        let obj = value
-            .as_object()
-            .ok_or_else(|| ForgeError::invalid("install_profile.json", "not an object"))?;
+        let value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| ForgeError::invalid("install_profile.json", e.to_string()))?;
+        let obj = value.as_object().ok_or_else(|| ForgeError::invalid("install_profile.json", "not an object"))?;
         if obj.contains_key("install") && obj.contains_key("versionInfo") {
-            let install: LegacyInstall =
-                serde_json::from_value(obj["install"].clone()).map_err(|e| {
-                    ForgeError::invalid("install_profile.json (install)", e.to_string())
-                })?;
+            let install: LegacyInstall = serde_json::from_value(obj["install"].clone())
+                .map_err(|e| ForgeError::invalid("install_profile.json (install)", e.to_string()))?;
             let raw = obj["versionInfo"].clone();
-            let version_info: VersionJson = serde_json::from_value(raw.clone()).map_err(|e| {
-                ForgeError::invalid("install_profile.json (versionInfo)", e.to_string())
-            })?;
-            return Ok(Self::Legacy(Box::new(LegacyProfile {
-                install,
-                version_info_raw: raw,
-                version_info,
-            })));
+            let version_info: VersionJson = serde_json::from_value(raw.clone())
+                .map_err(|e| ForgeError::invalid("install_profile.json (versionInfo)", e.to_string()))?;
+            return Ok(Self::Legacy(Box::new(LegacyProfile { install, version_info_raw: raw, version_info })));
         }
-        let modern: ModernProfile = serde_json::from_value(value)
-            .map_err(|e| ForgeError::invalid("install_profile.json", e.to_string()))?;
+        let modern: ModernProfile =
+            serde_json::from_value(value).map_err(|e| ForgeError::invalid("install_profile.json", e.to_string()))?;
         if modern.spec > MAX_SUPPORTED_SPEC {
             return Err(ForgeError::invalid(
                 "install_profile.json",
@@ -168,11 +157,7 @@ impl LegacyProfile {
         self.version_info_raw
             .get("libraries")
             .and_then(|l| l.as_array())
-            .map(|libs| {
-                libs.iter()
-                    .filter_map(|l| serde_json::from_value(l.clone()).ok())
-                    .collect()
-            })
+            .map(|libs| libs.iter().filter_map(|l| serde_json::from_value(l.clone()).ok()).collect())
             .unwrap_or_default()
     }
 }
@@ -188,9 +173,7 @@ mod tests {
             "data":{"BINPATCH":{"client":"/data/client.lzma","server":"/data/server.lzma"}},
             "processors":[{"sides":["server"],"jar":"a:b:1","args":[]},{"jar":"c:d:1","args":["--task","DOWNLOAD_MOJMAPS"]}],
             "libraries":[]}"#;
-        let InstallProfile::Modern(p) = InstallProfile::parse(modern).unwrap() else {
-            panic!("expected modern")
-        };
+        let InstallProfile::Modern(p) = InstallProfile::parse(modern).unwrap() else { panic!("expected modern") };
         assert_eq!(p.spec, 1);
         assert!(!p.processors[0].runs_on_client());
         assert!(p.processors[1].runs_on_client());
@@ -202,9 +185,7 @@ mod tests {
             "minecraftArguments":"--tweakClass cpw.mods.fml.common.launcher.FMLTweaker",
             "libraries":[{"name":"org.scala-lang:scala-library:2.11.1","url":"http://files.minecraftforge.net/maven/",
             "checksums":["0a1b"],"clientreq":true,"serverreq":true}]}}"#;
-        let InstallProfile::Legacy(l) = InstallProfile::parse(legacy).unwrap() else {
-            panic!("expected legacy")
-        };
+        let InstallProfile::Legacy(l) = InstallProfile::parse(legacy).unwrap() else { panic!("expected legacy") };
         assert_eq!(l.legacy_libraries()[0].checksums, vec!["0a1b"]);
         assert_eq!(l.legacy_libraries()[0].clientreq, Some(true));
 

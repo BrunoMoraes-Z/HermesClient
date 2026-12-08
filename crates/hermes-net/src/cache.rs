@@ -68,7 +68,8 @@ impl HttpCache {
     /// Cached JSON GET. See the module docs.
     pub async fn get_json_cached<T: DeserializeOwned>(&self, url: &str, max_age: Duration) -> Result<Cached<T>> {
         let c = self.get_bytes_cached(url, max_age).await?;
-        let value = serde_json::from_slice(&c.value).map_err(|e| NetError::Decode { url: url.to_owned(), source: e })?;
+        let value =
+            serde_json::from_slice(&c.value).map_err(|e| NetError::Decode { url: url.to_owned(), source: e })?;
         Ok(Cached { value, fetched_at: c.fetched_at, from_cache: c.from_cache, stale: c.stale })
     }
 
@@ -81,7 +82,12 @@ impl HttpCache {
         if let Some((meta, body)) = &cached
             && now.saturating_sub(meta.fetched_at) < max_age.as_secs()
         {
-            return Ok(Cached { value: body.clone(), fetched_at: to_system(meta.fetched_at), from_cache: true, stale: false });
+            return Ok(Cached {
+                value: body.clone(),
+                fetched_at: to_system(meta.fetched_at),
+                from_cache: true,
+                stale: false,
+            });
         }
 
         let mut req = self.http.raw().get(url);
@@ -102,11 +108,9 @@ impl HttpCache {
                 self.store_meta(&meta_path, &meta).await;
                 Ok(Cached { value: body, fetched_at: to_system(now), from_cache: true, stale: false })
             }
-            (Ok(Fetched::NotModified), None) => Err(NetError::Status {
-                url: url.to_owned(),
-                status: 304,
-                body: "304 without a cached copy".to_owned(),
-            }),
+            (Ok(Fetched::NotModified), None) => {
+                Err(NetError::Status { url: url.to_owned(), status: 304, body: "304 without a cached copy".to_owned() })
+            }
             (Ok(Fetched::Fresh { body, etag, last_modified }), _) => {
                 let meta = CacheMeta { url: url.to_owned(), etag, last_modified, fetched_at: now };
                 self.store(&body_path, &meta_path, &body, &meta).await;
@@ -158,7 +162,9 @@ impl HttpCache {
         {
             return Err(NetError::TooLarge { url: url.to_owned(), limit });
         }
-        let header = |name| resp.headers().get(name).and_then(|v: &reqwest::header::HeaderValue| v.to_str().ok()).map(str::to_owned);
+        let header = |name| {
+            resp.headers().get(name).and_then(|v: &reqwest::header::HeaderValue| v.to_str().ok()).map(str::to_owned)
+        };
         let etag = header(ETAG);
         let last_modified = header(LAST_MODIFIED);
         let bytes = resp.bytes().await.map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;

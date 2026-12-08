@@ -20,7 +20,11 @@ pub enum CasError {
     #[error("content copied into the store does not match: expected {expected}, got {actual}")]
     HashMismatch { expected: String, actual: String },
     #[error("I/O error at {path}: {source}")]
-    Io { path: PathBuf, #[source] source: std::io::Error },
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl Localize for CasError {

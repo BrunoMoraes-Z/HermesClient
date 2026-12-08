@@ -68,10 +68,7 @@ impl DetectCache {
 
     /// Cached outcome, if the binary identity did not change.
     pub fn get(&self, key: &Path, fp: &Fingerprint) -> Option<&Result<ProbeResult, String>> {
-        self.entries
-            .get(&key.to_string_lossy().into_owned())
-            .filter(|e| &e.fingerprint == fp)
-            .map(|e| &e.outcome)
+        self.entries.get(&key.to_string_lossy().into_owned()).filter(|e| &e.fingerprint == fp).map(|e| &e.outcome)
     }
 
     pub fn put(&mut self, key: &Path, fingerprint: Fingerprint, outcome: Result<ProbeResult, String>) {

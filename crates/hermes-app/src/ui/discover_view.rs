@@ -22,7 +22,7 @@ use gpui_kit::{
     WeakEntity, Window, div, img, px,
 };
 use hermes_core::jobs::{JobId, JobKind, JobState};
-use hermes_core::{Locale, LoaderKind, Localize as _, Message};
+use hermes_core::{LoaderKind, Locale, Localize as _, Message};
 use hermes_meta::CachePolicy;
 use hermes_platforms::curseforge::{CurseForgeClient, CurseForgeConfig};
 use hermes_platforms::ftb::FtbClient;
@@ -36,12 +36,13 @@ use crate::i18n::{I18n, t, ta};
 use crate::services::{AppModels, JobRequest, Services, user_error, user_error_from};
 use crate::theme::colors;
 use crate::ui::content_install::{self, InstallTarget};
-use crate::ui::technic_install::{self, TechnicDetails, TechnicDeps, TechnicRequest};
 use crate::ui::kit::{
-    Tone, activatable, banner, checkbox, float, dropdown_menu, dropdown_trigger, format_count, pill, segmented, tab_strip,
+    Tone, activatable, banner, checkbox, dropdown_menu, dropdown_trigger, float, format_count, pill, segmented,
+    tab_strip,
 };
 use crate::ui::new_instance_view::Load;
 use crate::ui::remote_image::remote_image;
+use crate::ui::technic_install::{self, TechnicDeps, TechnicDetails, TechnicRequest};
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, progress_bar, section_label};
 
 const PAGE: u32 = 20;
@@ -250,7 +251,9 @@ impl DiscoverState {
             downloads: None,
             updated: None,
             categories: Vec::new(),
-            page_url: (self.platform == Platform::Ftb).then(|| id.parse().ok().map(|n| hermes_platforms::ftb::website_url(n, None))).flatten(),
+            page_url: (self.platform == Platform::Ftb)
+                .then(|| id.parse().ok().map(|n| hermes_platforms::ftb::website_url(n, None)))
+                .flatten(),
         })
     }
 
@@ -289,7 +292,12 @@ impl DiscoverState {
         self.search(false, cx);
     }
 
-    pub fn set_platform_and_type(&mut self, platform: Option<Platform>, ptype: Option<ProjectType>, cx: &mut Context<Self>) {
+    pub fn set_platform_and_type(
+        &mut self,
+        platform: Option<Platform>,
+        ptype: Option<ProjectType>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(p) = platform {
             self.platform = p;
         }
@@ -310,7 +318,9 @@ impl DiscoverState {
 
     fn load_releases(&mut self, cx: &mut Context<Self>) {
         if Self::mock(cx) {
-            self.releases = Load::Ready(Arc::new(["1.21.4", "1.21.1", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"].map(String::from).to_vec()));
+            self.releases = Load::Ready(Arc::new(
+                ["1.21.4", "1.21.1", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"].map(String::from).to_vec(),
+            ));
             return;
         }
         self.releases = Load::Loading;
@@ -337,7 +347,8 @@ impl DiscoverState {
         }
         let ptype = self.ptype;
         if Self::mock(cx) {
-            let list = ["optimization", "utility", "technology", "adventure", "decoration", "library", "magic", "storage"];
+            let list =
+                ["optimization", "utility", "technology", "adventure", "decoration", "library", "magic", "storage"];
             self.category_list.insert(ptype, Load::Ready(Arc::new(list.map(String::from).to_vec())));
             return;
         }
@@ -381,7 +392,11 @@ impl DiscoverState {
             text: self.query.read(cx).value().trim().to_string(),
             project_type: self.ptype,
             game_version: self.game_version.clone(),
-            loader: if self.ptype == ProjectType::Mod || self.ptype == ProjectType::Modpack { self.loader } else { None },
+            loader: if self.ptype == ProjectType::Mod || self.ptype == ProjectType::Modpack {
+                self.loader
+            } else {
+                None
+            },
             categories: self.categories.iter().cloned().collect(),
             client_side: self.client_only,
             sort: self.sort,
@@ -429,7 +444,8 @@ impl DiscoverState {
                         this.total = total;
                         this.offset = offset;
                         let rows = if more {
-                            let mut all: Vec<Row> = this.results.ready().map(|r| r.as_ref().clone()).unwrap_or_default();
+                            let mut all: Vec<Row> =
+                                this.results.ready().map(|r| r.as_ref().clone()).unwrap_or_default();
                             all.extend(rows);
                             all
                         } else {
@@ -462,7 +478,13 @@ impl DiscoverState {
     }
 
     fn open_detail(&mut self, row: Row, cx: &mut Context<Self>) {
-        let mut d = Detail { row: row.clone(), project: Load::Loading, versions: Load::Loading, technic: Load::Idle, build: None };
+        let mut d = Detail {
+            row: row.clone(),
+            project: Load::Loading,
+            versions: Load::Loading,
+            technic: Load::Idle,
+            build: None,
+        };
         if Self::mock(cx) {
             let (p, v) = mock_detail(&row);
             d.project = Load::Ready(Arc::new(p));
@@ -589,10 +611,13 @@ impl DiscoverState {
                 jobs.submit(
                     JobRequest::new(JobKind::ImportPack, title),
                     move |ctx| {
-                        let (provider, http, cache, project) = (provider.clone(), http.clone(), cache.clone(), project.clone());
+                        let (provider, http, cache, project) =
+                            (provider.clone(), http.clone(), cache.clone(), project.clone());
                         async move {
-                            let versions =
-                                provider.versions(&project, &VersionFilter::default()).await.map_err(|e| e.to_user_error())?;
+                            let versions = provider
+                                .versions(&project, &VersionFilter::default())
+                                .await
+                                .map_err(|e| e.to_user_error())?;
                             let v = content_install::pick_version(&versions).cloned().ok_or_else(|| {
                                 user_error_from(
                                     Message::new("discover-install-failed"),
@@ -601,14 +626,27 @@ impl DiscoverState {
                                 )
                             })?;
                             let file = v.primary_file().cloned().ok_or_else(|| {
-                                user_error_from(Message::new("discover-install-failed"), Message::new("discover-error-no-hash").arg("project", project.as_str()), "no file")
+                                user_error_from(
+                                    Message::new("discover-install-failed"),
+                                    Message::new("discover-error-no-hash").arg("project", project.as_str()),
+                                    "no file",
+                                )
                             })?;
                             let url = file.download_url().map_err(|e| e.to_user_error())?.to_owned();
                             let name = hermes_platforms::pack::sanitize_file_name(&file.filename).map_err(|e| {
-                                user_error_from(Message::new("discover-install-failed"), Message::new("discover-error-bad-file").arg("file", file.filename.as_str()), e.to_string())
+                                user_error_from(
+                                    Message::new("discover-install-failed"),
+                                    Message::new("discover-error-bad-file").arg("file", file.filename.as_str()),
+                                    e.to_string(),
+                                )
                             })?;
                             let dest = cache.join(name);
-                            let spec = hermes_net::DownloadSpec { url, dest: dest.clone(), hash: file.hashes.best_download_hash(), size: file.size };
+                            let spec = hermes_net::DownloadSpec {
+                                url,
+                                dest: dest.clone(),
+                                hash: file.hashes.best_download_hash(),
+                                size: file.size,
+                            };
                             content_install::download_all(http, parallel, vec![spec], ctx.sink(), ctx.cancel.clone())
                                 .await
                                 .map_err(|e| user_error(&e))?;
@@ -640,7 +678,8 @@ impl DiscoverState {
         };
         let project = row.id.clone();
         let target_instance = ctx.id.clone();
-        let curseforge = (platform == Platform::CurseForge).then(|| CurseForgeClient::new(http.clone(), CurseForgeConfig::from_env()));
+        let curseforge = (platform == Platform::CurseForge)
+            .then(|| CurseForgeClient::new(http.clone(), CurseForgeConfig::from_env()));
         let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
             jobs.submit(
                 JobRequest::new(JobKind::UpdateContent, title).instance(ctx.id.clone()),
@@ -649,18 +688,31 @@ impl DiscoverState {
                         (client.clone(), curseforge.clone(), http.clone(), target.clone(), project.clone());
                     async move {
                         let versions = match &curseforge {
-                            Some(cf) => content_install::resolve_curseforge_with_dependencies(cf, &project, kind, &target).await,
+                            Some(cf) => {
+                                content_install::resolve_curseforge_with_dependencies(cf, &project, kind, &target).await
+                            }
                             None => content_install::resolve_with_dependencies(&client, &project, kind, &target).await,
                         }
                         .map_err(|e| install_error(&e))?;
                         jctx.detail(Message::new("discover-job-files").arg("count", versions.len() as i64));
                         let dirs = content_install::manual_search_dirs();
-                        content_install::install_versions(http, parallel, &versions, kind, &target, dirs, jctx.sink(), &jctx.cancel)
-                            .await
-                            .map_err(|e| install_error(&e))
+                        content_install::install_versions(
+                            http,
+                            parallel,
+                            &versions,
+                            kind,
+                            &target,
+                            dirs,
+                            jctx.sink(),
+                            &jctx.cancel,
+                        )
+                        .await
+                        .map_err(|e| install_error(&e))
                     }
                 },
-                move |outcome: content_install::InstallOutcome, cx| notify_manual(&target_instance, &outcome.manual, cx),
+                move |outcome: content_install::InstallOutcome, cx| {
+                    notify_manual(&target_instance, &outcome.manual, cx)
+                },
                 cx,
             )
         });
@@ -752,7 +804,8 @@ impl DiscoverState {
             cache: services.dirs.cache.clone(),
             parallel: settings.downloads.max_parallel,
         };
-        let req = TechnicRequest { slug: row.id.clone(), build, name: row.title.clone(), sandbox: settings.sandbox.profile };
+        let req =
+            TechnicRequest { slug: row.id.clone(), build, name: row.title.clone(), sandbox: settings.sandbox.profile };
         let title = Message::new("discover-job-install").arg("name", row.title.clone());
         let app = self.app.clone();
         let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
@@ -793,7 +846,9 @@ impl DiscoverState {
 /// Job error for a content install: blocked downloads keep their "download manually" action.
 fn install_error(e: &content_install::InstallError) -> hermes_core::jobs::UserFacingError {
     match e {
-        content_install::InstallError::Platform(p @ hermes_platforms::PlatformError::ManualDownload(_)) => p.to_user_error(),
+        content_install::InstallError::Platform(p @ hermes_platforms::PlatformError::ManualDownload(_)) => {
+            p.to_user_error()
+        }
         other => user_error(other),
     }
 }
@@ -874,7 +929,8 @@ async fn run_search(
         }
         Platform::Ftb => {
             let client = FtbClient::new(http);
-            let ids = if q.text.is_empty() { client.popular(PAGE).await? } else { client.search(&q.text, PAGE).await? };
+            let ids =
+                if q.text.is_empty() { client.popular(PAGE).await? } else { client.search(&q.text, PAGE).await? };
             let mut rows = Vec::new();
             for id in ids.into_iter().take(PAGE as usize) {
                 if let Ok(p) = client.modpack(id).await {
@@ -905,16 +961,72 @@ type MockRow = (&'static str, &'static str, &'static str, &'static str, u64, &'s
 fn mock_rows(platform: Platform, ptype: ProjectType, q: &str) -> Vec<Row> {
     let data: &[MockRow] = match ptype {
         ProjectType::Modpack => &[
-            ("cobblemon", "Cobblemon Official", "Cobblemon Team", "Pokémon in Minecraft, fully integrated with the survival experience.", 4_120_000, &["adventure"]),
-            ("atm10", "All the Mods 10", "ATMTeam", "Kitchen-sink pack with 400+ mods, quests and an endgame.", 2_900_000, &["technology", "magic"]),
-            ("prominence", "Prominence II", "Elocindev", "RPG adventure with bosses, classes and dungeons.", 1_700_000, &["adventure"]),
+            (
+                "cobblemon",
+                "Cobblemon Official",
+                "Cobblemon Team",
+                "Pokémon in Minecraft, fully integrated with the survival experience.",
+                4_120_000,
+                &["adventure"],
+            ),
+            (
+                "atm10",
+                "All the Mods 10",
+                "ATMTeam",
+                "Kitchen-sink pack with 400+ mods, quests and an endgame.",
+                2_900_000,
+                &["technology", "magic"],
+            ),
+            (
+                "prominence",
+                "Prominence II",
+                "Elocindev",
+                "RPG adventure with bosses, classes and dungeons.",
+                1_700_000,
+                &["adventure"],
+            ),
         ],
         _ => &[
-            ("AANobbMI", "Sodium", "jellysquid3", "Modern rendering engine that drastically improves performance.", 58_200_000, &["optimization", "client"]),
-            ("gvQqBUqZ", "Lithium", "jellysquid3", "Optimizes physics, mob AI and chunk ticking without changing gameplay.", 31_400_000, &["optimization", "client-server"]),
-            ("NcUtCpym", "Xaero's World Map", "xaero96", "Full-screen world map, waypoints and minimap compatibility.", 24_900_000, &["utility", "client"]),
-            ("LNytGWDc", "Create Fabric", "Fabricators of Create", "Gadgets, trains and automation with animated mechanical parts.", 9_800_000, &["technology", "decoration"]),
-            ("9eGKb6K1", "Simple Voice Chat", "henkelmax", "Proximity voice chat. Needs microphone permission in the sandbox.", 12_100_000, &["social", "client-server"]),
+            (
+                "AANobbMI",
+                "Sodium",
+                "jellysquid3",
+                "Modern rendering engine that drastically improves performance.",
+                58_200_000,
+                &["optimization", "client"],
+            ),
+            (
+                "gvQqBUqZ",
+                "Lithium",
+                "jellysquid3",
+                "Optimizes physics, mob AI and chunk ticking without changing gameplay.",
+                31_400_000,
+                &["optimization", "client-server"],
+            ),
+            (
+                "NcUtCpym",
+                "Xaero's World Map",
+                "xaero96",
+                "Full-screen world map, waypoints and minimap compatibility.",
+                24_900_000,
+                &["utility", "client"],
+            ),
+            (
+                "LNytGWDc",
+                "Create Fabric",
+                "Fabricators of Create",
+                "Gadgets, trains and automation with animated mechanical parts.",
+                9_800_000,
+                &["technology", "decoration"],
+            ),
+            (
+                "9eGKb6K1",
+                "Simple Voice Chat",
+                "henkelmax",
+                "Proximity voice chat. Needs microphone permission in the sandbox.",
+                12_100_000,
+                &["social", "client-server"],
+            ),
         ],
     };
     data.iter()
@@ -946,9 +1058,12 @@ fn mock_detail(row: &Row) -> (ProjectDetails, Vec<ProjectVersion>) {
         slug: row.id.to_lowercase(),
         title: row.title.clone(),
         description: row.description.clone(),
-        body: Some(format!("{}
+        body: Some(format!(
+            "{}
 
-Mock data: the real description comes from the platform API.", row.description)),
+Mock data: the real description comes from the platform API.",
+            row.description
+        )),
         project_type: Some(ProjectType::Mod),
         authors: vec![row.author.clone()],
         icon_url: None,
@@ -983,7 +1098,15 @@ Mock data: the real description comes from the platform API.", row.description))
         changelog: None,
     };
     use hermes_platforms::ReleaseChannel as Ch;
-    (p, vec![v("0.6.5", Ch::Release, "1.21.1"), v("0.6.4", Ch::Release, "1.21.1"), v("0.6.0-beta.3", Ch::Beta, "1.21.1"), v("0.5.11", Ch::Release, "1.20.1")])
+    (
+        p,
+        vec![
+            v("0.6.5", Ch::Release, "1.21.1"),
+            v("0.6.4", Ch::Release, "1.21.1"),
+            v("0.6.0-beta.3", Ch::Beta, "1.21.1"),
+            v("0.5.11", Ch::Release, "1.20.1"),
+        ],
+    )
 }
 
 /// FTB versions as rows of the version list (read-only: nothing is downloaded from FTB).
@@ -1099,7 +1222,11 @@ impl DiscoverState {
         let c = colors(cx);
         let mut col = div().flex().flex_col().gap(px(8.));
         if let Some(ctx) = &self.context {
-            let loader = if ctx.loader == LoaderKind::Vanilla { "Vanilla".to_owned() } else { ctx.loader.display_name().to_owned() };
+            let loader = if ctx.loader == LoaderKind::Vanilla {
+                "Vanilla".to_owned()
+            } else {
+                ctx.loader.display_name().to_owned()
+            };
             col = col.child(
                 div()
                     .flex()
@@ -1122,12 +1249,11 @@ impl DiscoverState {
                             .child(t(cx, "discover-context-title")),
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(ctx.name.clone()))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(c.muted)
-                            .child(ta(cx, "discover-context-meta", crate::args![("loader", loader), ("version", ctx.game_version.clone())])),
-                    )
+                    .child(div().text_size(px(12.)).text_color(c.muted).child(ta(
+                        cx,
+                        "discover-context-meta",
+                        crate::args![("loader", loader), ("version", ctx.game_version.clone())],
+                    )))
                     .child(activatable(
                         div()
                             .id("discover-context-clear")
@@ -1174,7 +1300,8 @@ impl DiscoverState {
                     .child(self.game_version.clone().unwrap_or_default()),
             );
         } else {
-            let label: SharedString = self.game_version.clone().map(Into::into).unwrap_or_else(|| t(cx, "discover-filter-any"));
+            let label: SharedString =
+                self.game_version.clone().map(Into::into).unwrap_or_else(|| t(cx, "discover-filter-any"));
             let open = self.menu == Some(Menu::GameVersion);
             col = col.child(
                 div()
@@ -1186,7 +1313,11 @@ impl DiscoverState {
                     .when(open, |d| {
                         let releases = self.releases.ready().cloned().unwrap_or_default();
                         let mut items = vec![(t(cx, "discover-filter-any"), self.game_version.is_none())];
-                        items.extend(releases.iter().map(|v| (SharedString::from(v.clone()), self.game_version.as_ref() == Some(v))));
+                        items.extend(
+                            releases
+                                .iter()
+                                .map(|v| (SharedString::from(v.clone()), self.game_version.as_ref() == Some(v))),
+                        );
                         d.child(float(dropdown_menu("discover-version-items", items, cx, move |this, i, _, cx| {
                             this.game_version = if i == 0 { None } else { releases.get(i - 1).cloned() };
                             this.menu = None;
@@ -1216,7 +1347,9 @@ impl DiscoverState {
                     .iter()
                     .enumerate()
                     .map(|(i, l)| {
-                        let label: SharedString = l.map(|l| SharedString::from(l.display_name())).unwrap_or_else(|| t(cx, "discover-filter-any"));
+                        let label: SharedString = l
+                            .map(|l| SharedString::from(l.display_name()))
+                            .unwrap_or_else(|| t(cx, "discover-filter-any"));
                         let on = self.loader == *l;
                         checkbox(("discover-loader", i), label, on, None, cx, move |this, _, _, cx| {
                             this.loader = LOADERS[i];
@@ -1263,7 +1396,11 @@ impl DiscoverState {
                         .cursor_pointer()
                         .border_1()
                         .border_color(gpui_kit::transparent_black())
-                        .child(if self.show_all_categories { t(cx, "discover-show-less") } else { t(cx, "discover-show-more") }),
+                        .child(if self.show_all_categories {
+                            t(cx, "discover-show-less")
+                        } else {
+                            t(cx, "discover-show-more")
+                        }),
                     cx,
                     |this, _, cx| {
                         this.show_all_categories = !this.show_all_categories;
@@ -1274,12 +1411,17 @@ impl DiscoverState {
         }
         // Environment filter: CurseForge search has no client/server facet.
         if self.platform == Platform::Modrinth {
-            col = col
-                .child(section_label(t(cx, "discover-filter-environment"), &c).pt(px(10.)))
-                .child(checkbox("discover-env-client", t(cx, "discover-env-client"), self.client_only, None, cx, |this, v, _, cx| {
+            col = col.child(section_label(t(cx, "discover-filter-environment"), &c).pt(px(10.))).child(checkbox(
+                "discover-env-client",
+                t(cx, "discover-env-client"),
+                self.client_only,
+                None,
+                cx,
+                |this, v, _, cx| {
                     this.client_only = v;
                     this.search(false, cx);
-                }));
+                },
+            ));
         }
         if self.context.is_some() {
             col = col.child(div().h(px(10.))).child(checkbox(
@@ -1331,21 +1473,26 @@ impl DiscoverState {
                 .flex_col()
                 .gap(px(6.))
                 .w(px(130.))
-                .child(
-                    div().text_size(px(12.)).text_color(c.accent).text_center().child(match f {
-                        Some(f) => ta(cx, "discover-downloading", crate::args![("percent", (f * 100.).round() as i64)]),
-                        None => t(cx, "discover-queued"),
-                    }),
-                )
+                .child(div().text_size(px(12.)).text_color(c.accent).text_center().child(match f {
+                    Some(f) => ta(cx, "discover-downloading", crate::args![("percent", (f * 100.).round() as i64)]),
+                    None => t(cx, "discover-queued"),
+                }))
                 .child(progress_bar(f.unwrap_or(0.), 130., &c))
                 .into_any_element(),
             InstallState::Idle | InstallState::Failed(_) if row.platform == Platform::Ftb => {
                 let url = row.page_url.clone();
-                let btn = button(("discover-ftb-open", i), ButtonKind::Secondary, Some(IconName::ExternalLink), t(cx, "discover-ftb-open"), false, cx)
-                    .w(px(130.))
-                    .justify_center()
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black());
+                let btn = button(
+                    ("discover-ftb-open", i),
+                    ButtonKind::Secondary,
+                    Some(IconName::ExternalLink),
+                    t(cx, "discover-ftb-open"),
+                    false,
+                    cx,
+                )
+                .w(px(130.))
+                .justify_center()
+                .border_1()
+                .border_color(gpui_kit::transparent_black());
                 let tip = t(cx, "discover-ftb-open-tip");
                 activatable(btn, cx, move |_, _, cx| {
                     if let Some(u) = &url {
@@ -1356,7 +1503,8 @@ impl DiscoverState {
                 .into_any_element()
             }
             InstallState::Idle | InstallState::Failed(_) => {
-                let supported = (matches!(row.platform, Platform::Modrinth | Platform::CurseForge) && self.ptype != ProjectType::DataPack)
+                let supported = (matches!(row.platform, Platform::Modrinth | Platform::CurseForge)
+                    && self.ptype != ProjectType::DataPack)
                     || (row.platform == Platform::Technic && self.ptype == ProjectType::Modpack);
                 let needs_target = self.ptype != ProjectType::Modpack && self.context.is_none();
                 let failed = if let InstallState::Failed(e) = &state { Some(e.clone()) } else { None };
@@ -1384,7 +1532,8 @@ impl DiscoverState {
                 let open = self.menu == Some(Menu::InstallTarget(i));
                 let el = activatable(btn, cx, move |this, _, cx| {
                     if needs_target {
-                        this.menu = if this.menu == Some(Menu::InstallTarget(i)) { None } else { Some(Menu::InstallTarget(i)) };
+                        this.menu =
+                            if this.menu == Some(Menu::InstallTarget(i)) { None } else { Some(Menu::InstallTarget(i)) };
                         cx.notify();
                     } else {
                         this.install(row2.clone(), None, cx);
@@ -1410,7 +1559,15 @@ impl DiscoverState {
                     let items: Vec<(SharedString, bool)> = if instances.is_empty() {
                         vec![(t(cx, "discover-no-instances"), false)]
                     } else {
-                        instances.iter().map(|ic| (format!("{} · {} {}", ic.name, ic.loader.display_name(), ic.game_version).into(), false)).collect()
+                        instances
+                            .iter()
+                            .map(|ic| {
+                                (
+                                    format!("{} · {} {}", ic.name, ic.loader.display_name(), ic.game_version).into(),
+                                    false,
+                                )
+                            })
+                            .collect()
                     };
                     let row3 = row.clone();
                     dropdown_menu(format!("discover-target-{i}"), items, cx, move |this, k, _, cx| {
@@ -1479,14 +1636,18 @@ impl DiscoverState {
                                 cx,
                                 move |this, _, cx| this.open_detail(row2.clone(), cx),
                             ))
-                            .when_some(by, |d, b| d.child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(b))),
+                            .when_some(by, |d, b| {
+                                d.child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(b))
+                            }),
                     )
                     .child(div().truncate().text_color(c.muted).child(row.description.clone()))
                     .child(
                         div()
                             .flex()
                             .gap(px(6.))
-                            .children(row.categories.iter().take(3).map(|cat| pill(humanize_slug(cat), c.muted, c.surface2)))
+                            .children(
+                                row.categories.iter().take(3).map(|cat| pill(humanize_slug(cat), c.muted, c.surface2)),
+                            )
                             .when(mic, |d| d.child(pill(t(cx, "discover-tag-microphone"), c.warning, c.warning_soft))),
                     ),
             )
@@ -1499,9 +1660,20 @@ impl DiscoverState {
                     .text_size(px(12.))
                     .text_color(c.muted)
                     .when_some(row.downloads, |d, n| {
-                        d.child(div().flex().items_center().gap(px(6.)).child(icon(IconName::Download, 13., c.muted)).child(format_count(n, cx)))
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(icon(IconName::Download, 13., c.muted))
+                                .child(format_count(n, cx)),
+                        )
                     })
-                    .when_some(ago, |d, a| d.child(div().flex().items_center().gap(px(6.)).child(icon(IconName::Clock, 13., c.muted)).child(a))),
+                    .when_some(ago, |d, a| {
+                        d.child(
+                            div().flex().items_center().gap(px(6.)).child(icon(IconName::Clock, 13., c.muted)).child(a),
+                        )
+                    }),
             )
             .child(install)
             .into_any_element()
@@ -1521,11 +1693,8 @@ impl DiscoverState {
         let c = colors(cx);
         match &self.results {
             Load::Ready(rows) => {
-                let rows: Vec<Row> = rows
-                    .iter()
-                    .filter(|r| !(self.hide_installed && self.installed.contains(&r.id)))
-                    .cloned()
-                    .collect();
+                let rows: Vec<Row> =
+                    rows.iter().filter(|r| !(self.hide_installed && self.installed.contains(&r.id))).cloned().collect();
                 if rows.is_empty() {
                     return div()
                         .flex()
@@ -1547,20 +1716,18 @@ impl DiscoverState {
                     .gap(px(10.))
                     .children(els)
                     .when(more, |d| {
-                        d.child(
-                            div().flex().justify_center().py(px(8.)).child(activatable(
-                                button(
-                                    "discover-more",
-                                    ButtonKind::Secondary,
-                                    None,
-                                    if self.loading_more { t(cx, "discover-loading") } else { t(cx, "discover-load-more") },
-                                    false,
-                                    cx,
-                                ),
+                        d.child(div().flex().justify_center().py(px(8.)).child(activatable(
+                            button(
+                                "discover-more",
+                                ButtonKind::Secondary,
+                                None,
+                                if self.loading_more { t(cx, "discover-loading") } else { t(cx, "discover-load-more") },
+                                false,
                                 cx,
-                                |this, _, cx| this.search(true, cx),
-                            )),
-                        )
+                            ),
+                            cx,
+                            |this, _, cx| this.search(true, cx),
+                        )))
                     })
                     .into_any_element()
             }
@@ -1569,7 +1736,9 @@ impl DiscoverState {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .children((0..4).map(|_| div().h(px(90.)).rounded(px(12.)).bg(c.surface).border_1().border_color(c.border)))
+                .children(
+                    (0..4).map(|_| div().h(px(90.)).rounded(px(12.)).bg(c.surface).border_1().border_color(c.border)),
+                )
                 .into_any_element(),
         }
     }
@@ -1589,18 +1758,29 @@ impl DiscoverState {
                 .child(ftb_notice(cx))
                 .when(!row.description.is_empty(), |d| d.child(div().text_color(c.text).child(row.description.clone())))
                 .when_some(url, |d, u| {
-                    d.child(div().flex().child(activatable(
-                        button("discover-ftb-detail-open", ButtonKind::Primary, Some(IconName::ExternalLink), t(cx, "discover-ftb-open"), false, cx)
+                    d.child(
+                        div().flex().child(activatable(
+                            button(
+                                "discover-ftb-detail-open",
+                                ButtonKind::Primary,
+                                Some(IconName::ExternalLink),
+                                t(cx, "discover-ftb-open"),
+                                false,
+                                cx,
+                            )
                             .border_1()
                             .border_color(gpui_kit::transparent_black()),
-                        cx,
-                        move |_, _, cx| cx.open_url(&u),
-                    )))
+                            cx,
+                            move |_, _, cx| cx.open_url(&u),
+                        )),
+                    )
                 })
                 .into_any_element()
         });
         let body: AnyElement = match &d.project {
-            _ if technic_body.is_some() || ftb_body.is_some() => technic_body.or(ftb_body).unwrap_or_else(|| div().into_any_element()),
+            _ if technic_body.is_some() || ftb_body.is_some() => {
+                technic_body.or(ftb_body).unwrap_or_else(|| div().into_any_element())
+            }
             Load::Ready(p) => {
                 let links: Vec<(SharedString, String)> = [
                     (t(cx, "discover-link-page"), Some(p.page_url.clone())),
@@ -1611,7 +1791,8 @@ impl DiscoverState {
                 .into_iter()
                 .filter_map(|(l, u)| u.filter(|u| u.starts_with("https://")).map(|u| (l, u)))
                 .collect();
-                let body_text: String = p.body.clone().unwrap_or_else(|| p.description.clone()).chars().take(2500).collect();
+                let body_text: String =
+                    p.body.clone().unwrap_or_else(|| p.description.clone()).chars().take(2500).collect();
                 div()
                     .flex()
                     .flex_col()
@@ -1626,25 +1807,27 @@ impl DiscoverState {
                             .child(format!("{} · {}", format_count(p.downloads, cx), t(cx, "discover-downloads")))
                             .when_some(p.license.clone(), |d, l| d.child(format!("· {l}"))),
                     )
-                    .child(div().flex().flex_wrap().gap(px(8.)).children(links.into_iter().enumerate().map(|(i, (l, u))| {
-                        let u2 = u.clone();
-                        activatable(
-                            div()
-                                .id(("discover-link", i))
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .text_size(px(12.))
-                                .text_color(c.accent)
-                                .cursor_pointer()
-                                .border_1()
-                                .border_color(gpui_kit::transparent_black())
-                                .child(icon(IconName::ExternalLink, 12., c.accent))
-                                .child(l),
-                            cx,
-                            move |_, _, cx| cx.open_url(&u2),
-                        )
-                    })))
+                    .child(div().flex().flex_wrap().gap(px(8.)).children(links.into_iter().enumerate().map(
+                        |(i, (l, u))| {
+                            let u2 = u.clone();
+                            activatable(
+                                div()
+                                    .id(("discover-link", i))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(12.))
+                                    .text_color(c.accent)
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black())
+                                    .child(icon(IconName::ExternalLink, 12., c.accent))
+                                    .child(l),
+                                cx,
+                                move |_, _, cx| cx.open_url(&u2),
+                            )
+                        },
+                    )))
                     .child(div().text_color(c.text).child(body_text))
                     .into_any_element()
             }
@@ -1654,15 +1837,23 @@ impl DiscoverState {
         let technic_builds = (row.platform == Platform::Technic).then(|| self.render_technic_builds(d, cx));
         let versions: AnyElement = match &d.versions {
             _ if technic_builds.is_some() => technic_builds.unwrap_or_else(|| div().into_any_element()),
-            Load::Ready(vs) if vs.is_empty() => div().text_color(c.muted).child(t(cx, "discover-versions-empty")).into_any_element(),
+            Load::Ready(vs) if vs.is_empty() => {
+                div().text_color(c.muted).child(t(cx, "discover-versions-empty")).into_any_element()
+            }
             Load::Ready(vs) => div()
                 .flex()
                 .flex_col()
                 .children(vs.iter().take(40).map(|v| {
                     let ch = match v.channel {
-                        hermes_platforms::ReleaseChannel::Release => (t(cx, "discover-channel-release"), c.success, c.success_soft),
-                        hermes_platforms::ReleaseChannel::Beta => (t(cx, "discover-channel-beta"), c.warning, c.warning_soft),
-                        hermes_platforms::ReleaseChannel::Alpha => (t(cx, "discover-channel-alpha"), c.danger, c.danger_soft),
+                        hermes_platforms::ReleaseChannel::Release => {
+                            (t(cx, "discover-channel-release"), c.success, c.success_soft)
+                        }
+                        hermes_platforms::ReleaseChannel::Beta => {
+                            (t(cx, "discover-channel-beta"), c.warning, c.warning_soft)
+                        }
+                        hermes_platforms::ReleaseChannel::Alpha => {
+                            (t(cx, "discover-channel-alpha"), c.danger, c.danger_soft)
+                        }
                     };
                     div()
                         .flex()
@@ -1672,15 +1863,19 @@ impl DiscoverState {
                         .border_b_1()
                         .border_color(c.border)
                         .child(pill(ch.0, ch.1, ch.2))
-                        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(v.version_number.clone()))
                         .child(
                             div()
-                                .w(px(150.))
+                                .flex_1()
+                                .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
-                                .text_color(c.muted)
-                                .child(format!("{} · {}", v.loaders.join(", "), v.game_versions.iter().rev().take(2).cloned().collect::<Vec<_>>().join(", "))),
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(v.version_number.clone()),
                         )
+                        .child(div().w(px(150.)).truncate().text_size(px(12.)).text_color(c.muted).child(format!(
+                            "{} · {}",
+                            v.loaders.join(", "),
+                            v.game_versions.iter().rev().take(2).cloned().collect::<Vec<_>>().join(", ")
+                        )))
                 }))
                 .into_any_element(),
             Load::Failed(m) => banner(Tone::Warning, m.clone(), None, &c).into_any_element(),
@@ -1715,13 +1910,25 @@ impl DiscoverState {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(row.title.clone()))
-                                .child(div().text_size(px(12.)).text_color(c.muted).truncate().child(row.author.clone())),
+                                .child(
+                                    div()
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .truncate()
+                                        .child(row.title.clone()),
+                                )
+                                .child(
+                                    div().text_size(px(12.)).text_color(c.muted).truncate().child(row.author.clone()),
+                                ),
                         )
-                        .child(icon_button("discover-detail-close", IconName::X, 30., false, cx).tab_index(0).on_click(cx.listener(|this, _, _, cx| {
-                            this.detail = None;
-                            cx.notify();
-                        }))),
+                        .child(
+                            icon_button("discover-detail-close", IconName::X, 30., false, cx).tab_index(0).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.detail = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
                 )
                 .child(
                     div()
@@ -1775,11 +1982,19 @@ impl DiscoverState {
                     },
                     _ => t(cx, "discover-install"),
                 };
-                let install_btn = button("discover-technic-install", ButtonKind::Primary, Some(IconName::Download), build_label, false, cx)
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black());
+                let install_btn = button(
+                    "discover-technic-install",
+                    ButtonKind::Primary,
+                    Some(IconName::Download),
+                    build_label,
+                    false,
+                    cx,
+                )
+                .border_1()
+                .border_color(gpui_kit::transparent_black());
                 let install_el: AnyElement = if installable && !busy {
-                    activatable(install_btn, cx, move |this, _, cx| this.install(row.clone(), None, cx)).into_any_element()
+                    activatable(install_btn, cx, move |this, _, cx| this.install(row.clone(), None, cx))
+                        .into_any_element()
                 } else {
                     install_btn.opacity(0.5).cursor_default().into_any_element()
                 };
@@ -1788,7 +2003,14 @@ impl DiscoverState {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(div().flex().flex_wrap().gap(px(8.)).children(facts.into_iter().map(|f| pill(f, c.muted, c.surface2))).child(pill(kind, c.accent, c.accent_soft)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .children(facts.into_iter().map(|f| pill(f, c.muted, c.surface2)))
+                            .child(pill(kind, c.accent, c.accent_soft)),
+                    )
                     .when_some(page, |el, u| {
                         el.child(activatable(
                             div()
@@ -1828,7 +2050,10 @@ impl DiscoverState {
         };
         let Some(s) = tp.solder.as_ref() else {
             let v = tp.pack.version.clone().unwrap_or_default();
-            return div().text_color(c.muted).child(ta(cx, "discover-technic-zip-version", crate::args![("version", v)])).into_any_element();
+            return div()
+                .text_color(c.muted)
+                .child(ta(cx, "discover-technic-zip-version", crate::args![("version", v)]))
+                .into_any_element();
         };
         if s.builds.is_empty() {
             return div().text_color(c.muted).child(t(cx, "discover-versions-empty")).into_any_element();
@@ -1858,7 +2083,11 @@ impl DiscoverState {
                         .border_color(if selected { c.accent } else { gpui_kit::transparent_black() })
                         .when(selected, |d| d.bg(c.accent_soft))
                         .hover(move |s| s.bg(c.surface2))
-                        .child(icon(if selected { IconName::CircleCheck } else { IconName::Circle }, 14., if selected { c.accent } else { c.subtle }))
+                        .child(icon(
+                            if selected { IconName::CircleCheck } else { IconName::Circle },
+                            14.,
+                            if selected { c.accent } else { c.subtle },
+                        ))
                         .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(b.clone()))
                         .when(rec, |d| d.child(pill(t(cx, "discover-technic-recommended"), c.success, c.success_soft)))
                         .when(latest, |d| d.child(pill(t(cx, "discover-technic-latest"), c.warning, c.warning_soft))),
@@ -1925,7 +2154,8 @@ impl Render for DiscoverState {
                     this.search(false, cx);
                 })))
             });
-        let count: Option<SharedString> = self.total.map(|n| ta(cx, "discover-results", crate::args![("count", n as i64)]));
+        let count: Option<SharedString> =
+            self.total.map(|n| ta(cx, "discover-results", crate::args![("count", n as i64)]));
         let cf_note = (!cf).then(|| {
             div()
                 .flex()
@@ -1970,13 +2200,28 @@ impl Render for DiscoverState {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(div().flex().items_center().gap(px(16.)).child(sources).when_some(cf_note, |d, n| d.child(n)).child(div().flex_1()).child(tabs))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .child(sources)
+                            .when_some(cf_note, |d, n| d.child(n))
+                            .child(div().flex_1())
+                            .child(tabs),
+                    )
                     .child(
                         div()
                             .flex()
                             .gap(px(10.))
-                            .child(div().flex_1().child(Input::new(&self.query).prefix(icon(IconName::Search, 16., c.muted))))
-                            .when(matches!(self.platform, Platform::Modrinth | Platform::CurseForge), |d| d.child(sort)),
+                            .child(div().flex_1().child(Input::new(&self.query).prefix(icon(
+                                IconName::Search,
+                                16.,
+                                c.muted,
+                            ))))
+                            .when(matches!(self.platform, Platform::Modrinth | Platform::CurseForge), |d| {
+                                d.child(sort)
+                            }),
                     )
                     .when_some(count, |d, n| d.child(div().text_size(px(12.)).text_color(c.muted).child(n)))
                     .child(results),

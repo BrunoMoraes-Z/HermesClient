@@ -50,10 +50,10 @@ pub use crate::windows::{delete_appcontainer_profile, revoke_ledger};
 #[cfg(unix)]
 mod unix;
 
-#[cfg(windows)]
-use crate::windows as imp;
 #[cfg(unix)]
 use crate::unix as imp;
+#[cfg(windows)]
+use crate::windows as imp;
 
 /// Crate entry point.
 pub struct Sandbox;
@@ -139,7 +139,8 @@ pub struct SpawnOptions {
 impl SpawnOptions {
     /// Whether `IMAGE_LOAD_NO_LOW_LABEL` applies to a launch with `profile`.
     pub fn blocks_low_label_images(&self, profile: SandboxProfile) -> bool {
-        self.process_mitigations && self.block_low_label_images.unwrap_or_else(|| blocks_low_label_images_by_default(profile))
+        self.process_mitigations
+            && self.block_low_label_images.unwrap_or_else(|| blocks_low_label_images_by_default(profile))
     }
 
     /// Mitigation bits applied to a launch with `profile` (0 when disabled).

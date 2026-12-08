@@ -135,10 +135,13 @@ impl HermesApp {
             .into_iter()
             .enumerate()
             .map(|(i, (loader, label))| {
-                chip(("loader-chip", i), label, self.loader_filter == loader, cx).on_click(click(cx, move |this, _, cx| {
-                    this.loader_filter = loader;
-                    cx.notify();
-                }))
+                chip(("loader-chip", i), label, self.loader_filter == loader, cx).on_click(click(
+                    cx,
+                    move |this, _, cx| {
+                        this.loader_filter = loader;
+                        cx.notify();
+                    },
+                ))
             })
             .collect::<Vec<_>>();
 
@@ -205,7 +208,8 @@ impl HermesApp {
                 // Explicit flex rows instead of CSS grid: grid auto-rows grew some cards past
                 // CARD_HEIGHT. Every cell is a fixed-height, equal-width slot, and missing cells
                 // in the last row are padded with empty slots so widths stay level.
-                let (cols, height) = if self.list_view { (1, ROW_HEIGHT) } else { (usize::from(cols.max(1)), CARD_HEIGHT) };
+                let (cols, height) =
+                    if self.list_view { (1, ROW_HEIGHT) } else { (usize::from(cols.max(1)), CARD_HEIGHT) };
                 let mut grid = div().flex().flex_col().gap(px(if self.list_view { 6. } else { GRID_GAP }));
                 for chunk in members.chunks(cols) {
                     let mut row = div().flex().gap(px(GRID_GAP));
@@ -224,7 +228,13 @@ impl HermesApp {
         }
         if sections.is_empty() && loaded {
             sections.push(
-                div().py(px(60.)).flex().justify_center().text_color(c.muted).child(t(cx, "library-no-results")).into_any_element(),
+                div()
+                    .py(px(60.))
+                    .flex()
+                    .justify_center()
+                    .text_color(c.muted)
+                    .child(t(cx, "library-no-results"))
+                    .into_any_element(),
             );
         }
         if broken > 0 {
@@ -290,19 +300,37 @@ impl HermesApp {
                             .flex_1()
                             .gap(px(4.))
                             .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(t(cx, "nav-library")))
-                            .child(div().text_color(c.muted).child(if loaded { subtitle } else { t(cx, "library-loading") })),
+                            .child(div().text_color(c.muted).child(if loaded {
+                                subtitle
+                            } else {
+                                t(cx, "library-loading")
+                            })),
                     )
                     .child(
                         div()
                             .flex()
                             .gap(px(10.))
                             .child(
-                                button("library-import", ButtonKind::Secondary, Some(IconName::FolderInput), t(cx, "library-import"), false, cx)
-                                    .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                                button(
+                                    "library-import",
+                                    ButtonKind::Secondary,
+                                    Some(IconName::FolderInput),
+                                    t(cx, "library-import"),
+                                    false,
+                                    cx,
+                                )
+                                .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
                             )
                             .child(
-                                button("library-new", ButtonKind::Primary, Some(IconName::Plus), t(cx, "library-new-instance"), false, cx)
-                                    .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                                button(
+                                    "library-new",
+                                    ButtonKind::Primary,
+                                    Some(IconName::Plus),
+                                    t(cx, "library-new-instance"),
+                                    false,
+                                    cx,
+                                )
+                                .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
                             ),
                     ),
             )
@@ -311,7 +339,11 @@ impl HermesApp {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(260.)).child(Input::new(&self.library_filter).prefix(icon(IconName::ListFilter, 15., c.muted))))
+                    .child(div().w(px(260.)).child(Input::new(&self.library_filter).prefix(icon(
+                        IconName::ListFilter,
+                        15.,
+                        c.muted,
+                    ))))
                     .child(div().flex().gap(px(6.)).ml(px(4.)).children(chips))
                     .child(div().flex_1())
                     .child(select_like(t(cx, "library-group-by"), t(cx, "library-group-category")))
@@ -343,14 +375,11 @@ impl HermesApp {
             .gap(px(12.))
             .py(px(70.))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(60.))
-                    .rounded(px(14.))
-                    .bg(c.surface2)
-                    .child(icon(IconName::LibraryBig, 28., c.muted)),
+                div().flex().items_center().justify_center().size(px(60.)).rounded(px(14.)).bg(c.surface2).child(icon(
+                    IconName::LibraryBig,
+                    28.,
+                    c.muted,
+                )),
             )
             .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "library-empty-title")))
             .child(div().text_color(c.muted).child(t(cx, "library-empty-body")))
@@ -360,16 +389,37 @@ impl HermesApp {
                     .gap(px(10.))
                     .pt(px(8.))
                     .child(
-                        button("empty-create", ButtonKind::Primary, Some(IconName::Plus), t(cx, "library-new-instance"), false, cx)
-                            .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                        button(
+                            "empty-create",
+                            ButtonKind::Primary,
+                            Some(IconName::Plus),
+                            t(cx, "library-new-instance"),
+                            false,
+                            cx,
+                        )
+                        .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
                     )
                     .child(
-                        button("empty-import", ButtonKind::Secondary, Some(IconName::FolderInput), t(cx, "library-import"), false, cx)
-                            .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
+                        button(
+                            "empty-import",
+                            ButtonKind::Secondary,
+                            Some(IconName::FolderInput),
+                            t(cx, "library-import"),
+                            false,
+                            cx,
+                        )
+                        .on_click(click(cx, |this, _, cx| this.navigate(Route::NewInstance, cx))),
                     )
                     .child(
-                        button("empty-explore", ButtonKind::Ghost, Some(IconName::Compass), t(cx, "library-explore-modpacks"), false, cx)
-                            .on_click(click(cx, |this, _, cx| this.navigate(Route::Discover, cx))),
+                        button(
+                            "empty-explore",
+                            ButtonKind::Ghost,
+                            Some(IconName::Compass),
+                            t(cx, "library-explore-modpacks"),
+                            false,
+                            cx,
+                        )
+                        .on_click(click(cx, |this, _, cx| this.navigate(Route::Discover, cx))),
                     ),
             )
             .into_any_element()
@@ -510,7 +560,12 @@ impl HermesApp {
         }
     }
 
-    fn status_parts(&self, inst: &InstanceVm, status: &InstanceStatus, cx: &mut Context<Self>) -> (IconName, SharedString, gpui_kit::Hsla) {
+    fn status_parts(
+        &self,
+        inst: &InstanceVm,
+        status: &InstanceStatus,
+        cx: &mut Context<Self>,
+    ) -> (IconName, SharedString, gpui_kit::Hsla) {
         let c = colors(cx);
         match status {
             InstanceStatus::Running => (IconName::CirclePlay, t(cx, "status-running"), c.success),
@@ -592,40 +647,39 @@ impl HermesApp {
             .border_color(c.border)
             .cursor_pointer()
             .hover(move |s| s.border_color(c.border_strong))
-            .on_click(click(cx, move |this, _, cx| this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_instance_menu(&menu_id, ev, cx)))
+            .on_click(click(cx, move |this, _, cx| {
+                this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_instance_menu(&menu_id, ev, cx)),
+            )
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview { name: d.name.clone() }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .min_w_0()
-                    .child(art(&inst.art, 52., 10.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("card-name-{}", inst.id)))
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip_name.clone()).build(w, cx))
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(c.muted)
-                                    .truncate()
-                                    .child(format!("{}  •  {}", inst.loader.display_name(), inst.mc_version)),
-                            ),
-                    ),
+                div().flex().items_center().gap(px(12.)).min_w_0().child(art(&inst.art, 52., 10.)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("card-name-{}", inst.id)))
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .tooltip(move |w, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tooltip_name.clone()).build(w, cx)
+                                })
+                                .child(name),
+                        )
+                        .child(div().text_size(px(12.)).text_color(c.muted).truncate().child(format!(
+                            "{}  •  {}",
+                            inst.loader.display_name(),
+                            inst.mc_version
+                        ))),
+                ),
             )
             .child(
                 div()
@@ -674,8 +728,13 @@ impl HermesApp {
             .border_color(c.border)
             .cursor_pointer()
             .hover(move |s| s.border_color(c.border_strong))
-            .on_click(click(cx, move |this, _, cx| this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_instance_menu(&menu_id, ev, cx)))
+            .on_click(click(cx, move |this, _, cx| {
+                this.navigate(Route::Instance { id: id.clone(), tab: InstanceTab::Content }, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_instance_menu(&menu_id, ev, cx)),
+            )
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview { name: d.name.clone() }))
             .child(art(&inst.art, 36., 8.))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))

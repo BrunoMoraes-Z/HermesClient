@@ -14,9 +14,7 @@ impl Localize for SandboxEvent {
             Self::AbnormalExit { pid } => Message::new("sandbox-event-abnormal-exit").arg("pid", *pid),
             Self::MemoryLimitExceeded { pid } => Message::new("sandbox-event-memory-limit").arg("pid", *pid),
             Self::AllProcessesExited => Message::new("sandbox-event-all-exited"),
-            Self::Other { message, pid } => {
-                Message::new("sandbox-event-other").arg("code", *message).arg("pid", *pid)
-            }
+            Self::Other { message, pid } => Message::new("sandbox-event-other").arg("code", *message).arg("pid", *pid),
         }
     }
 }
@@ -38,7 +36,9 @@ impl Localize for SandboxError {
             Self::CommandLineTooLong { len } => {
                 Message::new("sandbox-error-command-line-too-long").arg("length", *len as u64)
             }
-            Self::Os { op, code, .. } => Message::new("sandbox-error-os").arg("operation", *op).arg("code", format!("0x{code:08X}")),
+            Self::Os { op, code, .. } => {
+                Message::new("sandbox-error-os").arg("operation", *op).arg("code", format!("0x{code:08X}"))
+            }
             Self::AclFailed { path, code, .. } => Message::new("sandbox-error-acl")
                 .arg("path", path.display().to_string())
                 .arg("code", format!("0x{code:08X}")),

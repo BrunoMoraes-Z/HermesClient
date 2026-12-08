@@ -15,7 +15,10 @@ use hermes_core::launch::LaunchPlan;
 use hermes_core::sandbox::{SandboxPolicy, SandboxProfile};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::{ExitStatus, GameProcess, IsolationLevel, ProcessOutput, SandboxError, SandboxEvent, SpawnOptions, SpawnReport, cmdline};
+use crate::{
+    ExitStatus, GameProcess, IsolationLevel, ProcessOutput, SandboxError, SandboxEvent, SpawnOptions, SpawnReport,
+    cmdline,
+};
 
 pub type OutputInner = std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send + Sync>>;
 

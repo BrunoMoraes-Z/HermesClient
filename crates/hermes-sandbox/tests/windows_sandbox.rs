@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use hermes_core::InstanceId;
 use hermes_core::launch::{Arg, FsGrants, LaunchPlan, LogFormat, NetworkIntent};
 use hermes_core::sandbox::{NetworkPolicy, SandboxPolicy, SandboxProfile};
-use hermes_core::InstanceId;
 use hermes_sandbox::{GameProcess, IsolationLevel, Sandbox, SandboxEvent, SpawnOptions};
 use tokio::io::AsyncReadExt;
 
@@ -115,8 +115,11 @@ async fn environment_is_only_plan_env() {
     assert_eq!(o.code, 0, "stderr: {}", o.stderr);
     assert!(o.stdout.contains("HERMES_TEST_MARKER=sandboxed"));
     let upper = o.stdout.to_uppercase();
-    eprintln!("sandboxed env:
-{}", o.stdout);
+    eprintln!(
+        "sandboxed env:
+{}",
+        o.stdout
+    );
     for leaked in ["USERNAME=", "USERDOMAIN=", "CARGO", "RUSTUP"] {
         assert!(!upper.contains(leaked), "launcher env leaked ({leaked}):\n{}", o.stdout);
     }
@@ -238,7 +241,11 @@ async fn early_exit_is_reported_as_appcontainer_failure() {
     let err = p.check_startup(Duration::from_secs(5)).await.unwrap_err();
     assert!(matches!(
         err,
-        hermes_sandbox::SandboxError::AppContainerFailed { stage: hermes_sandbox::AppContainerStage::EarlyExit, code: Some(7), .. }
+        hermes_sandbox::SandboxError::AppContainerFailed {
+            stage: hermes_sandbox::AppContainerStage::EarlyExit,
+            code: Some(7),
+            ..
+        }
     ));
 }
 
@@ -271,7 +278,8 @@ fn find_jdks() -> Vec<PathBuf> {
 fn jdk_major(java: &Path) -> u32 {
     let dir = java.parent().and_then(Path::parent).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
     let dir = dir.unwrap_or_default();
-    let digits: String = dir.trim_start_matches(|c: char| !c.is_ascii_digit()).chars().take_while(char::is_ascii_digit).collect();
+    let digits: String =
+        dir.trim_start_matches(|c: char| !c.is_ascii_digit()).chars().take_while(char::is_ascii_digit).collect();
     match digits.parse::<u32>() {
         Ok(1) => 8,
         Ok(n) => n,
@@ -372,8 +380,14 @@ async fn java_probe_inside_appcontainer() {
         let secret_s = secret.display().to_string();
         let plan = java_plan("hermes-test-probe", &java, inst.path(), &["Probe.java", &secret_s]);
         let o = run(Sandbox::spawn(&plan, &balanced(NetworkPolicy::Blocked), &SpawnOptions::default()).unwrap()).await;
-        eprintln!("{} probe -> code {}
-{}{}", java.display(), o.code, o.stdout, o.stderr);
+        eprintln!(
+            "{} probe -> code {}
+{}{}",
+            java.display(),
+            o.code,
+            o.stdout,
+            o.stderr
+        );
         assert!(o.stdout.contains("READ_SECRET=denied"));
         assert!(o.stdout.contains("WRITE_INSTANCE=ok"));
         if jdk_major(&java) >= 24 {
@@ -399,8 +413,11 @@ async fn java_network_allow_all_connects() {
     std::fs::write(inst.path().join("Probe.java"), PROBE).unwrap();
     let plan = java_plan("hermes-test-net", &java, inst.path(), &["Probe.java", "C:\nonexistent"]);
     let o = run(Sandbox::spawn(&plan, &balanced(NetworkPolicy::AllowAll), &SpawnOptions::default()).unwrap()).await;
-    eprintln!("code {}
-{}{}", o.code, o.stdout, o.stderr);
+    eprintln!(
+        "code {}
+{}{}",
+        o.code, o.stdout, o.stderr
+    );
     assert!(o.stdout.contains("NET=connected"));
 }
 
