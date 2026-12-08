@@ -18,6 +18,7 @@ pub mod playtime;
 pub mod repo;
 pub mod scanner;
 pub mod servers;
+pub mod worlds;
 
 pub use error::{InstanceError, Result};
 pub use fsutil::Trash;
@@ -27,6 +28,7 @@ pub use options::{OptionsFile, PendingOptions};
 pub use playtime::PlaytimeTracker;
 pub use repo::{DuplicateOptions, Group, Groups, InstanceRepo, ListedInstance, LoadedInstance, NewInstance};
 pub use servers::{ServerEntry, ServerList, TexturePolicy};
+pub use worlds::{BackupInfo, DataPack, GameMode, WorldInfo};
 
 /// Fluent resources shipped by this crate, for `hermes-app` to load.
 pub const FLUENT_EN_US: &str = include_str!("../locales/en-US/hermes-instance.ftl");

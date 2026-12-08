@@ -1,5 +1,7 @@
-//! Own NBT reader/writer (big-endian, uncompressed), written from the public format
-//! specification. Compounds keep insertion order and unknown tags.
+//! Own NBT reader/writer (big-endian), written from the public format specification.
+//! Compounds keep insertion order and unknown tags. [`read`]/[`write`] handle raw NBT
+//! (`servers.dat`); [`read_gzip`]/[`write_gzip`]/[`read_auto`] handle the GZIP-compressed files
+//! (`level.dat`), with a bound on the decompressed size.
 
 use crate::error::{InstanceError, Result};
 
@@ -85,6 +87,39 @@ impl Compound {
             _ => None,
         }
     }
+    /// Integer value of any integral tag (Byte/Short/Int/Long).
+    pub fn get_i64(&self, key: &str) -> Option<i64> {
+        match self.get(key)? {
+            Tag::Byte(v) => Some(i64::from(*v)),
+            Tag::Short(v) => Some(i64::from(*v)),
+            Tag::Int(v) => Some(i64::from(*v)),
+            Tag::Long(v) => Some(*v),
+            _ => None,
+        }
+    }
+    pub fn get_compound(&self, key: &str) -> Option<&Compound> {
+        match self.get(key)? {
+            Tag::Compound(c) => Some(c),
+            _ => None,
+        }
+    }
+    pub fn get_compound_mut(&mut self, key: &str) -> Option<&mut Compound> {
+        match self.get_mut(key)? {
+            Tag::Compound(c) => Some(c),
+            _ => None,
+        }
+    }
+    /// String items of a list tag (`None` when missing or not a list).
+    pub fn get_string_list(&self, key: &str) -> Option<Vec<String>> {
+        match self.get(key)? {
+            Tag::List(l) => Some(l.items.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect()),
+            _ => None,
+        }
+    }
+    /// Replaces (or adds) a list of strings.
+    pub fn set_string_list(&mut self, key: &str, items: Vec<String>) {
+        self.insert(key, Tag::List(List { elem_type: 8, items: items.into_iter().map(Tag::String).collect() }));
+    }
 }
 
 /// Named root (the name is usually empty).
@@ -111,6 +146,42 @@ pub fn write(root: &NbtRoot) -> Result<Vec<u8>> {
     write_string(&mut out, &root.name)?;
     write_compound(&mut out, &root.compound)?;
     Ok(out)
+}
+
+/// Upper bound of a decompressed NBT file (`level.dat` is a few KiB; this stops gzip bombs).
+pub const MAX_DECOMPRESSED: u64 = 32 * 1024 * 1024;
+
+/// `true` when `bytes` start with the GZIP magic.
+pub fn is_gzip(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1f, 0x8b])
+}
+
+/// Reads GZIP-compressed NBT (`level.dat`), refusing more than [`MAX_DECOMPRESSED`] bytes.
+pub fn read_gzip(bytes: &[u8]) -> Result<NbtRoot> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(MAX_DECOMPRESSED + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| nbt_err(format!("gzip: {e}")))?;
+    if out.len() as u64 > MAX_DECOMPRESSED {
+        return Err(InstanceError::LimitExceeded(format!("decompressed NBT larger than {MAX_DECOMPRESSED} bytes")));
+    }
+    read(&out)
+}
+
+/// Reads NBT that may or may not be GZIP-compressed.
+pub fn read_auto(bytes: &[u8]) -> Result<NbtRoot> {
+    if is_gzip(bytes) { read_gzip(bytes) } else { read(bytes) }
+}
+
+/// Writes GZIP-compressed NBT (the format of `level.dat`).
+pub fn write_gzip(root: &NbtRoot) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let raw = write(root)?;
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(&raw).map_err(|e| nbt_err(format!("gzip: {e}")))?;
+    enc.finish().map_err(|e| nbt_err(format!("gzip: {e}")))
 }
 
 fn nbt_err(msg: impl Into<String>) -> InstanceError {
@@ -359,6 +430,21 @@ mod tests {
         let bytes = write(&root).unwrap();
         assert_eq!(read(&bytes).unwrap(), root);
         assert_eq!(write(&read(&bytes).unwrap()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn gzip_roundtrip_and_auto_detection() {
+        let mut c = Compound::new();
+        c.insert("LevelName", Tag::String("World".into()));
+        c.set_string_list("Enabled", vec!["vanilla".into(), "file/a.zip".into()]);
+        let root = NbtRoot { name: String::new(), compound: c };
+        let gz = write_gzip(&root).unwrap();
+        assert!(is_gzip(&gz));
+        assert_eq!(read_gzip(&gz).unwrap(), root);
+        assert_eq!(read_auto(&gz).unwrap(), root);
+        assert_eq!(read_auto(&write(&root).unwrap()).unwrap(), root);
+        assert_eq!(read_auto(&gz).unwrap().compound.get_string_list("Enabled").unwrap().len(), 2);
+        assert!(read_gzip(&[0x1f, 0x8b, b'x', b'y']).is_err());
     }
 
     #[test]

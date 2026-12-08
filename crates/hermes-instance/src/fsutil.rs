@@ -50,6 +50,20 @@ impl Trash {
         move_path(path, &dest)?;
         Ok(dest)
     }
+
+    /// Undo of [`Trash::put`]: moves `trashed` back to `original`. Refuses to overwrite.
+    pub fn restore(&self, trashed: &Path, original: &Path) -> Result<()> {
+        if !trashed.starts_with(&self.root) {
+            return Err(crate::InstanceError::InvalidPath(trashed.display().to_string()));
+        }
+        if original.exists() {
+            return Err(crate::InstanceError::InvalidPath(format!("{} already exists", original.display())));
+        }
+        if let Some(p) = original.parent() {
+            std::fs::create_dir_all(p).map_err(io_err(p))?;
+        }
+        move_path(trashed, original)
+    }
 }
 
 /// `rename`, falling back to copy + delete when source and destination are on different volumes.
@@ -174,5 +188,8 @@ mod tests {
         std::fs::write(&f, b"2").unwrap();
         let dest2 = t.put(&f).unwrap();
         assert_ne!(dest, dest2);
+        t.restore(&dest2, &f).unwrap();
+        assert!(f.exists() && !dest2.exists());
+        assert!(t.restore(&dest, &f).is_err(), "never overwrites");
     }
 }
