@@ -120,7 +120,12 @@ impl HermesApp {
                 match kind {
                     Caption::Minimize => window.minimize_window(),
                     Caption::MaximizeOrRestore => toggle_maximize(window),
-                    Caption::Close => window.remove_window(),
+                    // Same rules as Alt+F4: may hide to the tray instead (`crate::lifecycle`).
+                    Caption::Close => {
+                        if crate::lifecycle::on_close_requested(window, cx) {
+                            window.remove_window();
+                        }
+                    }
                 }
             })
             // No explicit color: the icon inherits the (hovered) text color.
