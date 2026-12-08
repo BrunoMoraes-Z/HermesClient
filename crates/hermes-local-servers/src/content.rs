@@ -469,6 +469,9 @@ pub fn read_mod_dependencies(jar: &Path) -> Result<Vec<String>> {
             out.push(c);
         }
     }
+    // Deterministic order: JSON object key order depends on serde_json's `preserve_order`
+    // feature, which feature unification may turn on in some builds.
+    out.sort();
     Ok(out)
 }
 
