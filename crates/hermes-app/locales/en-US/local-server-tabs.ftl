@@ -419,3 +419,56 @@ local-files-days-ago = { $count ->
    *[other] { $count } days ago
 }
 local-files-error = The file operation failed: { $error }
+
+## Plugin/mod dependencies (confirmation before installing, missing dependencies)
+local-deps-title = Install { $name }
+local-deps-title-missing = Install missing dependencies
+local-deps-summary = { $count ->
+    [0] { $name }
+    [one] { $name } + 1 dependency: { $list }
+   *[other] { $name } + { $count } dependencies: { $list }
+}
+local-deps-summary-missing = { $count ->
+    [0] Nothing can be installed automatically
+    [one] 1 dependency: { $list }
+   *[other] { $count } dependencies: { $list }
+}
+local-deps-section-install = Will be installed
+local-deps-section-optional = Optional dependencies
+local-deps-section-warnings = Needs your attention
+local-deps-role-target = Selected
+local-deps-role-dependency = Dependency
+local-deps-role-optional = Optional
+local-deps-optional-hint = Off by default. Ticked ones are installed with their own dependencies.
+local-deps-warn-unavailable = { $name } is required, but has no version for { $target }.
+local-deps-warn-incompatible = { $name } is installed and declared incompatible.
+local-deps-warn-external = { $name } is required and hosted on an external site: download it from its page.
+local-deps-warn-external-optional = { $name } (optional) is hosted on an external site.
+local-deps-warn-not-found = { $name } was not found on Modrinth, Hangar or CurseForge.
+local-deps-warn-manual = { $name } can only be downloaded from its page (the author disabled third-party downloads).
+local-deps-warn-truncated = Too many dependencies: the list stopped at { $count } files.
+local-deps-open-page = Open page
+local-deps-install = { $count ->
+    [one] Install 1 file
+   *[other] Install { $count } files
+}
+local-deps-hint = Hash-verified downloads into { $dest }. While the server runs they are applied on the next restart.
+local-deps-toast-installed = { $count ->
+    [0] Installed { $name }.
+    [one] Installed { $name } + 1 dependency: { $list }.
+   *[other] Installed { $name } + { $count } dependencies: { $list }.
+}
+local-deps-toast-missing = { $count ->
+    [one] Installed 1 missing dependency: { $list }.
+   *[other] Installed { $count } missing dependencies: { $list }.
+}
+local-deps-toast-manual = Download by hand: { $list }. The pages opened in the browser.
+local-deps-missing-title = { $count ->
+    [one] 1 required dependency is missing
+   *[other] { $count } required dependencies are missing
+}
+local-deps-missing-needed = { $name } (needed by { $by })
+local-deps-missing-install = Install missing dependencies
+local-deps-job-resolve = Checking the dependencies of { $name }
+local-deps-job-missing = Looking for missing dependencies
+local-deps-checking = Checking…

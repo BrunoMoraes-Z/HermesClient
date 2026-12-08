@@ -407,6 +407,12 @@ pub struct PluginsState {
     pub side_filter: SideFilter,
     pub side_open: bool,
     pub search: Option<Entity<SearchState>>,
+    /// Install confirmation with dependencies ([`super::deps`]).
+    pub deps: Option<super::deps::DepConfirm>,
+    /// Required dependencies of the installed jars that nothing installed provides.
+    pub missing: Vec<content::MissingDependency>,
+    /// "Install missing dependencies" is looking them up.
+    pub deps_busy: bool,
     was_running: bool,
     _subs: Vec<Subscription>,
     tasks: Vec<Task<()>>,
@@ -438,6 +444,9 @@ impl PluginsState {
             side_filter: SideFilter::All,
             side_open: false,
             search: None,
+            deps: None,
+            missing: Vec::new(),
+            deps_busy: false,
             was_running: false,
             _subs: subs,
             tasks: Vec::new(),
@@ -471,6 +480,8 @@ impl PluginsState {
         self.updates.clear();
         self.auto_disabled.clear();
         self.search = None;
+        self.deps = None;
+        self.missing.clear();
         let ph = t(
             cx,
             if self.folder == ContentFolder::Plugins {
@@ -481,8 +492,17 @@ impl PluginsState {
         );
         self.filter.update(cx, |i, cx| i.set_placeholder(ph, window, cx));
         self.reload(server, cx);
-        if std::env::var("HERMES_MOCK_LOCAL_CONTENT").is_ok_and(|v| v == "search") {
+        let mock_env = std::env::var("HERMES_MOCK_LOCAL_CONTENT").unwrap_or_default();
+        if mock_env == "search" || mock_env == "deps" {
             self.view = View::Search;
+        }
+        if server.mock(cx) && self.folder == ContentFolder::Plugins {
+            let label = format!("{} {}", self.kind.display_name(), self.game);
+            match mock_env.as_str() {
+                "deps" => self.deps = Some(super::deps::mock_confirm(Some("EconomyShopGUI"), &label)),
+                "deps-missing" => self.deps = Some(super::deps::mock_confirm(None, &label)),
+                _ => {}
+            }
         }
     }
 
@@ -495,9 +515,12 @@ impl PluginsState {
             if self.updates.is_empty() {
                 self.updates = mock_updates(self.folder);
             }
+            let mock_env = std::env::var("HERMES_MOCK_LOCAL_CONTENT").unwrap_or_default();
             if self.folder == ContentFolder::Mods {
                 self.auto_disabled = vec!["Sodium".into()];
-            } else if std::env::var("HERMES_MOCK_LOCAL_CONTENT").is_ok() && self.staged.is_empty() {
+            } else if mock_env.starts_with("missing") || mock_env == "deps-missing" {
+                self.missing = super::deps::mock_missing();
+            } else if !mock_env.is_empty() && !mock_env.starts_with("deps") && self.staged.is_empty() {
                 self.staged.set_enabled("CoreProtect-22.4.jar", true, false);
             }
             cx.notify();
@@ -539,6 +562,8 @@ impl PluginsState {
                 s.loaded = true;
                 match r {
                     Ok(Ok((jars, index, disabled))) => {
+                        let listed: Vec<ContentJar> = jars.iter().map(|j| j.jar.clone()).collect();
+                        s.missing = content::missing_dependencies(&listed);
                         s.jars = jars;
                         s.index = index;
                         if !disabled.is_empty() {
@@ -588,7 +613,7 @@ impl PluginsState {
     }
 
     /// Runs a change now (stopped) or stages it (running).
-    fn change(&mut self, server: &LocalServerHandle, op: ContentOp, cx: &mut Context<Self>) {
+    pub(super) fn change(&mut self, server: &LocalServerHandle, op: ContentOp, cx: &mut Context<Self>) {
         let running = server.is_running(cx) || server.mock(cx);
         match &op {
             ContentOp::SetEnabled { file, enabled } => {
@@ -691,6 +716,7 @@ fn mock_jars(folder: ContentFolder) -> (Vec<JarVm>, SourceIndex) {
                     }),
                     mods: Vec::new(),
                     damaged,
+                    mod_depends: Vec::new(),
                 },
                 side: None,
             }
@@ -752,6 +778,7 @@ fn mock_jars(folder: ContentFolder) -> (Vec<JarVm>, SourceIndex) {
                     icon: None,
                 }],
                 damaged: false,
+                mod_depends: Vec::new(),
             },
             side: Some(side),
         };
@@ -815,6 +842,9 @@ fn mock_updates(folder: ContentFolder) -> HashMap<String, ContentVersion> {
                 sha1: None,
                 required: Vec::new(),
                 manual_download: false,
+                dependencies: Vec::new(),
+                project_title: None,
+                project_slug: None,
             },
         )
     };
@@ -1060,6 +1090,28 @@ fn install(search: &Entity<SearchState>, hit: ContentHit, cx: &mut App) {
         (s.server.clone(), s.ty, s.target.clone())
     };
     let key = format!("{:?}:{}", hit.source, hit.id);
+    // Plugins/mods: resolve the dependencies first, confirm, then install the whole plan.
+    if let Target::Folder(st) = &target {
+        if !server.mock(cx) {
+            search.update(cx, |s, cx| {
+                s.installing.insert(key.clone());
+                cx.notify();
+            });
+            let s3 = search.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(120)).await;
+                cx.update(|cx| {
+                    s3.update(cx, |s, cx| {
+                        s.installing.remove(&key);
+                        cx.notify();
+                    })
+                });
+            })
+            .detach();
+        }
+        super::deps::start_install(st, &server, hit, cx);
+        return;
+    }
     if server.mock(cx) {
         search.update(cx, |s, cx| {
             s.installed.insert(hit.id.clone());
@@ -1300,7 +1352,7 @@ pub fn render_datapack_search(
 // ---------------------------------------------------------------------------
 // Rendering
 
-fn source_label(s: Source) -> &'static str {
+pub(super) fn source_label(s: Source) -> &'static str {
     match s {
         Source::Modrinth => "Modrinth",
         Source::Hangar => "Hangar",
@@ -1316,7 +1368,7 @@ fn source_color(s: Source, c: &Palette) -> Hsla {
     }
 }
 
-fn source_cell(s: Option<Source>, cx: &App) -> AnyElement {
+pub(super) fn source_cell(s: Option<Source>, cx: &App) -> AnyElement {
     let c = colors(cx);
     let (label, color): (SharedString, Hsla) = match s {
         Some(s) => (source_label(s).into(), source_color(s, &c)),
@@ -1477,8 +1529,10 @@ pub fn render(
             None => div().into_any_element(),
         },
     };
+    let dialog = super::deps::render_dialog(&st, server, cx);
     div()
         .id("local-content")
+        .relative()
         .flex()
         .flex_col()
         .flex_1()
@@ -1500,6 +1554,7 @@ pub fn render(
                 })),
         )
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+        .when_some(dialog, |d, dlg| d.child(dlg))
         .text_color(c.text)
         .into_any_element()
 }
@@ -1771,6 +1826,7 @@ fn installed(
     let running = server.is_running(cx) || server.mock(cx);
 
     let mut out: Vec<AnyElement> = Vec::new();
+    out.extend(super::deps::missing_banner(st, server, cx));
     if !staged.is_empty() {
         let (srv, st2) = (server.clone(), st.clone());
         let names = staged.names();
@@ -2507,6 +2563,7 @@ mod tests {
             }),
             mods: Vec::new(),
             damaged: false,
+            mod_depends: Vec::new(),
         }
     }
 

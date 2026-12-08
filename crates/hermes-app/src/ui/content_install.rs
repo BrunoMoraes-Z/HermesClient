@@ -3,7 +3,7 @@
 //! downloads every file hash-verified into `gameDir/<folder>/` and records it in `hermes.lock`.
 //! Also the modpack import flow (`.mrpack` / CurseForge zip → [`PackPlan`] → new instance).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,14 +13,14 @@ use hermes_net::{DownloadSpec, Downloader, HttpClient};
 use hermes_platforms::curseforge::CurseForgeClient;
 use hermes_platforms::modrinth::ModrinthClient;
 use hermes_platforms::{
-    DependencyKind, ManualDownload, Platform, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter,
+    ManualDownload, Platform, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::services::manual::PendingFile;
 
 /// Hard cap on the dependency walk (a malicious or broken graph must not loop forever).
-pub const MAX_DEPENDENCIES: usize = 64;
+pub use hermes_core::deps::MAX_DEPENDENCIES;
 
 /// What the content is installed into.
 #[derive(Debug, Clone)]
@@ -193,61 +193,25 @@ impl InstalledContent {
 }
 
 /// The versions to download (the picked project first, then its required dependencies) plus what
-/// the dependency walk found, for the job detail and the end-of-install toast.
-#[derive(Debug, Clone, Default)]
-pub struct InstallPlan {
-    pub versions: Vec<ProjectVersion>,
-    /// Project id → title (best effort; ids are shown when the lookup failed).
-    pub titles: HashMap<String, String>,
-    /// Required dependencies already in the instance (project ids), not downloaded again.
-    pub already_installed: Vec<String>,
-    /// Required dependencies with no version for this game version + loader, or gone from the
-    /// platform (project ids, or version ids when the dependency named only a version).
-    pub unavailable: Vec<String>,
-    /// Installed projects the new content declares incompatible.
-    pub incompatible: Vec<String>,
-    /// Optional dependencies that are not installed (suggestions; never downloaded).
-    pub optional: Vec<String>,
-    /// The walk stopped at [`MAX_DEPENDENCIES`].
-    pub truncated: bool,
-}
-
-impl InstallPlan {
-    /// Dependencies that will be downloaded with the picked project.
-    pub fn dependencies(&self) -> &[ProjectVersion] {
-        self.versions.get(1..).unwrap_or(&[])
-    }
-
-    /// Display name of a project id from the plan.
-    pub fn title(&self, project_id: &str) -> String {
-        self.titles.get(project_id).cloned().unwrap_or_else(|| project_id.to_owned())
-    }
-
-    /// Titles of the dependencies that will be downloaded, in install order.
-    pub fn dependency_titles(&self) -> Vec<String> {
-        self.dependencies().iter().map(|v| self.title(&v.project_id)).collect()
-    }
-
-    fn ids_to_name(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self
-            .versions
-            .iter()
-            .map(|v| v.project_id.clone())
-            .chain(self.unavailable.iter().cloned())
-            .chain(self.incompatible.iter().cloned())
-            .chain(self.optional.iter().cloned())
-            .collect();
-        ids.sort();
-        ids.dedup();
-        ids
-    }
-}
+/// the dependency walk found, for the job detail and the end-of-install toast. The walk itself is
+/// [`hermes_core::deps::resolve`], shared with local servers.
+pub type InstallPlan = hermes_core::deps::DepPlan<ProjectVersion>;
 
 /// A dependency to resolve: a project (newest compatible version) or a pinned version.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DepRef {
-    pub project: Option<String>,
-    pub version: Option<String>,
+pub use hermes_core::deps::DepRef;
+
+impl hermes_core::deps::InstalledSet<ProjectVersion> for InstalledContent {
+    fn has_project(&self, project_id: &str) -> bool {
+        self.modrinth.contains(project_id) || self.curseforge.contains(project_id)
+    }
+
+    fn has_version(&self, v: &ProjectVersion) -> bool {
+        self.has(v)
+    }
+
+    fn conflicts(&self, v: &ProjectVersion, project_id: &str) -> bool {
+        self.projects(v.platform).contains(project_id)
+    }
 }
 
 /// Where the dependency walk gets versions and titles from (Modrinth or CurseForge).
@@ -328,104 +292,68 @@ impl ResolveSpec {
     }
 }
 
+/// [`DependencySource`] + [`ResolveSpec`] as a [`hermes_core::deps::DepSource`]: filters the
+/// candidates and picks the best channel.
+struct SpecSource<'a, S> {
+    source: &'a S,
+    spec: &'a ResolveSpec,
+}
+
+impl<S: DependencySource> hermes_core::deps::DepSource for SpecSource<'_, S> {
+    type Version = ProjectVersion;
+    type Error = PlatformError;
+
+    async fn fetch(&self, dep: &DepRef) -> Result<Option<ProjectVersion>, PlatformError> {
+        let candidates = self.source.fetch(dep, &self.spec.filter).await?;
+        let usable: Vec<ProjectVersion> = candidates.into_iter().filter(|v| self.spec.accepts(v)).collect();
+        Ok(pick_version(&usable).cloned())
+    }
+
+    fn is_not_found(e: &PlatformError) -> bool {
+        e.is_not_found()
+    }
+
+    async fn titles(&self, ids: &[String]) -> HashMap<String, String> {
+        match self.source.titles(ids).await {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!("could not look up project titles: {e}");
+                HashMap::new()
+            }
+        }
+    }
+}
+
 /// Resolves the picked project plus (when `spec` walks them) every transitive `required`
 /// dependency (Modrinth `dependency_type: required`, CurseForge `relationType 3`) for the
-/// instance's game version and loader. Breadth-first with a visited set (cycles and diamonds resolve once); dependencies
-/// already installed (same project id, or the same file by SHA-1) are skipped. A dependency with
-/// no compatible version does not fail the install: it is reported in
-/// [`InstallPlan::unavailable`]. Optional dependencies are only listed; `embedded`/`include`
-/// ones are ignored; installed projects declared `incompatible` are reported.
+/// instance's game version and loader, through the shared walk [`hermes_core::deps::resolve`]:
+/// breadth-first with a visited set (cycles and diamonds resolve once); dependencies already
+/// installed (same project id, or the same file by SHA-1) are skipped. A dependency with no
+/// compatible version does not fail the install: it is reported in [`InstallPlan::unavailable`].
+/// Optional dependencies are only listed; `embedded`/`include` ones are ignored; installed
+/// projects declared `incompatible` are reported.
 pub async fn resolve_plan<S: DependencySource>(
     source: &S,
     project_id: &str,
     spec: &ResolveSpec,
     installed: &InstalledContent,
 ) -> Result<InstallPlan, InstallError> {
-    let filter = &spec.filter;
-    let walk_deps = spec.walk_dependencies;
-    let mut plan = InstallPlan::default();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut optional: Vec<String> = Vec::new();
-    let mut queue: VecDeque<DepRef> = VecDeque::new();
-    queue.push_back(DepRef { project: Some(project_id.to_owned()), version: None });
-    let mut root = true;
-    while let Some(dep) = queue.pop_front() {
-        if plan.versions.len() >= MAX_DEPENDENCIES {
-            plan.truncated = true;
-            tracing::warn!(project = %project_id, "dependency walk stopped at {MAX_DEPENDENCIES} files");
-            break;
+    use hermes_core::deps::{ResolveError, WalkSpec};
+    let adapter = SpecSource { source, spec };
+    let walk = WalkSpec { walk_dependencies: spec.walk_dependencies, first_is_target: true };
+    match hermes_core::deps::resolve(&adapter, &[DepRef::project(project_id)], walk, installed).await {
+        Ok(plan) => {
+            if plan.truncated {
+                tracing::warn!(project = %project_id, "dependency walk stopped at {MAX_DEPENDENCIES} files");
+            }
+            for id in &plan.unavailable {
+                tracing::warn!(project = %id, "required dependency has no compatible version; skipped");
+            }
+            Ok(plan)
         }
-        if !root && let Some(p) = &dep.project {
-            if seen.contains(p) {
-                continue;
-            }
-            if installed.modrinth.contains(p) || installed.curseforge.contains(p) {
-                seen.insert(p.clone());
-                plan.already_installed.push(p.clone());
-                continue;
-            }
-        }
-        let fetched = match source.fetch(&dep, filter).await {
-            Ok(candidates) => {
-                let usable: Vec<ProjectVersion> = candidates.into_iter().filter(|v| spec.accepts(v)).collect();
-                pick_version(&usable).cloned()
-            }
-            Err(e) if !root && e.is_not_found() => None,
-            Err(e) => return Err(e.into()),
-        };
-        let Some(version) = fetched else {
-            if root {
-                return Err(InstallError::NoCompatibleVersion(project_id.to_owned()));
-            }
-            let id = dep.project.clone().or(dep.version.clone()).unwrap_or_default();
-            tracing::warn!(project = %id, "required dependency has no compatible version; skipped");
-            if let Some(p) = &dep.project {
-                seen.insert(p.clone());
-            }
-            plan.unavailable.push(id);
-            continue;
-        };
-        // A pinned version can lead to a project met through another path.
-        if !seen.insert(version.project_id.clone()) && !root {
-            continue;
-        }
-        if !root && installed.has(&version) {
-            plan.already_installed.push(version.project_id.clone());
-            continue;
-        }
-        root = false;
-        for d in &version.dependencies {
-            match d.kind {
-                DependencyKind::Required if walk_deps && (d.project_id.is_some() || d.version_id.is_some()) => {
-                    queue.push_back(DepRef { project: d.project_id.clone(), version: d.version_id.clone() });
-                }
-                DependencyKind::Optional => optional.extend(d.project_id.clone()),
-                DependencyKind::Incompatible => {
-                    if let Some(p) = &d.project_id
-                        && installed.projects(version.platform).contains(p)
-                        && !plan.incompatible.contains(p)
-                    {
-                        plan.incompatible.push(p.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        plan.versions.push(version);
+        Err(ResolveError::NoCompatibleVersion(_)) => Err(InstallError::NoCompatibleVersion(project_id.to_owned())),
+        Err(ResolveError::Source(e)) => Err(e.into()),
     }
-    for p in optional {
-        let installed_or_planned =
-            seen.contains(&p) || installed.modrinth.contains(&p) || installed.curseforge.contains(&p);
-        if !installed_or_planned && !plan.optional.contains(&p) {
-            plan.optional.push(p);
-        }
-    }
-    let ids = plan.ids_to_name();
-    match source.titles(&ids).await {
-        Ok(titles) => plan.titles = titles,
-        Err(e) => tracing::warn!("could not look up project titles: {e}"),
-    }
-    Ok(plan)
 }
 
 async fn scan_installed(target: &InstallTarget) -> InstalledContent {

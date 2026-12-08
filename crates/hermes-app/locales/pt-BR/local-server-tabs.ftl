@@ -419,3 +419,56 @@ local-files-days-ago = { $count ->
    *[other] há { $count } dias
 }
 local-files-error = A operação de arquivo falhou: { $error }
+
+## Dependências de plugins/mods (confirmação antes de instalar, dependências faltando)
+local-deps-title = Instalar { $name }
+local-deps-title-missing = Instalar dependências faltando
+local-deps-summary = { $count ->
+    [0] { $name }
+    [one] { $name } + 1 dependência: { $list }
+   *[other] { $name } + { $count } dependências: { $list }
+}
+local-deps-summary-missing = { $count ->
+    [0] Nada pode ser instalado automaticamente
+    [one] 1 dependência: { $list }
+   *[other] { $count } dependências: { $list }
+}
+local-deps-section-install = Será instalado
+local-deps-section-optional = Dependências opcionais
+local-deps-section-warnings = Precisa da sua atenção
+local-deps-role-target = Selecionado
+local-deps-role-dependency = Dependência
+local-deps-role-optional = Opcional
+local-deps-optional-hint = Desmarcadas por padrão. As marcadas são instaladas com as dependências delas.
+local-deps-warn-unavailable = { $name } é obrigatória, mas não tem versão para { $target }.
+local-deps-warn-incompatible = { $name } está instalado e foi declarado incompatível.
+local-deps-warn-external = { $name } é obrigatória e fica em um site externo: baixe pela página dela.
+local-deps-warn-external-optional = { $name } (opcional) fica em um site externo.
+local-deps-warn-not-found = { $name } não foi encontrada no Modrinth, Hangar nem CurseForge.
+local-deps-warn-manual = { $name } só pode ser baixada pela página dela (o autor desativou downloads por terceiros).
+local-deps-warn-truncated = Dependências demais: a lista parou em { $count } arquivos.
+local-deps-open-page = Abrir página
+local-deps-install = { $count ->
+    [one] Instalar 1 arquivo
+   *[other] Instalar { $count } arquivos
+}
+local-deps-hint = Downloads verificados por hash em { $dest }. Com o servidor rodando, entram no próximo reinício.
+local-deps-toast-installed = { $count ->
+    [0] { $name } instalado.
+    [one] { $name } + 1 dependência instalados: { $list }.
+   *[other] { $name } + { $count } dependências instalados: { $list }.
+}
+local-deps-toast-missing = { $count ->
+    [one] 1 dependência faltando instalada: { $list }.
+   *[other] { $count } dependências faltando instaladas: { $list }.
+}
+local-deps-toast-manual = Baixe manualmente: { $list }. As páginas abriram no navegador.
+local-deps-missing-title = { $count ->
+    [one] Falta 1 dependência obrigatória
+   *[other] Faltam { $count } dependências obrigatórias
+}
+local-deps-missing-needed = { $name } (exigida por { $by })
+local-deps-missing-install = Instalar dependências faltando
+local-deps-job-resolve = Verificando as dependências de { $name }
+local-deps-job-missing = Procurando dependências faltando
+local-deps-checking = Verificando…

@@ -32,6 +32,7 @@ use crate::ui::server_hub::{Dialog, HubRoute, HubUi};
 
 pub mod console;
 pub mod create;
+pub mod deps;
 pub mod files;
 pub mod home;
 pub mod icon;
