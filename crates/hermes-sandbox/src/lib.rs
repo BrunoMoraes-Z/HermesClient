@@ -58,6 +58,11 @@ use crate::windows as imp;
 /// Crate entry point.
 pub struct Sandbox;
 
+/// Whether [`NetworkPolicy::ServerList`] can be enforced on this platform. Until the WFP helper
+/// (phase F4) exists it cannot, and [`Sandbox::spawn`] refuses it; launchers should fall back to
+/// [`NetworkPolicy::Blocked`] (stricter, never looser) and tell the user.
+pub const SERVER_LIST_SUPPORTED: bool = false;
+
 impl Sandbox {
     /// Launches `plan` confined according to `policy`.
     ///

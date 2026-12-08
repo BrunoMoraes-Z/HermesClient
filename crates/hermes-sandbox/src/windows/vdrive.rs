@@ -346,8 +346,11 @@ fn define(letter: char, host_root: &Path) -> Result<(), SandboxError> {
 }
 
 fn remove(letter: char, nt_target: &str) -> Result<(), SandboxError> {
+    // An adopted mapping may spell the same folder differently (8.3 short names, a junction):
+    // remove the definition exactly as it is registered.
+    let registered = query(letter).filter(|t| same_target(t, nt_target));
     let name = wide(format!("{letter}:"))?;
-    let target = wide(nt_target)?;
+    let target = wide(registered.as_deref().unwrap_or(nt_target))?;
     // SAFETY: NUL-terminated strings; removes only the exact definition we created.
     unsafe {
         DefineDosDeviceW(
@@ -359,8 +362,22 @@ fn remove(letter: char, nt_target: &str) -> Result<(), SandboxError> {
     .map_err(|e| os_err("DefineDosDeviceW(remove)", e))
 }
 
+/// Whether two DOS device targets (`\??\C:\...`) name the same folder. Compared as text first;
+/// otherwise both are canonicalized, because a mapping made by another tool (or another
+/// process) may spell the folder with 8.3 short names (`C:\Users\RUNNER~1\...`).
 fn same_target(a: &str, b: &str) -> bool {
-    a.trim_end_matches('\\').to_lowercase() == b.trim_end_matches('\\').to_lowercase()
+    let norm = |s: &str| s.trim_end_matches('\\').to_lowercase();
+    if norm(a) == norm(b) {
+        return true;
+    }
+    let canon = |s: &str| {
+        let path = s.strip_prefix(r"\??\").unwrap_or(s);
+        std::fs::canonicalize(path).ok().map(|p| p.to_string_lossy().trim_end_matches('\\').to_lowercase())
+    };
+    match (canon(a), canon(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
 }
 
 /// Maps `host` (already canonical) to a drive letter. Reuses an existing

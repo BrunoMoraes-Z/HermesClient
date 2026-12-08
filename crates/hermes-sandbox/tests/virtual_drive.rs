@@ -386,3 +386,32 @@ fn paths_through_another_spelling_of_the_root_are_mapped() {
     drop(drive);
     std::fs::remove_dir(&junction).unwrap();
 }
+
+/// A stale mapping whose target spells the root differently (a junction here; 8.3 short names
+/// on CI) is still recognized as the same root: adopted by `acquire`, removed by `cleanup_stale`.
+#[test]
+fn stale_mapping_with_another_spelling_is_adopted() {
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let alias = base.path().join("alias");
+    let st = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&alias)
+        .arg(&real)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success(), "mklink /J failed");
+    // Not M..=W: `stale_mapping_is_adopted_or_cleaned` runs in parallel and picks from there.
+    let free = ('H'..='L').rev().find(|c| !drive_exists(*c)).expect("free letter");
+    subst(free, &alias);
+    let g = VirtualDrive::acquire(&real).unwrap();
+    assert_eq!(g.letter(), Some(free));
+    drop(g);
+    assert!(!drive_exists(free));
+    subst(free, &alias);
+    assert_eq!(VirtualDrive::cleanup_stale(&real).unwrap(), vec![free]);
+    assert!(!drive_exists(free));
+    std::fs::remove_dir(&alias).unwrap();
+}
