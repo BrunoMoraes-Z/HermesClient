@@ -9,12 +9,15 @@
 //! - [`connections`]: saved connections ([`ConnectionStore`]) with secrets kept in the
 //!   encrypted vault.
 //! - [`text`]: `§` codes / ANSI escapes → styled spans ([`StyledText`]).
+//! - [`log_line`]: console lines without terminal noise, with the server's time/level prefix
+//!   parsed ([`log_line::LogParser`]).
 //! - [`NetworkScope`]: loopback/private/public, for the "RCON is not encrypted" warning.
 //!
 //! No UI here: every user-facing error implements [`hermes_core::Localize`] with ids from
 //! `locales/<locale>/hermes-servers.ftl`.
 
 pub mod connections;
+pub mod log_line;
 pub mod panel;
 pub mod rcon;
 mod scope;

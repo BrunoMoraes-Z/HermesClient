@@ -203,11 +203,199 @@ impl StyledText {
     pub fn is_empty(&self) -> bool {
         self.spans.is_empty()
     }
+
+    /// Number of characters of the plain text.
+    pub fn char_count(&self) -> usize {
+        self.spans.iter().map(|s| s.text.chars().count()).sum()
+    }
+
+    /// The text without its first `n` characters (styles kept).
+    pub fn skip_chars(&self, mut n: usize) -> StyledText {
+        let mut spans = Vec::with_capacity(self.spans.len());
+        for s in &self.spans {
+            let count = s.text.chars().count();
+            if n >= count {
+                n -= count;
+                continue;
+            }
+            let text = if n == 0 { s.text.clone() } else { s.text.chars().skip(n).collect() };
+            n = 0;
+            spans.push(Span { text, style: s.style });
+        }
+        StyledText { spans }
+    }
+
+    /// The text without leading and trailing whitespace (styles kept).
+    pub fn trim(&self) -> StyledText {
+        self.trim_start().trim_end()
+    }
+
+    /// The text without leading whitespace (styles kept).
+    pub fn trim_start(&self) -> StyledText {
+        let mut spans: Vec<Span> = self.spans.clone();
+        while let Some(first) = spans.first_mut() {
+            let t = first.text.trim_start();
+            if t.is_empty() {
+                spans.remove(0);
+            } else {
+                first.text = t.to_owned();
+                break;
+            }
+        }
+        StyledText { spans }
+    }
+
+    /// The text without trailing whitespace (styles kept).
+    pub fn trim_end(&self) -> StyledText {
+        let mut spans: Vec<Span> = self.spans.clone();
+        while let Some(last) = spans.last_mut() {
+            let t = last.text.trim_end();
+            if t.is_empty() {
+                spans.pop();
+            } else {
+                last.text = t.to_owned();
+                break;
+            }
+        }
+        StyledText { spans }
+    }
+
+    /// Unformatted text in front of `self`.
+    pub fn prepend_plain(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        match self.spans.first_mut() {
+            Some(first) if first.style == TextStyle::default() => first.text.insert_str(0, text),
+            _ => self.spans.insert(0, Span { text: text.to_owned(), style: TextStyle::default() }),
+        }
+    }
 }
 
 /// Removes `§` codes and ANSI escapes.
 pub fn strip_formatting(input: &str) -> String {
     StyledText::parse(input).plain()
+}
+
+/// Applies the terminal semantics of one line of raw console output (a server's interactive
+/// console, e.g. jline on Paper, forwarded verbatim by Wings) and returns what a terminal would
+/// show, with the SGR colour sequences and `§` codes kept for [`StyledText::parse`]:
+///
+/// - `\r` returns to the start of the line: the text written after it replaces the line (a
+///   trailing `\r`, as in CRLF, changes nothing);
+/// - `ESC[2K`/`ESC[1K` (and `ESC[2J`) erase what was written before; `ESC[K` after a `\r` too;
+///   `ESC[G`/`ESC[1G` behave like `\r`; backspace removes the previous character;
+/// - every other CSI sequence (cursor movement, modes), OSC/DCS/APC strings and two-character
+///   escapes are dropped, as are control and invisible formatting characters (zero-width
+///   spaces, bidi overrides, BOM).
+pub fn sanitize_terminal(input: &str) -> String {
+    #[derive(Clone)]
+    enum Tok {
+        Char(char),
+        Sgr(String),
+    }
+    let mut toks: Vec<Tok> = Vec::with_capacity(input.len());
+    let mut pending_cr = false;
+    let clear = |toks: &mut Vec<Tok>| toks.retain(|t| matches!(t, Tok::Sgr(_)));
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match c {
+            '\u{1b}' if chars.get(i) == Some(&'[') => i += 1,
+            '\u{9b}' => {}
+            '\u{1b}' => match chars.get(i) {
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    // String sequence: until BEL or ST (`ESC \`).
+                    i += 1;
+                    while i < chars.len() {
+                        if chars[i] == '\u{7}' || chars[i] == '\u{9c}' {
+                            i += 1;
+                            break;
+                        }
+                        if chars[i] == '\u{1b}' && chars.get(i + 1) == Some(&'\\') {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                Some(_) => {
+                    // `ESC` + intermediates + final byte (charset designation, keypad modes...).
+                    while i < chars.len() && (' '..='/').contains(&chars[i]) {
+                        i += 1;
+                    }
+                    i += 1;
+                    continue;
+                }
+                None => continue,
+            },
+            '\r' => {
+                pending_cr = true;
+                continue;
+            }
+            '\u{8}' => {
+                if let Some(pos) = toks.iter().rposition(|t| matches!(t, Tok::Char(_))) {
+                    toks.remove(pos);
+                }
+                continue;
+            }
+            '\n' => {
+                // CRLF: the `\r` before a line break erases nothing.
+                pending_cr = false;
+                toks.push(Tok::Char(c));
+                continue;
+            }
+            c if (c.is_control() && c != '\t') || is_invisible_format(c) => continue,
+            c => {
+                if std::mem::take(&mut pending_cr) {
+                    clear(&mut toks);
+                }
+                toks.push(Tok::Char(c));
+                continue;
+            }
+        }
+        // CSI: parameter/intermediate bytes, then one final byte in '@'..='~'.
+        let start = i;
+        while i < chars.len() && !('@'..='~').contains(&chars[i]) {
+            i += 1;
+        }
+        let Some(&fin) = chars.get(i) else { break };
+        let params: String = chars[start..i].iter().collect();
+        i += 1;
+        let num = params.parse::<u32>().unwrap_or(0);
+        match fin {
+            'm' if params.chars().all(|p| p.is_ascii_digit() || p == ';' || p == ':') => {
+                toks.push(Tok::Sgr(format!("\u{1b}[{params}m")));
+            }
+            'K' if num == 0 => {
+                if std::mem::take(&mut pending_cr) {
+                    clear(&mut toks);
+                }
+            }
+            'K' | 'J' if num == 1 || num == 2 || (fin == 'J' && num == 3) => {
+                pending_cr = false;
+                clear(&mut toks);
+            }
+            'G' if num <= 1 => pending_cr = true,
+            _ => {}
+        }
+    }
+    toks.into_iter().fold(String::with_capacity(input.len()), |mut out, t| {
+        match t {
+            Tok::Char(c) => out.push(c),
+            Tok::Sgr(s) => out.push_str(&s),
+        }
+        out
+    })
+}
+
+/// Invisible formatting characters that must not reach the UI (zero-width characters, bidi
+/// controls, BOM, soft hyphen).
+fn is_invisible_format(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 fn parse_hex_sequence(rest: &[char]) -> Option<[u8; 3]> {
@@ -390,6 +578,46 @@ mod tests {
         assert_eq!(t.spans[1].style.color, None);
         assert!(t.spans[1].style.bold);
 
+        let t = StyledText::parse("\u{1b}[38;2;1;2;3mx\u{1b}[38;5;196my\u{1b}[2Kz\u{1b}[m");
+        assert_eq!(t.plain(), "xyz");
+        assert_eq!(t.spans[0].style.color, Some(TextColor::Rgb([1, 2, 3])));
+        assert_eq!(t.spans[1].style.color, Some(TextColor::Rgb([255, 0, 0])));
+    }
+
+    #[test]
+    fn terminal_semantics() {
+        // jline redraws the prompt, then returns and erases it before each log line.
+        assert_eq!(sanitize_terminal("> \r\u{1b}[K[10:00:00 INFO]: hi"), "[10:00:00 INFO]: hi");
+        assert_eq!(sanitize_terminal("> \u{1b}[2K\u{1b}[1G\u{1b}[33mwarn\u{1b}[0m"), "\u{1b}[33mwarn\u{1b}[0m");
+        // SGR survives a `\r` (the colour state of a terminal does too).
+        assert_eq!(sanitize_terminal("\u{1b}[31mold\rnew"), "\u{1b}[31mnew");
+        // CRLF / trailing `\r` keep the text.
+        assert_eq!(sanitize_terminal("done\r"), "done");
+        assert_eq!(sanitize_terminal("done\r\n"), "done\n");
+        // Cursor movement, private modes, OSC titles, charset switches: dropped.
+        assert_eq!(sanitize_terminal("\u{1b}[?25l\u{1b}[3Da\u{1b}(Bb\u{1b}]0;title\u{7}c\u{1b}]2;t\u{1b}\\d"), "abcd");
+        // Backspace, controls and invisible characters.
+        assert_eq!(sanitize_terminal("ab\u{8}c\u{7}\u{200b}\u{202e}d\te§a"), "acd\te§a");
+        // Unterminated sequences end the line.
+        assert_eq!(sanitize_terminal("text\u{1b}[12"), "text");
+    }
+
+    #[test]
+    fn styled_text_editing() {
+        let t = StyledText::parse("  §aab§ccd  ");
+        assert_eq!(t.trim().plain(), "abcd");
+        assert_eq!(t.trim().spans.len(), 2);
+        assert_eq!(t.trim_end().plain(), "  abcd");
+        assert_eq!(t.trim().skip_chars(1).plain(), "bcd");
+        assert_eq!(t.trim().skip_chars(3).spans[0].style.color, Some(TextColor::Named(NamedColor::Red)));
+        assert_eq!(t.char_count(), 8);
+        let mut x = t.trim();
+        x.prepend_plain("[tag] ");
+        assert_eq!(x.plain(), "[tag] abcd");
+    }
+
+    #[test]
+    fn ansi_sgr_rest() {
         let t = StyledText::parse("\u{1b}[38;2;1;2;3mx\u{1b}[38;5;196my\u{1b}[2Kz\u{1b}[m");
         assert_eq!(t.plain(), "xyz");
         assert_eq!(t.spans[0].style.color, Some(TextColor::Rgb([1, 2, 3])));
