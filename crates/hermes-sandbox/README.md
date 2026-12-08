@@ -37,6 +37,14 @@ Other items:
 - `SandboxError`: `InvalidPlan`, `Unsupported`, `CommandLineTooLong`, `Os`, `AclFailed`, `AppContainerFailed { stage, profile, code, detail }`, `Io`.
   Technical English `Display`; `SandboxError` and `SandboxEvent` implement `hermes_core::Localize`
   (Fluent ids `sandbox-*` in `locales/en-US` and `locales/pt-BR`, same ids, checked by a unit test).
+- `Capability { InternetClient, PrivateNetworkClientServer, Microphone }` and
+  `capabilities_for(&SandboxPolicy, &SpawnOptions)`: network capabilities per `NetworkPolicy`
+  (+ LAN), `microphone` only for `Permission::Allow` (`Ask`/`Deny` grant nothing). The microphone
+  SID is derived with `DeriveCapabilitySidsFromName`. `GameProcess::token_capabilities()` reads
+  the capability SIDs back from the process token; Windows: `capability_sid_string(Capability)`.
+  **Measured:** Windows does not enforce `microphone` for unpackaged AppContainers (capture works
+  without it); the desktop-apps microphone privacy switch is the only gate
+  (`tests/microphone_wasapi.rs`, ignored: needs a microphone).
 - `appcontainer_name(&InstanceId)` -> `HermesClient.<instance-id>` (truncated + FNV-1a hash if > 64 chars).
 - Windows only: `revoke_ledger(path)`, `delete_appcontainer_profile(&InstanceId)`.
 - `AclLedger`, `AclGrant`, `GrantAccess`, `windows_mitigations(block_low_label_images)`,

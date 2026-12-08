@@ -41,6 +41,11 @@ impl ProcessInner {
         }
     }
 
+    /// No capability tokens outside Windows.
+    pub fn token_capabilities(&self) -> Result<Vec<String>, SandboxError> {
+        Ok(Vec::new())
+    }
+
     pub fn kill(&self) -> Result<(), SandboxError> {
         if let Ok(mut g) = self.kill_tx.lock()
             && let Some(tx) = g.take()

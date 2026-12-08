@@ -10,7 +10,8 @@
 //!    completion port for events.
 //! 3. `Balanced`/`Strict` profiles: creates/derives the AppContainer profile
 //!    `HermesClient.<instance-id>`, grants ACLs to the container SID and builds
-//!    `SECURITY_CAPABILITIES` according to the network policy.
+//!    `SECURITY_CAPABILITIES` according to the network and microphone policy
+//!    ([`capabilities_for`]).
 //! 4. `CreateProcessW` with `STARTUPINFOEXW`: `JOB_LIST`, `HANDLE_LIST` (only
 //!    the stdio pipes), `CHILD_PROCESS_POLICY`, `MITIGATION_POLICY` and
 //!    `SECURITY_CAPABILITIES`. The environment is **only** `plan.env`.
@@ -28,7 +29,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use hermes_core::launch::LaunchPlan;
-use hermes_core::sandbox::{NetworkPolicy, SandboxPolicy, SandboxProfile};
+use hermes_core::sandbox::{NetworkPolicy, Permission, SandboxPolicy, SandboxProfile};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::mpsc;
@@ -45,7 +46,7 @@ pub use crate::cmdline::appcontainer_name;
 pub use crate::ledger::{AclGrant, AclLedger, GrantAccess};
 pub use crate::vdrive::{DriveMapping, VirtualDrive, VirtualDriveGuard, host_any, map_any, mapping_for};
 #[cfg(windows)]
-pub use crate::windows::{delete_appcontainer_profile, revoke_ledger};
+pub use crate::windows::{capability_sid_string, delete_appcontainer_profile, revoke_ledger};
 
 #[cfg(unix)]
 mod unix;
@@ -195,6 +196,54 @@ pub fn blocks_low_label_images_by_default(profile: SandboxProfile) -> bool {
     profile == SandboxProfile::Strict
 }
 
+/// AppContainer capability granted to the game's token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Capability {
+    /// `internetClient` (`S-1-15-3-1`): outbound internet.
+    InternetClient,
+    /// `privateNetworkClientServer` (`S-1-15-3-3`): home/corporate network (LAN).
+    PrivateNetworkClientServer,
+    /// `microphone` device capability (SID derived from the name with
+    /// `DeriveCapabilitySidsFromName`): audio capture through the Windows audio service.
+    /// Still subject to the Windows microphone privacy settings.
+    Microphone,
+}
+
+impl Capability {
+    /// Capability name as Windows knows it (also reported in [`SpawnReport::capabilities`]).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InternetClient => "internetClient",
+            Self::PrivateNetworkClientServer => "privateNetworkClientServer",
+            Self::Microphone => "microphone",
+        }
+    }
+}
+
+/// Capabilities an isolated (AppContainer/LPAC) launch with `policy` receives. Everything not
+/// listed is denied by the AppContainer itself.
+///
+/// - Network: `internetClient` for [`NetworkPolicy::AllowAll`], plus `privateNetworkClientServer`
+///   with [`SpawnOptions::allow_lan`]; nothing for `Blocked` (and `ServerList`, which
+///   [`Sandbox::spawn`] refuses).
+/// - Microphone: only for [`Permission::Allow`]. [`Permission::Ask`] grants nothing (fails
+///   closed): a capability is fixed in the token at process creation and there is no broker that
+///   could grant it later, so "ask" cannot be honoured for the microphone.
+pub fn capabilities_for(policy: &SandboxPolicy, opts: &SpawnOptions) -> Vec<Capability> {
+    let mut caps = Vec::new();
+    if policy.network == NetworkPolicy::AllowAll {
+        caps.push(Capability::InternetClient);
+        if opts.allow_lan {
+            caps.push(Capability::PrivateNetworkClientServer);
+        }
+    }
+    if policy.microphone == Permission::Allow {
+        caps.push(Capability::Microphone);
+    }
+    caps
+}
+
 /// Isolation level actually applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -213,7 +262,7 @@ pub struct SpawnReport {
     pub isolation: IsolationLevel,
     pub appcontainer_name: Option<String>,
     pub appcontainer_sid: Option<String>,
-    /// Granted capability names (e.g. `internetClient`).
+    /// Granted capability names (e.g. `internetClient`, `microphone`); see [`capabilities_for`].
     pub capabilities: Vec<String>,
     pub job_kill_on_close: bool,
     pub job_active_process_limit: Option<u32>,
@@ -358,6 +407,13 @@ impl GameProcess {
         self.inner.wait().await
     }
 
+    /// Capability SIDs actually present in the process token (Windows `TokenCapabilities`;
+    /// empty elsewhere and for the `Off` profile). Diagnostics: compare with
+    /// [`SpawnReport::capabilities`] and [`capability_sid_string`] (Windows).
+    pub fn token_capabilities(&self) -> Result<Vec<String>, SandboxError> {
+        self.inner.token_capabilities()
+    }
+
     /// Terminates the game and every process in the Job.
     pub fn kill(&self) -> Result<(), SandboxError> {
         self.inner.kill()
@@ -383,5 +439,64 @@ impl GameProcess {
             });
         }
         Ok(Some(status))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hermes_core::instance::{PermissionOverrides, SandboxSettings};
+    use hermes_core::sandbox::{NetworkPolicy, Permission, SandboxPolicy, SandboxProfile};
+
+    use super::{Capability, SpawnOptions, capabilities_for};
+
+    fn caps(settings: &SandboxSettings, lan: bool) -> Vec<Capability> {
+        capabilities_for(&settings.resolve(), &SpawnOptions { allow_lan: lan, ..SpawnOptions::default() })
+    }
+
+    #[test]
+    fn profile_defaults_grant_no_microphone() {
+        let balanced = SandboxSettings { profile: SandboxProfile::Balanced, ..Default::default() };
+        assert_eq!(caps(&balanced, false), vec![Capability::InternetClient]);
+        assert_eq!(caps(&balanced, true), vec![Capability::InternetClient, Capability::PrivateNetworkClientServer]);
+        let mut strict = SandboxPolicy::for_profile(SandboxProfile::Strict);
+        strict.network = NetworkPolicy::Blocked;
+        assert!(capabilities_for(&strict, &SpawnOptions::default()).is_empty());
+    }
+
+    #[test]
+    fn microphone_override_adds_the_capability_only_when_allowed() {
+        for profile in [SandboxProfile::Balanced, SandboxProfile::Strict] {
+            let mut s = SandboxSettings { profile, ..Default::default() };
+            s.overrides.network = Some(NetworkPolicy::Blocked);
+            s.overrides.microphone = Some(Permission::Allow);
+            assert_eq!(caps(&s, false), vec![Capability::Microphone], "{profile:?}");
+            s.overrides.microphone = Some(Permission::Deny);
+            assert!(caps(&s, false).is_empty(), "{profile:?}");
+            // "Ask" cannot be brokered for a token capability: fail closed.
+            s.overrides.microphone = Some(Permission::Ask);
+            assert!(caps(&s, false).is_empty(), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn network_override_on_strict_grants_internet() {
+        let s = SandboxSettings {
+            profile: SandboxProfile::Strict,
+            overrides: PermissionOverrides {
+                network: Some(NetworkPolicy::AllowAll),
+                microphone: Some(Permission::Allow),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(caps(&s, false), vec![Capability::InternetClient, Capability::Microphone]);
+        assert!(!s.resolve().allow_child_processes);
+    }
+
+    #[test]
+    fn capability_names_match_windows() {
+        assert_eq!(Capability::InternetClient.name(), "internetClient");
+        assert_eq!(Capability::PrivateNetworkClientServer.name(), "privateNetworkClientServer");
+        assert_eq!(Capability::Microphone.name(), "microphone");
     }
 }

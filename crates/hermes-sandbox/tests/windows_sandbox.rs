@@ -501,3 +501,105 @@ async fn low_label_dll_loads_in_balanced_and_is_refused_in_strict() {
     let (code, _) = load_dll(id, dir.path(), &medium, SandboxProfile::Strict).await;
     assert_eq!(code, 4, "Strict: a Medium DLL still loads (regsvr32 exit {code})");
 }
+
+// ---------------------------------------------------------------- Microphone
+
+fn mic_policy(profile: SandboxProfile, microphone: hermes_core::Permission) -> SandboxPolicy {
+    let mut p = SandboxPolicy::for_profile(profile);
+    p.network = NetworkPolicy::Blocked;
+    p.microphone = microphone;
+    p
+}
+
+/// The `microphone` capability SID is in the process token exactly when the policy allows it
+/// (read from the token with `TokenCapabilities`; no microphone needed).
+#[tokio::test]
+async fn microphone_capability_follows_policy() {
+    use hermes_core::Permission;
+    let mic_sid = hermes_sandbox::capability_sid_string(hermes_sandbox::Capability::Microphone).unwrap();
+    assert!(mic_sid.starts_with("S-1-15-3-1024-"), "{mic_sid}");
+    for (profile, perm, expected) in [
+        (SandboxProfile::Balanced, Permission::Allow, true),
+        (SandboxProfile::Strict, Permission::Allow, true),
+        (SandboxProfile::Balanced, Permission::Deny, false),
+        (SandboxProfile::Balanced, Permission::Ask, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        // Keeps the process alive long enough to inspect its token.
+        let plan =
+            cmd_plan("hermes-test-mic-token", dir.path(), &["for", "/l", "%i", "in", "(1,1,30000)", "do", "rem"]);
+        let p = Sandbox::spawn(&plan, &mic_policy(profile, perm), &cmd_opts()).unwrap();
+        assert_eq!(p.report().capabilities.contains(&"microphone".to_owned()), expected, "{profile:?} {perm:?}");
+        let token = p.token_capabilities().unwrap();
+        eprintln!("{profile:?} {perm:?}: {token:?}");
+        assert_eq!(token.contains(&mic_sid), expected, "{profile:?} {perm:?}: {token:?}");
+        assert!(!token.contains(&"S-1-15-3-1".to_owned()), "network is blocked: {token:?}");
+        p.kill().unwrap();
+        let _ = run(p).await;
+    }
+}
+
+const MIC_PROBE: &str = r#"
+import javax.sound.sampled.*;
+public class MicProbe {
+    public static void main(String[] a) throws Exception {
+        AudioFormat fmt = new AudioFormat(48000f, 16, 1, true, false);
+        try {
+            TargetDataLine line = AudioSystem.getTargetDataLine(fmt);
+            line.open(fmt);
+            line.start();
+            byte[] buf = new byte[9600];
+            int total = 0, nonzero = 0, peak = 0; long sum = 0;
+            long end = System.currentTimeMillis() + 1500;
+            while (System.currentTimeMillis() < end) {
+                int n = line.read(buf, 0, buf.length);
+                total += n;
+                for (int i = 0; i + 1 < n; i += 2) {
+                    int v = (short) ((buf[i] & 0xff) | (buf[i + 1] << 8));
+                    if (v != 0) nonzero++;
+                    peak = Math.max(peak, Math.abs(v));
+                    sum = sum * 31 + v;
+                }
+            }
+            line.close();
+            System.out.println("MIC=" + (nonzero > 0 ? "ok" : "silent") + " bytes=" + total + " nonzero=" + nonzero + " peak=" + peak + " hash=" + sum + " line=" + line.getLineInfo());
+        } catch (Exception e) {
+            System.out.println("MIC=fail " + e);
+        }
+    }
+}
+"#;
+
+/// Opens the default capture line (`TargetDataLine`, like Simple Voice Chat / Plasmo Voice do)
+/// inside the AppContainer with the microphone allowed (Balanced and Strict). Needs a capture
+/// device and the Windows microphone privacy switch for desktop apps on, hence ignored by
+/// default. The denied run is only printed: Windows does not enforce the capability for
+/// unpackaged AppContainers (see `microphone_wasapi.rs`).
+#[tokio::test]
+#[ignore = "requires a microphone"]
+async fn java_microphone_capture_follows_policy() {
+    use hermes_core::Permission;
+    let Some(java) = find_jdks().into_iter().find(|j| j.display().to_string().contains("jdk-21")) else {
+        eprintln!("no JDK 21 found; skipping");
+        return;
+    };
+    for (profile, perm) in [
+        (SandboxProfile::Balanced, Permission::Allow),
+        (SandboxProfile::Strict, Permission::Allow),
+        (SandboxProfile::Balanced, Permission::Deny),
+    ] {
+        let inst = tempfile::tempdir().unwrap();
+        std::fs::write(inst.path().join("MicProbe.java"), MIC_PROBE).unwrap();
+        let plan = java_plan("hermes-test-mic", &java, inst.path(), &["MicProbe.java"]);
+        let policy = mic_policy(profile, perm);
+        let o = run(Sandbox::spawn(&plan, &policy, &SpawnOptions::default()).unwrap()).await;
+        eprintln!(
+            "{profile:?} {perm:?} -> code {}
+{}{}",
+            o.code, o.stdout, o.stderr
+        );
+        if perm == Permission::Allow {
+            assert!(o.stdout.contains("MIC=ok") || o.stdout.contains("MIC=silent"), "{profile:?}: {}", o.stdout);
+        }
+    }
+}

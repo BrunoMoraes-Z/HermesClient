@@ -13,12 +13,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hermes_core::launch::LaunchPlan;
-use hermes_core::sandbox::{MountMode, NetworkPolicy, SandboxPolicy, SandboxProfile};
+use hermes_core::sandbox::{MountMode, SandboxPolicy, SandboxProfile};
 use tokio::sync::mpsc;
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows::Win32::Security::{SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
+use windows::Win32::Security::{
+    GetTokenInformation, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY,
+    TokenCapabilities,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
@@ -28,21 +31,20 @@ use windows::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::core::PWSTR;
 
-use self::appcontainer::Capability;
 use self::util::{LocalSid, os_err, owned, pcwstr, raw, sid_to_string, wide};
 use crate::{
     AclLedger, AppContainerStage, ExitStatus, GameProcess, GrantAccess, IsolationLevel, ProcessOutput, SandboxError,
     SpawnOptions, SpawnReport, cmdline,
 };
 
-pub use self::appcontainer::delete_appcontainer_profile;
+pub use self::appcontainer::{capability_sid_string, delete_appcontainer_profile};
 
 const PROCESS_CREATION_CHILD_PROCESS_RESTRICTED: u32 = 0x01;
 const PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT: u32 = 0x01;
@@ -97,6 +99,32 @@ impl ProcessInner {
         })
         .await
         .map_err(|e| SandboxError::Io(std::io::Error::other(e)))?
+    }
+
+    /// Capability SIDs (`S-1-15-3-...`) in the process token (`TokenCapabilities`).
+    pub fn token_capabilities(&self) -> Result<Vec<String>, SandboxError> {
+        let mut token = HANDLE::default();
+        // SAFETY: valid process handle; `token` receives a handle closed below.
+        unsafe { OpenProcessToken(raw(&self.process), TOKEN_QUERY, &mut token) }
+            .map_err(|e| os_err("OpenProcessToken", e))?;
+        // SAFETY: freshly opened handle, owned from here on.
+        let token = unsafe { owned(token) };
+        let mut len = 0u32;
+        // SAFETY: size query; the expected ERROR_INSUFFICIENT_BUFFER is ignored.
+        let _ = unsafe { GetTokenInformation(raw(&token), TokenCapabilities, None, 0, &mut len) };
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        // u64 storage keeps TOKEN_GROUPS aligned.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buf` holds at least `len` bytes.
+        unsafe { GetTokenInformation(raw(&token), TokenCapabilities, Some(buf.as_mut_ptr().cast()), len, &mut len) }
+            .map_err(|e| os_err("GetTokenInformation(TokenCapabilities)", e))?;
+        // SAFETY: the API filled `buf` with a TOKEN_GROUPS whose array follows the header.
+        let groups = unsafe { &*(buf.as_ptr().cast::<TOKEN_GROUPS>()) };
+        // SAFETY: `GroupCount` entries are valid inside `buf`.
+        let entries = unsafe { std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize) };
+        entries.iter().map(|g| sid_to_string(g.Sid)).collect()
     }
 
     pub fn kill(&self) -> Result<(), SandboxError> {
@@ -363,20 +391,9 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
             }
         }
 
-        let mut wanted_caps = Vec::new();
-        match policy.network {
-            NetworkPolicy::AllowAll => {
-                wanted_caps.push(Capability::InternetClient);
-                if opts.allow_lan {
-                    wanted_caps.push(Capability::PrivateNetworkClientServer);
-                }
-            }
-            NetworkPolicy::Blocked => {}
-            // Rejected in `Sandbox::spawn`.
-            NetworkPolicy::ServerList => {}
-        }
+        let wanted_caps = crate::capabilities_for(policy, opts);
         for c in wanted_caps {
-            let s = c.to_local_sid().map_err(|e| SandboxError::AppContainerFailed {
+            let s = appcontainer::capability_sid(c).map_err(|e| SandboxError::AppContainerFailed {
                 stage: AppContainerStage::Capabilities,
                 profile: container_name.clone(),
                 code: None,

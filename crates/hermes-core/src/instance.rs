@@ -244,6 +244,15 @@ impl PermissionOverrides {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Number of permissions overridden for the instance (e.g. the "+1" on the Sandbox chip).
+    pub fn count(&self) -> usize {
+        usize::from(self.network.is_some())
+            + [self.microphone, self.server_resource_packs, self.clipboard, self.open_links]
+                .iter()
+                .filter(|p| p.is_some())
+                .count()
+    }
 }
 
 /// Pre-launch content scan of the instance.
@@ -377,10 +386,34 @@ mod tests {
         let mut s = SandboxSettings { profile: SandboxProfile::Balanced, ..Default::default() };
         s.overrides.microphone = Some(Permission::Allow);
         s.overrides.network = Some(NetworkPolicy::ServerList);
+        assert_eq!(s.overrides.count(), 2);
         let p = s.resolve();
         assert_eq!(p.microphone, Permission::Allow);
         assert_eq!(p.network, NetworkPolicy::ServerList);
         assert!(!p.allow_child_processes);
+    }
+
+    #[test]
+    fn microphone_override_applies_on_every_isolated_profile() {
+        for profile in [SandboxProfile::Strict, SandboxProfile::Balanced] {
+            let mut s = SandboxSettings { profile, ..Default::default() };
+            assert_eq!(s.resolve().microphone, Permission::Deny, "{profile:?} default");
+            s.overrides.microphone = Some(Permission::Allow);
+            let p = s.resolve();
+            assert_eq!(p.microphone, Permission::Allow, "{profile:?}");
+            // Everything else still comes from the profile.
+            let base = SandboxPolicy::for_profile(profile);
+            assert_eq!((&p.network, p.clipboard, p.open_links), (&base.network, base.clipboard, base.open_links));
+            assert!(!p.allow_child_processes);
+            s.overrides = PermissionOverrides::default();
+            assert_eq!(s.resolve(), base);
+        }
+        let text = toml::to_string(&SandboxSettings {
+            overrides: PermissionOverrides { microphone: Some(Permission::Allow), ..Default::default() },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(text.contains("microphone = \"allow\""), "{text}");
     }
 
     #[test]
