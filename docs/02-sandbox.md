@@ -64,7 +64,7 @@ The sandbox does not try to tell "good" code from "bad" code inside the JVM. Jav
 - **O-1 File confidentiality:** the game process reads nothing outside: the instance folder, the instance's Java runtime (RO), shared libraries/assets (RO), system files needed to run (RO), and extra folders explicitly mounted by the user.
 - **O-2 Integrity:** the game does not write outside the instance's writable subfolders. By default `mods/`, `libraries/`, the runtime and `versions/` are **read-only for the game**.
 - **O-3 No persistence outside the instance:** no access to `Run` keys, Startup, scheduled tasks, systemd user units, `LaunchAgents`.
-- **O-4 No child processes** (by default), and every game process dies when the launcher closes or the instance is stopped.
+- **O-4 No child processes** (by default), and every game process dies when the launcher process exits or the instance is stopped (closing the launcher *window* does not end the process while a game runs: `01-architecture.md` §3.9).
 - **O-5 Isolation between instances:** each instance has its own sandbox identity.
 - **O-6 Launcher credentials unreachable:** the refresh token and intermediate tokens never enter the sandbox; the OS keyring is not accessible from inside.
 - **O-7 Controlled network:** per-instance policy (allow all / server list / block), with LAN and `localhost` blocked by default.

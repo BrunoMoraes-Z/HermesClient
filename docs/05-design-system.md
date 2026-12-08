@@ -125,11 +125,26 @@ but loads the theme anyway.
 | Ctrl K | Command palette |
 | Ctrl N | New instance |
 | Enter (focused card) | Play |
-| Ctrl F | Filter the current list |
+| Ctrl F | Filter the current list (library, instance content) |
 | Alt ← / Alt → | Back / forward |
 | Ctrl , | Settings |
 | Del | Remove selection (with undo) |
 | Esc | Close modal / clear selection / cancel key capture |
+
+Ctrl K, Ctrl N, Ctrl F, Ctrl , and Alt ← / Alt → are **customizable** in Settings → Shortcuts (⌘ instead of
+Ctrl on macOS). Each action has a primary chord plus aliases, persisted in `config.toml` under `[shortcuts]`
+(action id → list of GPUI keystrokes, only actions that differ from the defaults). Rules
+(`crates/hermes-app/src/shortcuts.rs`):
+
+- A chord needs Ctrl, Alt or ⌘; only F1–F24 work alone. Letters, digits, symbols, Space, Tab, Enter, arrows,
+  Backspace/Delete, Home/End/Page keys without a modifier are refused (text input and focus navigation).
+- Clipboard/undo chords (Ctrl/⌘ + A C V X Z Y, Shift+Z) and OS chords (Alt+F4, Alt+Tab, Ctrl+Esc, Alt+Esc,
+  Alt+Space, Ctrl+Alt+Del, Ctrl+Shift+Esc, any Win/Super combination; ⌘Q ⌘W ⌘H ⌘M ⌘Tab ⌘Space ⌘\` ⌥⌘Esc
+  ⇧⌘3/4/5 on macOS) are refused.
+- Esc alone stays "close / clear". It may be added to **Back** only, and then runs only when there is nothing to
+  close. Esc with a modifier is an ordinary chord.
+- A chord belongs to one action; assigning a used chord asks to move it ("Replace") or cancel.
+- Tab, Enter and Esc (above) are fixed.
 
 All controls are reachable with Tab, with a 2 px `accent` focus ring. Reduce motion follows the operating system
 (and can be set in Settings → Appearance).

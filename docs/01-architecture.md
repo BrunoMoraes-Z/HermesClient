@@ -91,6 +91,7 @@ HermesClient/
 │   ├── hermes-instance/       # instances and groups, play time, content, servers.dat, ping, keybinds, icons, scanner
 │   ├── hermes-launch/         # pipeline: resolve → download → verify → build LaunchPlan (in progress)
 │   ├── hermes-sandbox/        # runs a LaunchPlan under a policy (own document)
+│   ├── hermes-servers/        # Server Hub (opt-in): RCON client, Pterodactyl/Pelican Client API, saved connections
 │   ├── hermes-skin-render/    # software rasterizer of the player model (skins, capes, heads); no I/O
 │   ├── hermes-theme/          # theme model, built-in themes, user TOML themes, contrast checks
 │   └── hermes-update/         # signed self-update (minisign manifest, staging, apply) + `hermes-release` tool
@@ -121,6 +122,7 @@ Shared external dependency versions are declared in `[workspace.dependencies]` (
 | `hermes-instance` | Instance repository and groups, play time, instance content (mods/resource packs/shader packs), `servers.dat` (NBT), server list ping, `options.txt` keybinds, icons, resource pack scanner. | `hermes-core`, `hermes-store` | GPUI, `hermes-launch` |
 | `hermes-launch` | Orchestrates the pipeline (section 6) and produces a `LaunchPlan`; hands it to the sandbox; parses the log. Currently a skeleton that depends only on `hermes-core`. | (planned) `hermes-core`, `hermes-meta`, `hermes-net`, `hermes-store`, `hermes-java`, `hermes-auth`, `hermes-instance`, `hermes-sandbox` | GPUI |
 | `hermes-sandbox` | Receives `LaunchPlan` + `SandboxPolicy`, creates the confined process, exposes output streams and control (kill). | `hermes-core`, `tokio` (+ OS crates such as `windows`) | GPUI, network (`hermes-net`) |
+| `hermes-servers` | "Server Hub", opt-in (`[features] server_hub` in `config.toml`, default off): async Minecraft RCON client (login, fragmented responses via the sentinel trick, timeouts, reconnection, plain-text warning via `NetworkScope`); Pterodactyl Client API (Pelican-compatible): servers (paginated), resources, power, commands, console websocket (token refresh, reconnection), files (signed download/upload URLs), backups, databases, schedules, allocations, startup variables; HTTP 429 retry, TLS-only (plain HTTP only to localhost when allowed), size limits; saved connections (`<data>/server-hub/connections.toml`, versioned) with passwords/API keys only in the secret vault; `§`/ANSI → styled spans. No UI. | `hermes-core`, `hermes-net`, `hermes-store`, `tokio`, `reqwest`, `tokio-tungstenite` (rustls) | GPUI, `hermes-launch`, `hermes-sandbox` |
 | `hermes-skin-render` | Software renderer of the Minecraft player model (docs/03 §2.5): skin normalization (legacy 64×32), box UV layout, idle pose, z-buffered perspective rasterizer, cape/head thumbnails. Input RGBA, output RGBA/BGRA. | — | GPUI, any I/O |
 | `hermes-theme` | Theme token model (semantic colors), the 6 built-in themes (Hermes, Light, Dracula, One Dark Pro, Darcula, Classic), loading/validation of user TOML themes, WCAG contrast checks. | `serde`, `toml` | GPUI (the mapping to GPUI lives in `hermes-app`; decided, see 10.2) |
 | `hermes-update` | Launcher self-update (`docs/06-release.md`): fetch and verify the signed release manifest (minisign/Ed25519, public key embedded), SemVer/channel/expiry checks, hash-verified staged download, apply (silent installer or portable executable swap with rollback). Ships the `hermes-release` maintainer tool. | `hermes-core`, `hermes-net`, `ed25519-dalek`, `semver`, `zip` | GPUI |
@@ -151,6 +153,10 @@ graph TD
     app --> theme
     app --> store
     app --> update[hermes-update]
+    app --> servers[hermes-servers]
+    servers --> net
+    servers --> store
+    servers --> core
     update --> net
     update --> core
     launch --> meta
@@ -388,6 +394,16 @@ The OS caption is removed and the top bar doubles as a **theme-aware title bar**
 - **Linux:** client-side decorations (`WindowDecorations::Client`); the bar moves the window with `start_window_move`.
 
 Caption buttons are 46 px wide and use theme tokens (hover `surface2`, close hover `danger`), with Fluent tooltips. Details: `crates/hermes-app/README.md`.
+
+### 3.9 Process lifecycle: closing the window, headless mode, system tray
+
+Games run in a `KILL_ON_JOB_CLOSE` Job Object whose only handle belongs to the launcher process, and the virtual-drive leases of a session are kernel objects held by that process (`02-sandbox.md`). Quitting the process therefore kills every game. The window and the process have separate lifetimes (`hermes-app` `lifecycle`, `tray`, `single_instance`):
+
+- **Close button, default.** The window closes. With no game running or being launched, the process quits as before. Otherwise it stays alive **headless** (no window; Job handles, drive leases and session pumps intact) and quits about 2 s after the last game exits. By then `hermes-launch` has recorded the play time, closed the session log and released the Job, the drives and the instance lock (the exit event is sent after that).
+- **Close button, "Minimize to system tray on close"** (Settings → Behavior, `[behavior] close_to_tray`, default off, applied live). The window is hidden (`ShowWindow(SW_HIDE)`), not destroyed, so it comes back on the same route with the same bounds. Alt+F4 and the taskbar's "Close window" follow the same rule (`Window::on_window_should_close`). If the tray icon cannot be created, closing falls back to the default behaviour. Turning the setting off while the window is hidden shows it again.
+- **Tray icon** (Windows: `tray-icon` + `muda`, MIT OR Apache-2.0). It is shown while the setting is on. Left click restores the window. Right click opens a native menu: *Open Hermes Client*; *Play* (instances, most recently played first, up to 10, then *More…* opens the library); *Account* (Microsoft accounts, then offline profiles, with a check on the default account; choosing one makes it the default); *Stop <game>* for each running game; *Quit*. Playing with an offline profile launches offline under its name without the name dialog. The menu model (`tray::model`) is plain data, rebuilt when instances, accounts, sessions, jobs or the language change, and redrawn only when it differs. The icon's hidden window is created on the GPUI main thread, and GPUI's Win32 loop (`GetMessageW`/`DispatchMessageW` for every window of the thread) pumps its messages. The event handlers only push into a channel that a GPUI task drains, because the app may be borrowed inside a window procedure. The tooltip is "Hermes Client" plus one "Playing <game>" line per game. On macOS/Linux there is no tray yet, the setting is disabled and closing uses the default behaviour.
+- **Quit** (tray). With games running it first asks in a native message box (on a helper thread, so the event loop keeps running). If confirmed, it cancels pending launches, stops the games, waits up to 15 s for their exit (play time recorded), then quits.
+- **Single instance per data root** (Windows). The first launcher creates the named event `Local\HermesClient.activate.<sha256(data root)[..8]>` and waits on it in a thread. A later `hermes.exe` for the same root finds the event, signals it, calls `AllowSetForegroundWindow(ASFW_ANY)` and exits. The first launcher then shows its window: it un-hides it from the tray, or opens a new one when it runs headless. Separate data roots (`HERMES_DATA_DIR`) are independent launchers. Mock mode skips this.
 
 ---
 
