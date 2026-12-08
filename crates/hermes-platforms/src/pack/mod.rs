@@ -357,6 +357,14 @@ impl<R: Read + Seek> SafeArchive<R> {
         out
     }
 
+    /// Extracts every file at its own (sanitized) path under `dest_root`, with the same limits as
+    /// [`SafeArchive::extract_overrides`] (Technic pack zips and Solder mods). Returns the bytes written.
+    pub fn extract_all(&mut self, dest_root: &Path) -> Result<u64, PackError> {
+        let all: Vec<OverrideEntry> =
+            self.file_names().map(|n| OverrideEntry { zip_path: n.to_owned(), dest_rel: n.to_owned() }).collect();
+        self.extract_overrides(&all, dest_root)
+    }
+
     /// Extracts the plan's overrides into `dest_root`, re-applying limits to actual bytes.
     /// Returns the total number of bytes written.
     pub fn extract_overrides(&mut self, overrides: &[OverrideEntry], dest_root: &Path) -> Result<u64, PackError> {
@@ -445,6 +453,24 @@ mod tests {
         ] {
             assert!(sanitize_rel_path(bad).is_err(), "{bad:?} should be rejected");
         }
+    }
+
+    #[test]
+    fn extract_all_writes_every_file_and_rejects_traversal() {
+        use std::io::Write as _;
+        let mk = |entries: &[(&str, &[u8])]| {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (n, b) in entries {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(b).unwrap();
+            }
+            z.finish().unwrap()
+        };
+        let d = tempfile::tempdir().unwrap();
+        let mut a = SafeArchive::open(mk(&[("mods/a.jar", b"a"), ("bin/modpack.jar", b"jar"), ("config/x.cfg", b"c")]), PackLimits::default()).unwrap();
+        assert_eq!(a.extract_all(d.path()).unwrap(), 5);
+        assert!(d.path().join("bin/modpack.jar").is_file() && d.path().join("config/x.cfg").is_file());
+        assert!(SafeArchive::open(mk(&[("../evil", b"x")]), PackLimits::default()).is_err());
     }
 
     #[test]

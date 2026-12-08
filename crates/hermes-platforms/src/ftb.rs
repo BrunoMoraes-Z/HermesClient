@@ -96,6 +96,36 @@ impl FtbModpack {
             .find_map(|k| self.art.iter().find(|a| a.kind == k && a.url.starts_with("https://")))
             .map(|a| a.url.as_str())
     }
+
+    /// Public page of the pack on the FTB website (where users install it with the FTB App).
+    pub fn website_url(&self) -> String {
+        website_url(self.id, self.slug.as_deref())
+    }
+}
+
+/// `https://www.feed-the-beast.com/modpacks/<id>-<slug>` (the site resolves the id alone too).
+pub fn website_url(id: i64, slug: Option<&str>) -> String {
+    let slug: String = slug
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(120)
+        .collect();
+    if slug.is_empty() {
+        format!("https://www.feed-the-beast.com/modpacks/{id}")
+    } else {
+        format!("https://www.feed-the-beast.com/modpacks/{id}-{slug}")
+    }
+}
+
+#[cfg(test)]
+mod website_tests {
+    #[test]
+    fn website_urls() {
+        assert_eq!(super::website_url(126, Some("ftb-presents-direwolf20-121")), "https://www.feed-the-beast.com/modpacks/126-ftb-presents-direwolf20-121");
+        assert_eq!(super::website_url(5, Some("../x?y")), "https://www.feed-the-beast.com/modpacks/5-xy");
+        assert_eq!(super::website_url(5, None), "https://www.feed-the-beast.com/modpacks/5");
+    }
 }
 
 #[derive(Debug, Deserialize)]
