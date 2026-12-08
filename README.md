@@ -68,8 +68,10 @@ The full UI prototype (all screens and themes) is in [`HermesClient.pen`](Hermes
 
 Download the latest release from [GitHub Releases](https://github.com/BrunoMoraes-Z/HermesClient/releases) (Windows 10/11, x86_64):
 
-- **Installer** (`HermesClient-<version>-windows-x86_64-setup.exe`): installs for the current user only (no administrator rights), adds a Start menu shortcut and an uninstaller (*Settings → Apps*). Uninstalling keeps your instances and settings.
-- **Portable** (`HermesClient-<version>-windows-x86_64-portable.zip`): extract anywhere and run `hermes.exe`; all data stays in the `data` folder next to it.
+- **Installer** (`HermesClient-<version>-windows-x86_64-setup.exe`): installs for the current user only (no administrator rights), adds a Start menu shortcut and an uninstaller (*Settings → Apps*). Uninstalling keeps your instances and settings unless you choose to delete them.
+- **Portable** (`HermesClient-<version>-windows-x86_64-portable.zip`): extract anywhere and run `hermes.exe`.
+
+**Where your data lives:** in folders next to `hermes.exe` — `data` (instances, Java, libraries, accounts), `config` (settings, themes) and `cache` — created on first run, for both the installer and the portable zip. If the launcher's folder is not writable (for example under `Program Files`), Hermes uses `%LOCALAPPDATA%\HermesClient` and `%APPDATA%\HermesClient` instead and tells you once. If you used an earlier version, Hermes offers to move your existing data from those folders (or keep using them). You can see the folders, open them and move everything to another location in *Settings → Downloads and storage → Folders*; the choice is saved in `hermes.toml` next to `hermes.exe`. Updates never touch these folders.
 
 Hermes checks for updates in *Settings → About & updates* (automatically at startup, unless disabled). Updates are signed: the launcher verifies the release manifest's Ed25519 signature and every package's SHA-256 before installing, never installs an older version, and only restarts when you click *Restart to update*. You can choose the *Stable* or *Pre-release* channel. Release builds are not Authenticode-signed yet, so Windows SmartScreen may warn on first run; `SHA256SUMS.txt` and `latest.json.minisig` on each release let you verify the download. Maintainers: see [`docs/06-release.md`](docs/06-release.md).
 

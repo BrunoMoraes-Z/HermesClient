@@ -112,7 +112,7 @@ Shared external dependency versions are declared in `[workspace.dependencies]` (
 | Crate | Responsibility | Depends on | Must **not** depend on |
 |---|---|---|---|
 | `hermes-core` | Pure domain types (`InstanceId`, `InstanceConfig`, `GameVersion`, `LoaderKind`, `LaunchPlan`, `SandboxPolicy`, jobs/progress, accounts), `Message`/`Localize` (i18n), `SecretString`. No I/O. Types that cross crate boundaries live here. | `serde`, `thiserror`, `uuid`, `time` | any crate with I/O, GPUI, tokio |
-| `hermes-store` | `DataDirs` (per-OS directories, portable mode), atomic TOML/JSON read/write, schema migrations, content-addressed store (CAS), secrets (`VaultStore`, `KeyringStore`), `GlobalConfig` (`config.toml`). | `hermes-core`, `directories`, `toml`, `serde_json`, `keyring`, `chacha20poly1305` | GPUI, `hermes-net` |
+| `hermes-store` | `DataDirs` and their location (next to the executable by default, `hermes.toml` bootstrap file, OS folders, moving the data), atomic TOML/JSON read/write, schema migrations, content-addressed store (CAS), secrets (`VaultStore`, `KeyringStore`), `GlobalConfig` (`config.toml`). | `hermes-core`, `directories`, `toml`, `serde_json`, `keyring`, `chacha20poly1305` | GPUI, `hermes-net` |
 | `hermes-net` | `HttpClient` (reqwest), HTTP cache (ETag/Last-Modified), `Downloader` with bounded parallelism, resume, hash verification, mirrors, per-host rate limiting. | `hermes-core`, `hermes-store`, `tokio`, `reqwest`, `sha1`, `sha2` | GPUI |
 | `hermes-meta` | Serde types for version manifest v2, version JSON, asset index, loader profiles; `inheritsFrom` merge; rule evaluation; meta cache. | `hermes-core`, `hermes-net`, `hermes-store` | GPUI, `hermes-launch` |
 | `hermes-java` | Detect installed JVMs, read `release`/`java -version`, install runtimes (Mojang/Adoptium), pick the runtime for `javaVersion.majorVersion`, memory/GC presets, JVM argument validation. | `hermes-core`, `hermes-net`, `hermes-store` | GPUI |
@@ -448,9 +448,24 @@ self.pending = Some(cx.spawn(async move |this, cx| {
 
 ## 5. On-disk data layout
 
-### 5.1 Root directories per OS
+### 5.1 Root directories
 
-Resolved by `hermes_store::DataDirs::discover()` with the `directories` crate (`ProjectDirs::from("", "", "HermesClient")`). `DataDirs` has three roots: `root` (heavy data: instances, libraries, assets, Java runtimes), `config` (lightweight configuration) and `cache`.
+`DataDirs` has three roots: `root` (heavy data: instances, libraries, assets, Java runtimes), `config` (lightweight configuration) and `cache`. They are resolved once at startup by `hermes_store::location::resolve` (`DataDirs::discover()` returns only the folders) and stay fixed for the life of the process; moving them ends with a restart.
+
+**Default: folders next to the executable** — `<exe dir>/data`, `<exe dir>/config`, `<exe dir>/cache`, created on first run. The Windows installer installs per user into `%LOCALAPPDATA%\Programs\Hermes Client`, which is writable, so a normal install keeps everything in that folder; the portable zip behaves the same way. Development builds (`cargo run`) therefore use `target/debug/data`; tests always use temporary folders.
+
+Resolution order (first match wins):
+
+| # | Condition | Folders | Notes |
+|---|---|---|---|
+| 1 | `HERMES_DATA_DIR` is set | `DataDirs::at(<dir>)`: `<dir>`, `<dir>/config`, `<dir>/cache` | Tests, screenshots, power users. The location cannot be changed from the UI; the vault master key uses a separate keyring entry. |
+| 2 | `<exe dir>/hermes.toml` exists and is valid | `exe-dir` → next to the executable; `system` → OS folders; `custom` → `<path>/data`, `<path>/config`, `<path>/cache` (relative paths are relative to the exe dir) | Written by the migration dialog and by *Settings → Downloads and storage → Folders*. An invalid file is ignored (logged). |
+| 3 | `portable.txt` and `<exe dir>/data/config` exist, `<exe dir>/config` does not | `DataDirs::at(<exe dir>/data)` | Legacy portable layout (config and cache inside `data`), kept as is. |
+| 4 | `<exe dir>/data` exists and the exe dir is writable | next to the executable | |
+| 5 | The exe dir is writable | next to the executable | If the OS folders already hold data (any file under the data root, or `config.toml`), they **stay in use for this session** and a dialog offers to move them (job with progress) or to keep them (`location = "system"` in `hermes.toml`). |
+| 6 | Otherwise (e.g. installed under `Program Files`) | OS folders | One-time notice; the marker is `<config>/.location-notice-shown`. A `custom` location that is unavailable (unplugged drive) also falls back here with a notice; a missing base is never recreated unless its parent exists. |
+
+OS folders (`directories` crate, `ProjectDirs::from("", "", "HermesClient")`, `DataDirs::system()`):
 
 | OS | `root` (data) | `config` | `cache` |
 |---|---|---|---|
@@ -458,9 +473,19 @@ Resolved by `hermes_store::DataDirs::discover()` with the `directories` crate (`
 | Linux | `$XDG_DATA_HOME/hermesclient` (default `~/.local/share/hermesclient`) | `$XDG_CONFIG_HOME/hermesclient` | `$XDG_CACHE_HOME/hermesclient` |
 | macOS | `~/Library/Application Support/<bundle id>` | same | `~/Library/Caches/<bundle id>` |
 
-Paths follow the `directories` crate conventions for `data_local_dir`, `config_dir` and `cache_dir` (on Windows it appends `\data`, `\config` and `\cache`) **[to be confirmed: exact macOS folder name produced with an empty qualifier/organization; final qualifier/organization]**.
+Paths follow the `directories` crate conventions for `data_local_dir`, `config_dir` and `cache_dir` (on Windows it appends `\data`, `\config` and `\cache`) **[to be confirmed: exact macOS folder name produced with an empty qualifier/organization; final qualifier/organization]**. Heavy data never goes to Roaming `%APPDATA%` (domain profiles synchronize it).
 
-Rationale (Windows): instances and libraries can add up to tens of GB, and Roaming profiles in corporate domains synchronize `%APPDATA%`. So heavy data goes to `%LOCALAPPDATA%` and only lightweight configuration (`config.toml`, themes) to `%APPDATA%`. **Portable mode:** if `portable.txt` exists next to the executable, everything lives under `<exe dir>/data` (`DataDirs::at`, which also uses `config/` and `cache/` subfolders). The user will be able to move the data root in the settings (with a migration job). `DataDirs::ensure()` creates the base folders idempotently.
+**Bootstrap file** (`<exe dir>/hermes.toml`, ≤ 64 KiB, unknown keys ignored):
+
+```toml
+schema_version = 1
+location = "custom"          # "exe-dir" | "system" | "custom"
+path = 'D:\Games\Hermes'     # only for "custom"
+```
+
+**Moving the data** (`hermes_store::location::{plan_move, execute_move}`, driven by `hermes-app` `services::data_location` as a job): refused while a game runs or another job is active (the dialog is modal). The plan rejects a destination that is not empty, not writable, or nested with a source, and measures the bytes/files. Before moving, the sandbox state bound to the old paths is released: stale virtual drive mappings of the old root (`VirtualDrive::cleanup_stale`) and every instance's ACL ledger (`revoke_ledger`); the next launch grants the new paths again (idempotent), and grants that could not be revoked are rebased to the new paths. Each folder is renamed (same volume, instant) or copied with progress; any failure or cancellation undoes everything. Then `hermes.toml` is written, the copied sources are deleted (files in use are reported, not fatal) and Hermes restarts. Hard links between the CAS and instances become separate copies when moving across volumes.
+
+The updater and the uninstaller never delete these folders (`docs/06-release.md`). `DataDirs::ensure()` creates the base folders idempotently.
 
 #### 5.1.1 Sandboxed sessions: the virtual drive (Windows)
 
@@ -912,7 +937,7 @@ Online features need credentials that belong to **Hermes' own** application regi
 
 | Platform | Format | Notes |
 |---|---|---|
-| Windows | **MSI** (WiX via `cargo-wix` or `cargo-packager`) and/or **MSIX** | Authenticode signing (EV/OV certificate or Azure Trusted Signing). MSIX has its own FS sandbox/virtualization that may conflict with our sandbox, the virtual drive and the virtualized `%APPDATA%` **[to evaluate]**. Per-user install (no admin) by default. Portable `.zip` (`portable.txt`). |
+| Windows | **MSI** (WiX via `cargo-wix` or `cargo-packager`) and/or **MSIX** | Authenticode signing (EV/OV certificate or Azure Trusted Signing). MSIX has its own FS sandbox/virtualization that may conflict with our sandbox, the virtual drive and the virtualized `%APPDATA%` **[to evaluate]**. Per-user install (no admin) by default. Portable `.zip` (`portable.txt` marks it for the updater; data lives next to the executable in every install kind, §5.1). |
 | Linux | **AppImage** and **Flatpak** (+ optional `.deb`/`.rpm`, `tar.gz`) | Flatpak: the app already runs inside Flatpak's bubblewrap; creating a nested sandbox requires `flatpak-spawn --sandbox` or specific permissions — **a serious risk for the security differentiator** (see 10.1). AppImage: depends on FUSE; updates via zsync. |
 | macOS | **.dmg** with a universal `.app` (arm64 + x86_64) | Developer ID signing + **notarization**; hardened runtime; minimal entitlements. Downloaded Java must also be able to run (quarantine attribute handled by the launcher). |
 

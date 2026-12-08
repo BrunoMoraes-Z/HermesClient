@@ -20,12 +20,22 @@ Every release publishes, for `windows-x86_64`:
 | Asset | Contents |
 |---|---|
 | `HermesClient-<version>-windows-x86_64-setup.exe` | NSIS installer. Per-user install (no administrator rights) to `%LOCALAPPDATA%\Programs\Hermes Client`, Start menu shortcut, uninstaller registered in *Apps & features* (HKCU). English and Brazilian Portuguese UI (follows the Windows display language). |
-| `HermesClient-<version>-windows-x86_64-portable.zip` | `hermes.exe`, `portable.txt`, `LICENSE.txt`, `NOTICE.txt`. With `portable.txt` next to the executable all data lives in `.\data` (`hermes-store` `DataDirs::discover`). |
+| `HermesClient-<version>-windows-x86_64-portable.zip` | `hermes.exe`, `portable.txt`, `LICENSE.txt`, `NOTICE.txt`. Data lives next to the executable (`data\`, `config\`, `cache\`) like every install; `portable.txt` only tells the updater to swap `hermes.exe` in place. Copies from older versions that kept `config`/`cache` inside `.\data` keep that layout. |
 | `latest.json`, `latest.json.minisig` | Signed update manifest (§3). |
 | `SHA256SUMS.txt` | SHA-256 of the packages, for manual verification. |
 
-The installer and the uninstaller never touch user data (`%LOCALAPPDATA%\HermesClient`,
-`%APPDATA%\HermesClient`): uninstalling keeps instances, accounts and settings.
+**User data** lives next to `hermes.exe` by default (`data\`, `config\`, `cache\` and the `hermes.toml`
+bootstrap file; `docs/01-architecture.md` §5.1), or in `%LOCALAPPDATA%\HermesClient` /
+`%APPDATA%\HermesClient` (older installs that kept that location, or an install folder that is not
+writable such as `Program Files`), or in a folder the user chose. The installer, the self-update
+(silent installer or portable swap: only `hermes.exe`, `hermes.exe.old` and `hermes.exe.new` are
+written or removed) and the uninstaller never delete it. The uninstaller removes only the files it
+installed (`hermes.exe`, `LICENSE.txt`, `NOTICE.txt`, `uninstall.exe`, the shortcut and the
+registry keys); when `data\instances` exists next to `hermes.exe` it asks *Also delete your
+instances, worlds, settings and cache?* (default **No**; `/S` silent uninstalls always keep them) and,
+only on Yes, deletes `data\`, `config\`, `cache\` and `hermes.toml` in the install folder. Data in
+the OS folders or a custom folder is never deleted. The install folder itself is removed only when
+empty.
 
 ### 1.1 Tooling and licenses
 
