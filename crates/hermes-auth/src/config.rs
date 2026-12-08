@@ -120,6 +120,8 @@ impl AuthConfig {
     pub fn from_env() -> Self {
         let scope = std::env::var(SCOPE_ENV)
             .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| BUILD_SCOPE.map(str::to_owned))
             .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| MSA_SCOPE.to_owned());
@@ -142,8 +144,17 @@ impl AuthConfig {
     }
 }
 
+/// Client ID baked in at compile time from `HERMES_BUILD_MSA_CLIENT_ID` (release builds, see the
+/// `justfile`). The runtime variable [`CLIENT_ID_ENV`] always wins over it.
+const BUILD_CLIENT_ID: Option<&str> = option_env!("HERMES_BUILD_MSA_CLIENT_ID");
+/// Scope baked in at compile time from `HERMES_BUILD_MSA_SCOPE`; [`SCOPE_ENV`] wins over it.
+const BUILD_SCOPE: Option<&str> = option_env!("HERMES_BUILD_MSA_SCOPE");
+
 fn client_id_from_env() -> Option<String> {
-    std::env::var(CLIENT_ID_ENV).ok().and_then(|v| normalize_client_id(&v))
+    std::env::var(CLIENT_ID_ENV)
+        .ok()
+        .and_then(|v| normalize_client_id(&v))
+        .or_else(|| BUILD_CLIENT_ID.and_then(normalize_client_id))
 }
 
 fn normalize_client_id(raw: &str) -> Option<String> {

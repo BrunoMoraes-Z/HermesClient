@@ -88,9 +88,16 @@ impl Default for CurseForgeConfig {
 }
 
 impl CurseForgeConfig {
-    /// Reads the key from `HERMES_CURSEFORGE_API_KEY` (empty = absent).
+    /// Reads the key from `HERMES_CURSEFORGE_API_KEY` (empty = absent), falling back to the key
+    /// baked in at compile time from `HERMES_BUILD_CURSEFORGE_API_KEY` (release builds, see the
+    /// `justfile`).
     pub fn from_env() -> Self {
-        let api_key = std::env::var(API_KEY_ENV).ok().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty());
+        const BUILD_KEY: Option<&str> = option_env!("HERMES_BUILD_CURSEFORGE_API_KEY");
+        let api_key = std::env::var(API_KEY_ENV)
+            .ok()
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty())
+            .or_else(|| BUILD_KEY.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()));
         Self { api_key: api_key.map(SecretString::new), ..Self::default() }
     }
 
