@@ -69,6 +69,8 @@ pub enum ButtonKind {
     Primary,
     Secondary,
     Ghost,
+    /// Destructive confirmation (delete): `danger` background.
+    Danger,
 }
 
 /// Button with optional leading icon. Height 34 (30 when `dense`).
@@ -85,6 +87,7 @@ pub fn button(
         ButtonKind::Primary => (c.accent, c.accent_hover, c.accent_fg, None),
         ButtonKind::Secondary => (c.surface2, c.surface3, c.text, Some(c.border)),
         ButtonKind::Ghost => (Hsla::transparent_black(), c.surface2, c.text, None),
+        ButtonKind::Danger => (c.danger, c.danger.opacity(0.85), c.accent_fg, None),
     };
     div()
         .id(id)

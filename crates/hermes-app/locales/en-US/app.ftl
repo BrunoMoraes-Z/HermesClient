@@ -562,3 +562,31 @@ offline-profiles = Offline profiles
 offline-profile-active = Active
 offline-save-profile = Save as an offline profile
 offline-create-action = Create profile
+
+# Library groups (header menu, inline rename, delete)
+library-new-group = New group
+library-group-rename = Rename group
+library-group-delete = Delete group…
+library-collapse-all = Collapse all
+library-expand-all = Expand all
+library-group-name-placeholder = Group name
+library-group-edit-hint = Enter to save · Esc to cancel
+library-group-name-empty = Type a name.
+library-group-name-too-long = The name can have at most { $max } characters.
+library-group-name-invalid = The name cannot contain tabs or line breaks.
+library-group-name-duplicate = A group with this name already exists.
+library-group-delete-title = Delete “{ $name }”?
+library-group-delete-body = { $count ->
+    [0] The group is empty. No instance is affected.
+    [one] Its instance is not deleted: it moves to “Ungrouped”.
+   *[other] Its { $count } instances are not deleted: they move to “Ungrouped”.
+}
+library-group-delete-action = Delete group
+toast-group-deleted = { $count ->
+    [0] Group “{ $name }” deleted.
+    [one] Group “{ $name }” deleted. 1 instance moved to “Ungrouped”.
+   *[other] Group “{ $name }” deleted. { $count } instances moved to “Ungrouped”.
+}
+toast-group-busy = “{ $name }” cannot be deleted now: “{ $instance }” is being installed or updated. Try again when it finishes.
+palette-rename-group = Rename group: { $name }
+palette-delete-group = Delete group: { $name }

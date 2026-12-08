@@ -24,6 +24,9 @@ enum PaletteAction {
     AddMicrosoft,
     CreateOffline,
     SwitchAccount(String),
+    NewGroup,
+    RenameGroup(String),
+    DeleteGroup(String),
 }
 
 struct PaletteItem {
@@ -385,6 +388,30 @@ impl HermesApp {
                 action: PaletteAction::Go(Route::Instance { id: i.id.clone(), tab: crate::app::InstanceTab::Content }),
             });
         }
+        // Library groups: create, rename, delete.
+        items.push(PaletteItem {
+            icon: IconName::FolderPlus,
+            label: t(cx, "library-new-group"),
+            hint: t(cx, "palette-kind-action"),
+            action: PaletteAction::NewGroup,
+        });
+        let groups = AppModels::get(cx).instances.read(cx).groups.clone();
+        for g in groups.iter().filter(|g| !g.id.is_empty()) {
+            items.push(PaletteItem {
+                icon: IconName::FolderPen,
+                label: ta(cx, "palette-rename-group", crate::args![("name", g.name.clone())]),
+                hint: t(cx, "palette-kind-action"),
+                action: PaletteAction::RenameGroup(g.id.clone()),
+            });
+        }
+        for g in groups.iter().filter(|g| !g.id.is_empty()) {
+            items.push(PaletteItem {
+                icon: IconName::Trash,
+                label: ta(cx, "palette-delete-group", crate::args![("name", g.name.clone())]),
+                hint: t(cx, "palette-kind-action"),
+                action: PaletteAction::DeleteGroup(g.id.clone()),
+            });
+        }
         // Accounts: add, create an offline profile, switch, manage.
         let (accounts, default, ms_available) = {
             let s = AppModels::get(cx).accounts.read(cx);
@@ -456,6 +483,17 @@ impl HermesApp {
             PaletteAction::AddMicrosoft => self.add_microsoft_account(window, cx),
             PaletteAction::CreateOffline => self.create_offline_profile(window, cx),
             PaletteAction::SwitchAccount(id) => self.switch_account(&id, cx),
+            PaletteAction::NewGroup => self.start_new_group(window, cx),
+            PaletteAction::RenameGroup(id) => {
+                self.navigate(Route::Library, cx);
+                let settings = cx.global_mut::<crate::settings::AppSettings>();
+                if settings.config.library.group_by != hermes_store::LibraryGroupBy::Group {
+                    settings.config.library.group_by = hermes_store::LibraryGroupBy::Group;
+                    crate::settings::AppSettings::save(cx);
+                }
+                self.start_group_rename(&id, window, cx);
+            }
+            PaletteAction::DeleteGroup(id) => self.request_delete_group(&id, cx),
         }
     }
 

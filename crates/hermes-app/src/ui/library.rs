@@ -19,6 +19,7 @@ use crate::ui::menu::MenuEntry;
 use crate::ui::widgets::{ButtonKind, art, button, chip, icon, live_icon};
 
 pub mod arrange;
+pub mod groups;
 
 use arrange::SectionKey;
 use hermes_store::{LibraryGroupBy, LibrarySort};
@@ -189,6 +190,22 @@ impl HermesApp {
         arrange::sort_instances(&mut visible, prefs.sort, prefs.descending);
         let filtering = loader_filter.is_some() || !q.is_empty();
         let mut sections: Vec<AnyElement> = Vec::new();
+        let editing = self.group_editing(cx);
+        if editing == Some(groups::GroupEdit::New) && prefs.group_by == LibraryGroupBy::Group {
+            // "New group": an editable header on top until Enter (saved) or Esc (dropped).
+            let editor = self.render_group_editor(window, cx);
+            sections.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .child(icon(IconName::FolderPlus, 15., c.accent))
+                    .child(editor)
+                    .child(div().flex_1().min_w(px(12.)).h(px(1.)).ml(px(6.)).bg(c.border))
+                    .into_any_element(),
+            );
+        }
         if loaded && instances.is_empty() {
             sections.push(self.render_empty_library(cx));
         }
@@ -211,13 +228,27 @@ impl HermesApp {
                 SectionKey::GameVersion(v) => format!("version-{v}"),
                 SectionKey::All => "all".to_owned(),
             };
-            let header = title.map(|title| {
+            let editing_this = matches!(&editing, Some(groups::GroupEdit::Rename(e)) if Some(e) == gid.as_ref());
+            let title_el = if editing_this {
+                self.render_group_editor(window, cx)
+            } else {
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(title.clone().unwrap_or_default())
+                    .into_any_element()
+            };
+            let hover_group = SharedString::from(format!("section-hover-{section_id}"));
+            let header = title.map(|_| {
                 div()
                     .id(SharedString::from(format!("section-{section_id}")))
+                    .group(hover_group.clone())
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .h(px(28.))
+                    .min_w_0()
                     .when(gid.is_some(), |d| {
                         d.cursor_pointer().child(icon(
                             if collapsed { IconName::ChevronRight } else { IconName::ChevronDown },
@@ -225,18 +256,23 @@ impl HermesApp {
                             c.muted,
                         ))
                     })
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(
-                        div()
-                            .px(px(7.))
-                            .rounded(px(9.))
-                            .bg(c.surface2)
-                            .text_size(px(11.))
-                            .text_color(c.muted)
-                            .child(members.len().to_string()),
-                    )
-                    .child(div().flex_1().h(px(1.)).ml(px(6.)).bg(c.border))
-                    .when_some(gid.clone(), |d, gid| {
+                    .child(title_el)
+                    .when(!editing_this, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .px(px(7.))
+                                .rounded(px(9.))
+                                .bg(c.surface2)
+                                .text_size(px(11.))
+                                .text_color(c.muted)
+                                .child(members.len().to_string()),
+                        )
+                    })
+                    .child(div().flex_1().min_w(px(12.)).h(px(1.)).ml(px(6.)).bg(c.border))
+                    .when_some(gid.clone().filter(|_| !editing_this), |d, gid| {
+                        let menu_gid = gid.clone();
+                        let button_gid = gid.clone();
                         d.on_click(click(cx, move |_, _, cx| {
                             let m = AppModels::get(cx);
                             m.instances.update(cx, |l, cx| {
@@ -244,6 +280,37 @@ impl HermesApp {
                                 l.set_group_collapsed(&gid, !now, cx);
                             });
                         }))
+                        // Group menu: right click anywhere on the header, or the "…" button (on hover).
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.open_group_menu(&menu_gid, ev.position, cx)
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("section-menu-{section_id}")))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(26.))
+                                .rounded(px(6.))
+                                .opacity(0.)
+                                .group_hover(hover_group.clone(), |s| s.opacity(1.))
+                                .hover(move |s| s.bg(c.surface2))
+                                .cursor_pointer()
+                                .child(icon(IconName::Ellipsis, 16., c.muted))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        let at = gpui_kit::point(ev.position.x - px(180.), ev.position.y + px(14.));
+                                        this.open_group_menu(&button_gid, at, cx)
+                                    }),
+                                ),
+                        )
                     })
             });
             let mut section = div()
@@ -438,6 +505,27 @@ impl HermesApp {
                     ))))
                     .child(div().flex().gap(px(6.)).ml(px(4.)).children(chips))
                     .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("library-new-group")
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(34.))
+                            .rounded(px(8.))
+                            .bg(c.surface)
+                            .border_1()
+                            .border_color(c.border)
+                            .cursor_pointer()
+                            .hover(move |s| s.border_color(c.border_strong))
+                            .tooltip({
+                                let tip = t(cx, "library-new-group");
+                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .child(icon(IconName::FolderPlus, 15., c.muted))
+                            .on_click(click(cx, |this, w, cx| this.start_new_group(w, cx))),
+                    )
                     .child(select_like(
                         "library-group",
                         t(cx, "library-group-by"),

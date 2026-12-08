@@ -1528,13 +1528,12 @@ impl AccountsState {
                     .child(activatable(
                         button(
                             "remove-confirm",
-                            ButtonKind::Primary,
+                            ButtonKind::Danger,
                             Some(IconName::Trash),
                             t(cx, "accounts-remove"),
                             false,
                             cx,
                         )
-                        .bg(c.danger)
                         .border_1()
                         .border_color(gpui_kit::transparent_black()),
                         cx,

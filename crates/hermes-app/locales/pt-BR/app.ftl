@@ -565,3 +565,31 @@ offline-profiles = Perfis offline
 offline-profile-active = Ativo
 offline-save-profile = Salvar como perfil offline
 offline-create-action = Criar perfil
+
+# Library groups (header menu, inline rename, delete)
+library-new-group = Novo grupo
+library-group-rename = Renomear grupo
+library-group-delete = Excluir grupo…
+library-collapse-all = Recolher todos
+library-expand-all = Expandir todos
+library-group-name-placeholder = Nome do grupo
+library-group-edit-hint = Enter para salvar · Esc para cancelar
+library-group-name-empty = Digite um nome.
+library-group-name-too-long = O nome pode ter no máximo { $max } caracteres.
+library-group-name-invalid = O nome não pode conter tabulações nem quebras de linha.
+library-group-name-duplicate = Já existe um grupo com esse nome.
+library-group-delete-title = Excluir “{ $name }”?
+library-group-delete-body = { $count ->
+    [0] O grupo está vazio. Nenhuma instância é afetada.
+    [one] A instância dele não é excluída: ela vai para “Sem grupo”.
+   *[other] As { $count } instâncias dele não são excluídas: elas vão para “Sem grupo”.
+}
+library-group-delete-action = Excluir grupo
+toast-group-deleted = { $count ->
+    [0] Grupo “{ $name }” excluído.
+    [one] Grupo “{ $name }” excluído. 1 instância foi para “Sem grupo”.
+   *[other] Grupo “{ $name }” excluído. { $count } instâncias foram para “Sem grupo”.
+}
+toast-group-busy = Não é possível excluir “{ $name }” agora: “{ $instance }” está sendo instalada ou atualizada. Tente de novo quando terminar.
+palette-rename-group = Renomear grupo: { $name }
+palette-delete-group = Excluir grupo: { $name }

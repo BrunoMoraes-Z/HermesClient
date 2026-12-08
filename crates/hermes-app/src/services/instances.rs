@@ -223,6 +223,17 @@ impl InstanceList {
     }
 
     pub fn create_group(&mut self, name: String, then_move: Option<String>, cx: &mut Context<Self>) {
+        if self.mock {
+            // Mock mode: in memory only (screenshots).
+            let id = hermes_core::InstanceId::from_name(&name, "g").as_str().trim_end_matches("-g").to_owned();
+            let at = self.groups.iter().position(|g| g.id.is_empty()).unwrap_or(self.groups.len());
+            self.groups.insert(at, Group { id: id.clone(), name, collapsed: false });
+            if let Some(i) = then_move.and_then(|m| self.instances.iter_mut().find(|i| i.id == m)) {
+                i.group = id;
+            }
+            cx.notify();
+            return;
+        }
         self.mutate(
             move |r| {
                 let gid = r.create_group(&name)?;
@@ -248,15 +259,56 @@ impl InstanceList {
         self.mutate(move |r| r.set_group_collapsed(&gid, collapsed), |_, _, _| {}, cx);
     }
 
+    /// Renames a group (optimistic: the header changes at once; a failure reloads and toasts).
     pub fn rename_group(&mut self, group: &str, name: String, cx: &mut Context<Self>) {
+        if group.is_empty() {
+            return; // the implicit "Ungrouped" section has no name of its own
+        }
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) {
+            g.name = name.trim().to_owned();
+            cx.notify();
+        }
         let gid = GroupId(group.to_owned());
         self.mutate(move |r| r.rename_group(&gid, &name), |_, _, _| {}, cx);
     }
 
+    /// Deletes a group. Its instances are not deleted: they move to "Ungrouped" (optimistic), and
+    /// a toast says how many moved.
     pub fn delete_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        if group.is_empty() {
+            return;
+        }
+        let name = self.groups.iter().find(|g| g.id == group).map(|g| g.name.clone()).unwrap_or_default();
+        let moved = ungroup_locally(&mut self.groups, &mut self.instances, group);
+        cx.notify();
+        let toast = move |count: usize, cx: &mut App| {
+            AppModels::get(cx).toasts.update(cx, |t, cx| {
+                let msg = Message::new("toast-group-deleted").arg("name", name.clone()).arg("count", count as u64);
+                t.push(ToastKind::Success, msg, None, cx)
+            });
+        };
+        if self.mock {
+            toast(moved, cx);
+            return;
+        }
         let gid = GroupId(group.to_owned());
-        self.mutate(move |r| r.delete_group(&gid), |_, _, _| {}, cx);
+        self.mutate(move |r| r.delete_group(&gid), move |_, count, cx| toast(count, cx), cx);
     }
+}
+
+/// Removes `group` from the list and moves its instances to the implicit "Ungrouped" section
+/// (added if missing). Returns how many instances moved.
+fn ungroup_locally(groups: &mut Vec<Group>, instances: &mut [InstanceVm], group: &str) -> usize {
+    groups.retain(|g| g.id != group);
+    let mut moved = 0;
+    for i in instances.iter_mut().filter(|i| i.group == group) {
+        i.group.clear();
+        moved += 1;
+    }
+    if instances.iter().any(|i| i.group.is_empty()) && !groups.iter().any(|g| g.id.is_empty()) {
+        groups.push(Group { id: String::new(), name: String::new(), collapsed: false });
+    }
+    moved
 }
 
 /// Moves a deleted instance back from the trash (Undo).
@@ -434,6 +486,22 @@ mod tests {
         assert_eq!(alpha.play_secs, None);
         assert_eq!(alpha.java, 21);
         assert!(alpha.dir.as_ref().unwrap().is_dir());
+    }
+
+    #[test]
+    fn deleting_a_group_moves_its_instances_to_ungrouped() {
+        let mut groups = crate::mock::groups();
+        let mut instances = crate::mock::instances();
+        let tech = instances.iter().filter(|i| i.group == "tech").count();
+        assert!(tech > 0);
+        let total = instances.len();
+        assert_eq!(ungroup_locally(&mut groups, &mut instances, "tech"), tech);
+        assert_eq!(instances.len(), total, "instances are kept");
+        assert!(instances.iter().all(|i| i.group != "tech"));
+        assert!(!groups.iter().any(|g| g.id == "tech"));
+        assert_eq!(groups.iter().filter(|g| g.id.is_empty()).count(), 1, "ungrouped section shown once");
+        assert_eq!(ungroup_locally(&mut groups, &mut instances, "missing"), 0);
+        assert_eq!(groups.iter().filter(|g| g.id.is_empty()).count(), 1);
     }
 
     #[test]
