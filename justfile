@@ -1,7 +1,7 @@
 # Hermes Client tasks. Requires only `just` and PowerShell 7 (pwsh); no just plugins.
 #
-#   just release            release build with the credentials from .env baked into the binary
-#   just release-env        release build without baked credentials; .env is copied next to hermes.exe
+#   just release            release build with the credentials from .env baked in; runnable app in ./dist
+#   just release-env        same, without baked credentials; .env is copied into ./dist next to hermes.exe
 #   just package            installer + portable zip (credentials from .env baked in)
 #
 # Pass another env file with `just env_file=path\to\file.env release`.
@@ -30,13 +30,13 @@ check:
 fmt:
     cargo fmt --all
 
-# Release build of hermes.exe with HERMES_MSA_CLIENT_ID, HERMES_MSA_SCOPE and HERMES_CURSEFORGE_API_KEY from the env file baked in.
+# Release build with HERMES_MSA_CLIENT_ID, HERMES_MSA_SCOPE and HERMES_CURSEFORGE_API_KEY from the env file baked in; ready-to-run folder in ./dist.
 release:
-    @{{ import_env }}; Import-HermesEnv '{{ env_file }}' -Bake; $env:HERMES_REQUIRE_RESOURCES = '1'; cargo build --release --locked -p hermes-app; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Write-Host 'Built target\release\hermes.exe'
+    @{{ import_env }}; {{ stage_dist }}; Import-HermesEnv '{{ env_file }}' -Bake; $env:HERMES_REQUIRE_RESOURCES = '1'; cargo build --release --locked -p hermes-app; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Copy-HermesDist '{{ out_dir }}'
 
-# Release build without baked credentials; the env file is copied next to hermes.exe (read at startup).
+# Release build without baked credentials; ./dist gets the app plus a copy of the env file (read at startup).
 release-env:
-    @{{ import_env }}; Import-HermesEnv '{{ env_file }}'; $env:HERMES_REQUIRE_RESOURCES = '1'; cargo build --release --locked -p hermes-app; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Copy-Item '{{ env_file }}' 'target\release\.env' -Force; Write-Host 'Built target\release\hermes.exe (+ .env)'
+    @{{ import_env }}; {{ stage_dist }}; Import-HermesEnv '{{ env_file }}'; $env:HERMES_REQUIRE_RESOURCES = '1'; cargo build --release --locked -p hermes-app; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Copy-HermesDist '{{ out_dir }}' -EnvFile '{{ env_file }}'
 
 # Installer + portable zip in the output dir, with the credentials from the env file baked in.
 package *args:
@@ -80,5 +80,30 @@ function Import-HermesEnv([string]$Path, [switch]$Bake) {
         $names += $k
     }
     Write-Host ("Loaded from {0}: {1}" -f $Path, ($(if ($names) { $names -join ', ' } else { '(nothing)' })))
+}
+'''
+
+# PowerShell helper: copies the release build into a ready-to-run folder. Only the app files are
+# replaced; data, config, cache and hermes.toml created there by a previous run are kept.
+stage_dist := '''
+function Copy-HermesDist([string]$Out, [string]$EnvFile) {
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    $exe = Join-Path $target 'release\hermes.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { throw "missing $exe" }
+    New-Item -ItemType Directory -Force $Out | Out-Null
+    try { Copy-Item -LiteralPath $exe (Join-Path $Out 'hermes.exe') -Force -ErrorAction Stop }
+    catch { throw "could not replace $Out\hermes.exe (is Hermes Client running from there? close it and retry): $_" }
+    Copy-Item 'LICENSE' (Join-Path $Out 'LICENSE.txt') -Force
+    Copy-Item 'NOTICE' (Join-Path $Out 'NOTICE.txt') -Force
+    Set-Content -Encoding utf8 -Path (Join-Path $Out 'portable.txt') -Value @(
+        'Hermes Client portable mode.',
+        'Your data is stored next to hermes.exe (folders data, config and cache; hermes.toml remembers the location).',
+        'Updates replace hermes.exe in place (Settings > About & updates).'
+    )
+    if ($EnvFile) {
+        if (Test-Path -LiteralPath $EnvFile) { Copy-Item -LiteralPath $EnvFile (Join-Path $Out '.env') -Force }
+        else { Write-Warning "$EnvFile not found: no .env copied" }
+    }
+    Write-Host ("Ready to run: {0}" -f (Join-Path (Resolve-Path $Out) 'hermes.exe'))
 }
 '''

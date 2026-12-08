@@ -103,8 +103,8 @@ The [`justfile`](justfile) needs only [`just`](https://github.com/casey/just) an
 
 | Command | What it does |
 |---|---|
-| `just release` | Release build of `hermes.exe` with the `HERMES_*` credentials from `.env` compiled in (as `HERMES_BUILD_*`), so the exe works without a `.env` |
-| `just release-env` | Release build without compiled-in credentials; `.env` is copied next to `hermes.exe` and read at startup |
+| `just release` | Release build with the `HERMES_*` credentials from `.env` compiled in (as `HERMES_BUILD_*`), then a ready-to-run folder in `dist/` (`hermes.exe`, license files). Data folders created there by earlier runs are kept |
+| `just release-env` | Same, without compiled-in credentials; `.env` is copied into `dist/` next to `hermes.exe` and read at startup |
 | `just package` / `just package-portable` | Installer + portable zip (or only the zip) in `dist/`, with credentials compiled in |
 | `just env-check` | Lists which variables the env file provides (names only, never values) |
 | `just check` | Format check, clippy and tests, as in CI |
