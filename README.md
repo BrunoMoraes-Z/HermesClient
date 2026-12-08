@@ -95,6 +95,20 @@ Online features need credentials that belong to **your own** application registr
 | `HERMES_MSA_SCOPE` | Optional OAuth scope override (default `XboxLive.signin offline_access`). |
 | `HERMES_CURSEFORGE_API_KEY` | CurseForge API key for this application. Without it, CurseForge is disabled and Modrinth keeps working. |
 
+### Release builds (`justfile`)
+
+The [`justfile`](justfile) needs only [`just`](https://github.com/casey/just) and PowerShell 7, no plugins:
+
+| Command | What it does |
+|---|---|
+| `just release` | Release build of `hermes.exe` with the `HERMES_*` credentials from `.env` compiled in (as `HERMES_BUILD_*`), so the exe works without a `.env` |
+| `just release-env` | Release build without compiled-in credentials; `.env` is copied next to `hermes.exe` and read at startup |
+| `just package` / `just package-portable` | Installer + portable zip (or only the zip) in `dist/`, with credentials compiled in |
+| `just env-check` | Lists which variables the env file provides (names only, never values) |
+| `just check` | Format check, clippy and tests, as in CI |
+
+Use another file with `just env_file=path\to\prod.env release`. Variables set at runtime (environment or a `.env` next to the exe) always override compiled-in values. Anything compiled in can be extracted from the binary, so only embed credentials meant for distribution with the app. The release workflow does the same from the optional `HERMES_MSA_CLIENT_ID`, `HERMES_MSA_SCOPE` and `HERMES_CURSEFORGE_API_KEY` repository secrets.
+
 Never reuse client IDs or API keys issued to other launchers: it breaks their terms of use and can get both applications blocked.
 
 ## Architecture

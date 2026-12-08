@@ -59,6 +59,11 @@ jobs:
 
       - name: Build packages (installer + portable zip)
         shell: pwsh
+        env:
+          # Optional: credentials baked into the release binary (empty when the secret is unset).
+          HERMES_BUILD_MSA_CLIENT_ID: ${{ secrets.HERMES_MSA_CLIENT_ID }}
+          HERMES_BUILD_MSA_SCOPE: ${{ secrets.HERMES_MSA_SCOPE }}
+          HERMES_BUILD_CURSEFORGE_API_KEY: ${{ secrets.HERMES_CURSEFORGE_API_KEY }}
         run: ./scripts/package-windows.ps1 -Version $env:VERSION -OutDir dist
 
       - name: Build the release tool
