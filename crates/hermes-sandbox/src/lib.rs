@@ -171,8 +171,9 @@ impl Default for SpawnOptions {
 
 /// Mitigations applied through `PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY` when
 /// `SpawnOptions::process_mitigations` is `true` (bits from `winbase.h`):
-/// force-relocate images, heap-terminate, bottom-up + high-entropy ASLR, strict
-/// handle checks, extension-point disable, no remote images, plus
+/// force-relocate images, heap-terminate, bottom-up + high-entropy ASLR,
+/// extension-point disable, no remote images, strict handle checks explicitly
+/// **off** (they crashed LWJGL 2 games, see `cmdline.rs`), plus
 /// `IMAGE_LOAD_NO_LOW_LABEL` when `block_low_label_images`.
 ///
 /// Tested with `java -version` and a Java program (JDK 8/21/25) inside the

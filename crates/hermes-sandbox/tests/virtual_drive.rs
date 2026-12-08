@@ -96,6 +96,61 @@ fn stale_mapping_is_adopted_or_cleaned() {
     assert!(drive_exists(g.letter().unwrap()));
 }
 
+const HELPER_ROOT_ENV: &str = "HERMES_VDRIVE_HELPER_ROOT";
+
+/// Not a test: the "other launcher" of `drive_shared_with_another_live_process_is_never_removed`,
+/// run in a child process (this test binary re-executed). Maps the root, prints the letter and
+/// keeps the guard until stdin closes or the process is killed.
+#[test]
+#[ignore = "helper process for the cross-process virtual drive test"]
+fn helper_other_launcher_holds_the_drive() {
+    use std::io::{Read, Write};
+    let Some(root) = std::env::var_os(HELPER_ROOT_ENV) else { return };
+    let g = VirtualDrive::acquire(Path::new(&root)).unwrap();
+    println!("HELPER-LETTER={}", g.letter().unwrap());
+    std::io::stdout().flush().unwrap();
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    drop(g);
+}
+
+#[test]
+fn drive_shared_with_another_live_process_is_never_removed() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let root = tempfile::tempdir().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "helper_other_launcher_holds_the_drive", "--nocapture", "--test-threads=1"])
+        .env(HELPER_ROOT_ENV, root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let letter = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find_map(|l| l.split("HELPER-LETTER=").nth(1).and_then(|s| s.trim().chars().next()))
+        .expect("helper letter");
+    assert!(drive_exists(letter));
+
+    // Another launcher starting up must not break the live one.
+    assert!(VirtualDrive::cleanup_stale(root.path()).unwrap().is_empty(), "owner alive → kept");
+    assert!(drive_exists(letter));
+    // Sharing it, then dropping our last guard, keeps it too.
+    let g = VirtualDrive::acquire(root.path()).unwrap();
+    assert_eq!(g.letter(), Some(letter), "adopts the live mapping");
+    drop(g);
+    assert!(drive_exists(letter), "still used by the other process");
+
+    // The other launcher crashes (killed, no cleanup): its mapping is stale now.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(drive_exists(letter), "DOS devices outlive their creator");
+    assert_eq!(VirtualDrive::cleanup_stale(root.path()).unwrap(), vec![letter], "owner dead → removed");
+    assert!(!drive_exists(letter));
+}
+
 /// The container can list the drive root and the folders leading to its grants
 /// (ListOnly, non-inherited) but not read sibling content; the ledger records
 /// host paths.

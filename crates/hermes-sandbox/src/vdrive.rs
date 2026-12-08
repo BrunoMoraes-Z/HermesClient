@@ -15,6 +15,11 @@
 //!   root inside this process and removed when the last guard drops.
 //! - [`VirtualDrive::cleanup_stale`] removes mappings to the root left behind by
 //!   a crashed launcher (call it at startup).
+//! - Mappings are per logon session, so several Hermes processes (the app and a
+//!   test, two app windows) may share one. Each process holds a kernel-object
+//!   *lease* on the mappings it uses, and neither `cleanup_stale` nor the last
+//!   guard of a process removes a mapping another live process still leases
+//!   (Windows: `windows::vdrive` module docs).
 //! - [`DriveMapping`] is the pure path translation (host path ⇄ drive path),
 //!   independent of the OS so it can be unit-tested everywhere.
 //!
@@ -195,6 +200,8 @@ fn strip_root_ci<'a>(s: &'a str, root: &str) -> Option<&'a str> {
 struct Entry {
     mapping: DriveMapping,
     count: usize,
+    /// This process' cross-process claim on the mapping (`None` in unit tests).
+    lease: Option<os::Lease>,
 }
 
 /// Per-process bookkeeping of mapped roots (independent roots, one letter
@@ -231,18 +238,26 @@ impl Registry {
                 mapping.letter
             )));
         }
-        self.entries.insert(key.to_owned(), Entry { mapping: mapping.clone(), count: 1 });
+        self.entries.insert(key.to_owned(), Entry { mapping: mapping.clone(), count: 1, lease: None });
         Ok(Some(mapping))
     }
 
-    /// Drops one reference; returns the mapping when it was the last one (to unmap).
-    fn release(&mut self, key: &str) -> Option<DriveMapping> {
+    /// Attaches this process' lease to the entry of `key`.
+    fn set_lease(&mut self, key: &str, lease: os::Lease) {
+        if let Some(e) = self.entries.get_mut(key) {
+            e.lease = Some(lease);
+        }
+    }
+
+    /// Drops one reference; returns the mapping (and its lease) when it was the
+    /// last one (to unmap unless another process still leases it).
+    fn release(&mut self, key: &str) -> Option<(DriveMapping, Option<os::Lease>)> {
         let e = self.entries.get_mut(key)?;
         e.count = e.count.saturating_sub(1);
         if e.count > 0 {
             return None;
         }
-        self.entries.remove(key).map(|e| e.mapping)
+        self.entries.remove(key).map(|e| (e.mapping, e.lease))
     }
 
     fn get(&self, key: &str) -> Option<&DriveMapping> {
@@ -284,19 +299,30 @@ impl VirtualDrive {
         let key = key_of(&host);
         let mut reg = registry();
         let reg = reg.get_or_insert_with(Registry::default);
-        let fresh = reg.get(&key).is_none();
+        if reg.get(&key).is_some() {
+            let mapping = reg.acquire(&key, &host, |_, _| Ok(None))?;
+            return Ok(VirtualDriveGuard { key, mapping });
+        }
+        // First use in this process: map (or adopt) and lease atomically with
+        // respect to the other Hermes processes of the logon session.
+        let _lock = os::lock()?;
         let Some(mapping) = reg.acquire(&key, &host, os::map)? else {
             return Ok(VirtualDriveGuard { key: String::new(), mapping: None });
         };
-        if fresh {
-            tracing::info!(letter = %mapping.letter, root = %host.display(), "virtual drive mapped");
+        match os::lease(&mapping) {
+            Ok(lease) => reg.set_lease(&key, lease),
+            // The game still works; only the protection against another
+            // launcher's cleanup is lost.
+            Err(e) => tracing::warn!(letter = %mapping.letter, error = %e, "could not take the virtual drive lease"),
         }
+        tracing::info!(letter = %mapping.letter, root = %host.display(), "virtual drive mapped");
         Ok(VirtualDriveGuard { key, mapping: Some(mapping) })
     }
 
     /// Removes drive mappings pointing at `root` that this process does not
-    /// use (left by a crashed launcher). Returns the letters removed.
-    /// Call once at startup.
+    /// use and that no other live Hermes process leases (left by a crashed
+    /// launcher, or a plain `subst`). Returns the letters removed.
+    /// Call once at startup; safe to call while other launchers run.
     pub fn cleanup_stale(root: &Path) -> Result<Vec<char>, SandboxError> {
         let host = match canonical_root(root) {
             Ok(h) => h,
@@ -308,6 +334,7 @@ impl VirtualDrive {
         if reg.as_ref().is_some_and(|r| r.get(&key).is_some()) {
             return Ok(Vec::new());
         }
+        let _lock = os::lock()?;
         os::remove_all_for(&host)
     }
 
@@ -358,17 +385,35 @@ impl Drop for VirtualDriveGuard {
         // Unmap while holding the lock: a concurrent `acquire` of the same root
         // must not adopt a definition that is about to be removed.
         let mut reg = registry();
-        if let Some(mapping) = reg.as_mut().and_then(|r| r.release(&self.key)) {
-            match os::unmap(&mapping) {
-                Ok(()) => tracing::info!(letter = %mapping.letter, "virtual drive removed"),
-                Err(e) => tracing::warn!(letter = %mapping.letter, error = %e, "failed to remove virtual drive"),
-            }
+        let Some((mapping, lease)) = reg.as_mut().and_then(|r| r.release(&self.key)) else { return };
+        let lock = os::lock();
+        drop(lease);
+        if let Err(e) = lock {
+            // Leaving it mapped is the safe side: the next `cleanup_stale` or
+            // `acquire` of any Hermes process deals with it.
+            tracing::warn!(letter = %mapping.letter, error = %e, "virtual drive kept: could not take the lock");
+            return;
+        }
+        if os::leased_elsewhere(&mapping) {
+            tracing::info!(letter = %mapping.letter, "virtual drive kept: still used by another Hermes process");
+            return;
+        }
+        match os::unmap(&mapping) {
+            Ok(()) => tracing::info!(letter = %mapping.letter, "virtual drive removed"),
+            Err(e) => tracing::warn!(letter = %mapping.letter, error = %e, "failed to remove virtual drive"),
         }
     }
 }
 
 #[cfg(windows)]
-use crate::windows::vdrive as os;
+mod os {
+    pub use crate::windows::vdrive::{Lease, lease, lock, map, remove_all_for, unmap};
+
+    /// Does another process lease `m`? (This process' own lease is already dropped.)
+    pub fn leased_elsewhere(m: &super::DriveMapping) -> bool {
+        crate::windows::vdrive::leased(m.letter, &m.nt_target())
+    }
+}
 
 #[cfg(not(windows))]
 mod os {
@@ -387,6 +432,23 @@ mod os {
 
     pub fn remove_all_for(_host: &Path) -> Result<Vec<char>, SandboxError> {
         Ok(Vec::new())
+    }
+
+    #[derive(Debug)]
+    pub struct Lease;
+
+    pub struct Lock;
+
+    pub fn lease(_m: &DriveMapping) -> Result<Lease, SandboxError> {
+        Ok(Lease)
+    }
+
+    pub fn lock() -> Result<Lock, SandboxError> {
+        Ok(Lock)
+    }
+
+    pub fn leased_elsewhere(_m: &DriveMapping) -> bool {
+        false
     }
 }
 
@@ -485,15 +547,16 @@ mod tests {
         let b2 = r.acquire(&key_of(Path::new(r"c:\program files\java\JDK-25\")), jdk, |_, _| panic!("must reuse")).unwrap();
         assert_eq!(b2.unwrap().letter, 'Y');
         // Reference counting is per root.
-        assert_eq!(r.release(&key_of(data)), None);
-        assert_eq!(r.release(&key_of(data)), Some(a.clone()));
-        assert_eq!(r.release(&key_of(data)), None, "already gone");
-        assert_eq!(r.release(&key_of(jdk)), None);
+        let mut release = |k: &str| r.release(k).map(|(m, _)| m);
+        assert_eq!(release(&key_of(data)), None);
+        assert_eq!(release(&key_of(data)), Some(a.clone()));
+        assert_eq!(release(&key_of(data)), None, "already gone");
+        assert_eq!(release(&key_of(jdk)), None);
         assert_eq!(r.letters(), vec!['Y']);
         // A third root may now take Z again, but not Y.
         let c = r.acquire("c", Path::new(r"D:\jdk"), fake(&[])).unwrap().unwrap();
         assert_eq!(c.letter, 'Z');
-        assert_eq!(r.release(&key_of(jdk)), Some(b));
+        assert_eq!(r.release(&key_of(jdk)).map(|(m, _)| m), Some(b));
     }
 
     #[test]

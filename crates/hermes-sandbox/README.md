@@ -62,6 +62,19 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
 - The guard's `Drop` decrements the count; the last one removes the definition with
   `DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_RAW_TARGET_PATH` (only our target).
 - `VirtualDrive::cleanup_stale(root)` (call at startup) removes untracked mappings to the root.
+- **Ownership across processes.** A `DefineDosDevice` mapping belongs to the logon session, so
+  two Hermes processes on the same data root (the app and a test, two app windows) share it.
+  Each process that uses a mapping holds a *lease*: a named event
+  `Local\HermesClient.vdrive.<logon LUID>.<letter>.<FNV-1a of the NT target>`. Neither
+  `cleanup_stale` nor the last guard of a process removes a mapping whose lease another process
+  still holds; a mapping another process leases is shared (adopted), not redefined. Kernel
+  objects live while some process has a handle to them and Windows closes the handles of a
+  process that exits or crashes, so a crashed launcher never leaves a lease behind and PID reuse
+  cannot fake ownership (nothing is keyed by PID). Map/lease and unlease/unmap/cleanup are
+  serialized across processes by the named mutex `Local\HermesClient.vdrive-lock.<logon LUID>`
+  (an abandoned mutex is taken over). The game needs no lease of its own: it lives in the
+  launcher's kill-on-close Job Object. If the lock cannot be taken on release, the mapping is
+  left in place (the safe side) for the next `cleanup_stale`/`acquire`.
 - `SpawnOptions::virtual_drive`: grants are translated back to **host** paths (the ACL ledger
   stays valid after the drive is gone), and the container SID gets `GrantAccess::ListOnly`
   (read+execute on *this folder only*, never inherited) on the root and every folder between it
@@ -119,8 +132,9 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
    `FWPM_CONDITION_ALE_PACKAGE_ID` installed by an elevated helper service (docs §5.3/§9.5).
 
 Mitigations (`windows_mitigations(block_low_label_images)`): force-relocate images,
-heap-terminate, bottom-up ASLR, high-entropy ASLR, strict handle checks, extension-point disable,
-no remote images — in every profile — plus **no Low-label images (`IMAGE_LOAD_NO_LOW_LABEL`) in
+heap-terminate, bottom-up ASLR, high-entropy ASLR, extension-point disable, no remote images and
+strict handle checks explicitly **ALWAYS_OFF** (they turned stale-handle bugs in GPU drivers and
+native libraries into 0xC0000008 crashes, measured with LWJGL 2) — in every profile — plus **no Low-label images (`IMAGE_LOAD_NO_LOW_LABEL`) in
 `Strict` only** (decision 2, see risk 10). `SpawnOptions::block_low_label_images: Option<bool>`
 overrides the profile default (`None` = `Strict` on, `Balanced`/`Off` off); the applied value is in
 `SpawnReport::low_label_images_blocked`. Either way the game stays inside the AppContainer; the
@@ -156,12 +170,15 @@ Integration tests (`tests/windows_sandbox.rs`) really spawn processes:
 | JDK 25 probe | **fails**: `InternalError: Error loading java.security file` (see risks) |
 | JDK 25 from a **copy** under a `subst` drive whose root the container may list (ignored test) | **works** (temp file, SecureRandom, everything above) |
 
-Virtual drive (`tests/virtual_drive.rs`, 3 run by default + 1 ignored):
+Virtual drive (`tests/virtual_drive.rs`, 4 run by default + 1 ignored + 1 ignored helper; unit
+tests in `src/windows/vdrive.rs` for leases, the lock and cleanup with a real child process):
 
 | Check | Result |
 |---|---|
 | Acquire twice → same letter; drop one → still mapped; drop both → removed | OK |
 | Stale `subst` mapping to the root → adopted by `acquire` and removed with the last guard; `cleanup_stale` removes untracked ones and leaves tracked roots alone | OK |
+| Another live process (this test binary re-executed) holds the drive → `cleanup_stale` keeps it; `acquire` adopts it and dropping our guard keeps it; after the other process is killed, `cleanup_stale` removes it | OK |
+| Lease held through a child process: alive → in use; killed → gone; new processes (any PID) own nothing; abandoned lock is taken over | OK |
 | `cmd /c dir Z:\ & dir Z:\instances & type Z:\instances\other\secret.txt` in the AppContainer | root and `instances` listed (ListOnly), sibling instance content **denied**; ledger has host paths only |
 | JDK 25 (copy inside the data root) via `Z:` in the AppContainer (ignored test) | `java -version` OK; `toRealPath()` → `Z:\instances\vd-jdk25-1\.minecraft` and `Z:\instances\vd-jdk25-1` **OK**; temp file and `SecureRandom` OK |
 | Same probe: `Files.isWritable()` on a writable dir/file | **false** (see risks: JDK limitation); `ZipFileSystem` opens read-only |

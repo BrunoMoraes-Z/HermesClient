@@ -18,12 +18,20 @@ const MAX_APPCONTAINER_NAME: usize = 64;
 const APPCONTAINER_PREFIX: &str = "HermesClient.";
 
 // PROCESS_CREATION_MITIGATION_POLICY_* bits (winbase.h). Each policy uses a
-// 4-bit field; value 1 in the field means ALWAYS_ON.
+// 4-bit field; value 1 in the field means ALWAYS_ON, value 2 ALWAYS_OFF.
 const FORCE_RELOCATE_IMAGES_ALWAYS_ON: u64 = 0x1 << 8;
 const HEAP_TERMINATE_ALWAYS_ON: u64 = 0x1 << 12;
 const BOTTOM_UP_ASLR_ALWAYS_ON: u64 = 0x1 << 16;
 const HIGH_ENTROPY_ASLR_ALWAYS_ON: u64 = 0x1 << 20;
-const STRICT_HANDLE_CHECKS_ALWAYS_ON: u64 = 0x1 << 24;
+/// Strict handle checks are explicitly **off** (not merely omitted, so an AppContainer default
+/// cannot turn them on). With them, any use of an invalid handle raises a non-continuable
+/// `STATUS_INVALID_HANDLE` (0xC0000008) and kills the game. GPU drivers and native
+/// window/audio/input libraries do close or reuse stale handles on some code paths: LWJGL 2
+/// (Minecraft ≤ 1.12.2) died in ~1 of 3 launches during `Display.create` (the same 0xC0000008 was
+/// reported for a 1.21.1 pack with the Controlify mod/SDL natives), while the same launches without
+/// this policy never failed (`docs/02-sandbox.md` §2.1.6). The policy only hardens handle-reuse exploits; the
+/// AppContainer boundary is unaffected.
+const STRICT_HANDLE_CHECKS_ALWAYS_OFF: u64 = 0x2 << 24;
 const EXTENSION_POINT_DISABLE_ALWAYS_ON: u64 = 0x1 << 32;
 const IMAGE_LOAD_NO_REMOTE_ALWAYS_ON: u64 = 0x1 << 52;
 const IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON: u64 = 0x1 << 56;
@@ -34,7 +42,7 @@ pub const BASE_MITIGATIONS: u64 = FORCE_RELOCATE_IMAGES_ALWAYS_ON
     | HEAP_TERMINATE_ALWAYS_ON
     | BOTTOM_UP_ASLR_ALWAYS_ON
     | HIGH_ENTROPY_ASLR_ALWAYS_ON
-    | STRICT_HANDLE_CHECKS_ALWAYS_ON
+    | STRICT_HANDLE_CHECKS_ALWAYS_OFF
     | EXTENSION_POINT_DISABLE_ALWAYS_ON
     | IMAGE_LOAD_NO_REMOTE_ALWAYS_ON;
 
@@ -66,7 +74,7 @@ pub fn appcontainer_name(instance: &InstanceId) -> String {
     format!("{APPCONTAINER_PREFIX}{head}{suffix}")
 }
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         h ^= u64::from(*b);
@@ -261,6 +269,14 @@ mod tests {
         const ACG: u64 = 0x1 << 36;
         const CIG: u64 = 0x1 << 44;
         assert_eq!(mitigations(true) & (WIN32K | ACG | CIG), 0);
+    }
+
+    #[test]
+    fn strict_handle_checks_are_explicitly_off() {
+        // Field at bits 24..28: 2 = ALWAYS_OFF (1 would kill LWJGL 2 / SDL games, see the constant).
+        for block in [false, true] {
+            assert_eq!((mitigations(block) >> 24) & 0xF, 0x2);
+        }
     }
 
     #[test]
