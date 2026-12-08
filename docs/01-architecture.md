@@ -92,6 +92,7 @@ HermesClient/
 │   ├── hermes-launch/         # pipeline: resolve → download → verify → build LaunchPlan (in progress)
 │   ├── hermes-sandbox/        # runs a LaunchPlan under a policy (own document)
 │   ├── hermes-servers/        # Server Hub (opt-in): RCON client, Pterodactyl/Pelican Client API, saved connections
+│   ├── hermes-local-servers/  # local servers: catalogs (Vanilla/Paper/Fabric/Forge/hybrids), install, run, worlds, plugins
 │   ├── hermes-skin-render/    # software rasterizer of the player model (skins, capes, heads); no I/O
 │   ├── hermes-theme/          # theme model, built-in themes, user TOML themes, contrast checks
 │   └── hermes-update/         # signed self-update (minisign manifest, staging, apply) + `hermes-release` tool
@@ -123,6 +124,7 @@ Shared external dependency versions are declared in `[workspace.dependencies]` (
 | `hermes-launch` | Orchestrates the pipeline (section 6) and produces a `LaunchPlan`; hands it to the sandbox; parses the log. Currently a skeleton that depends only on `hermes-core`. | (planned) `hermes-core`, `hermes-meta`, `hermes-net`, `hermes-store`, `hermes-java`, `hermes-auth`, `hermes-instance`, `hermes-sandbox` | GPUI |
 | `hermes-sandbox` | Receives `LaunchPlan` + `SandboxPolicy`, creates the confined process, exposes output streams and control (kill). | `hermes-core`, `tokio` (+ OS crates such as `windows`) | GPUI, network (`hermes-net`) |
 | `hermes-servers` | "Server Hub", opt-in (`[features] server_hub` in `config.toml`, default off): async Minecraft RCON client (login, fragmented responses via the sentinel trick, timeouts, reconnection, plain-text warning via `NetworkScope`); Pterodactyl Client API (Pelican-compatible): servers (paginated), resources, power, commands, console websocket (token refresh, reconnection), files (signed download/upload URLs), backups, databases, schedules, allocations, startup variables; HTTP 429 retry, TLS-only (plain HTTP only to localhost when allowed), size limits; saved connections (`<data>/server-hub/connections.toml`, versioned) with passwords/API keys only in the secret vault; `§`/ANSI → styled spans. No UI. | `hermes-core`, `hermes-net`, `hermes-store`, `tokio`, `reqwest`, `tokio-tungstenite` (rustls) | GPUI, `hermes-launch`, `hermes-sandbox` |
+| `hermes-local-servers` | Local servers (Minecraft servers run on this PC, `docs/03-integrations.md` §11): version catalogs per server software (Mojang, PaperMC Fill v3, Purpur, Fabric meta, Forge/NeoForge Maven, MohistMC, GitHub releases) with hash verification or TOFU pins; install (Forge/NeoForge installer run sandboxed; Forge 1.3.2–1.5.2 jar-mod merge); `<data>/servers/<id>/hermes-server.toml`; EULA gate; lossless `server.properties` + typed schema; MOTD; icon; process management (stdin console, parsed output via `hermes-servers::log_line`, graceful stop, crash detection, CPU/RAM); worlds and data packs; plugins/mods from Modrinth, Hangar and CurseForge. No UI. Separate from `hermes-servers` because it spawns processes through `hermes-sandbox`. | `hermes-core`, `hermes-store`, `hermes-net`, `hermes-meta`, `hermes-java`, `hermes-sandbox`, `hermes-instance`, `hermes-servers`, `hermes-launch` (legacy jar-mod/FML helpers only) | GPUI |
 | `hermes-skin-render` | Software renderer of the Minecraft player model (docs/03 §2.5): skin normalization (legacy 64×32), box UV layout, idle pose, z-buffered perspective rasterizer, cape/head thumbnails. Input RGBA, output RGBA/BGRA. | — | GPUI, any I/O |
 | `hermes-theme` | Theme token model (semantic colors), the 6 built-in themes (Hermes, Light, Dracula, One Dark Pro, Darcula, Classic), loading/validation of user TOML themes, WCAG contrast checks. | `serde`, `toml` | GPUI (the mapping to GPUI lives in `hermes-app`; decided, see 10.2) |
 | `hermes-update` | Launcher self-update (`docs/06-release.md`): fetch and verify the signed release manifest (minisign/Ed25519, public key embedded), SemVer/channel/expiry checks, hash-verified staged download, apply (silent installer or portable executable swap with rollback). Ships the `hermes-release` maintainer tool. | `hermes-core`, `hermes-net`, `ed25519-dalek`, `semver`, `zip` | GPUI |
@@ -154,6 +156,13 @@ graph TD
     app --> store
     app --> update[hermes-update]
     app --> servers[hermes-servers]
+    app --> localservers[hermes-local-servers]
+    localservers --> servers
+    localservers --> sandbox
+    localservers --> java
+    localservers --> meta
+    localservers --> instance
+    localservers --> launch
     servers --> net
     servers --> store
     servers --> core

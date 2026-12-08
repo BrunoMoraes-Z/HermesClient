@@ -1017,3 +1017,81 @@ Others:
 - Prism Launcher — source code (behavior reference: `buildconfig/BuildConfig.h`, `CMakeLists.txt`, `launcher/modplatform/*`, `launcher/minecraft/auth/*`): https://github.com/PrismLauncher/PrismLauncher
 - Technic Solder: https://github.com/TechnicPack/TechnicSolder · community gist of the Platform API: https://gist.github.com/sleeyax/eb6fecd766f127175cd63c3ad42c52c1
 - packwiz (`.pw.toml` format): https://packwiz.infra.link/reference/pack-format/
+
+---
+
+## 11. Local servers (`hermes-local-servers`)
+
+Minecraft servers that run on this PC, created and managed by Hermes. Verified against the live
+services on 2026-12-08 (gated e2e tests `crates/hermes-local-servers/tests/e2e.rs`).
+
+### 11.1 Version catalogs and downloads
+
+All metadata goes through `hermes-net`'s `HttpCache` (revalidation, offline fallback, 30 min TTL)
+with an 8 MiB cap per response. Ids are validated before they are put in a URL or a file name.
+
+| Kind | Endpoints | Hash | Verified range (2026-12) |
+|---|---|---|---|
+| Vanilla | `piston-meta.mojang.com/mc/game/version_manifest_v2.json` → version JSON `downloads.server` | SHA-1 | 1.2.5 – 26.4 releases + every snapshot. Versions **without** a server jar in the manifest: 1.0, 1.1, 1.2.1–1.2.4 and every alpha/beta/classic (67 ids). Every version from 1.5.2 up has one. |
+| Paper, Folia | `fill.papermc.io/v3/projects/{paper,folia}/versions`, `…/versions/{v}/builds`, `…/builds/{id}` (`downloads["server:default"]`) — the v2 `api.papermc.io` is deprecated. Docs: <https://docs.papermc.io/misc/downloads-api> | SHA-256 | Paper 1.7.10 – 26.4; Folia 1.19.4 – 26.3 |
+| Purpur | `api.purpurmc.org/v2/purpur[/{v}[/{build}[/download]]]` | MD5 only → verified **and** SHA-256 pinned (TOFU) | 1.14.1 – 26.3 |
+| Fabric | `meta.fabricmc.net/v2/versions/{game,installer,loader/{game}}`; launcher jar `…/loader/{game}/{loader}/{installer}/server/jar` + vanilla `server.jar` (`fabric-server-launcher.properties`) | launcher: none → TOFU; vanilla: SHA-1 | 1.14 – 26.4 |
+| Forge | `maven.minecraftforge.net/.../maven-metadata.xml`, `promotions_slim.json`; installer `forge-{mv}-installer.jar` (+`.sha1`) run with `--installServer`; 1.3.2–1.5.2: `forge-{mv}-universal.zip` merged into the vanilla server jar (jar mod) + FML `lib/` files from the verified corrections table | SHA-1 | 1.3.2 – 26.3 (live-tested 1.5.2, 1.7.10, 1.20.1) |
+| NeoForge | `maven.neoforged.net/api/maven/versions/releases/net/neoforged/{neoforge,forge}`; installer + `.sha1` | SHA-1 | 1.20.1 – 26.4 |
+| Mohist, Youer, Banner | `api.mohistmc.com/project/{p}/versions`, `/{v}/builds`, `/{v}/builds/{id}/download` (OpenAPI at `api.mohistmc.com/docs`; `mohistmc.com/api/v2` answers 410) | SHA-256 | Mohist 1.7.10 – 1.21.4 (1.21.4 has no builds yet), Youer 1.21.1 – 26.3, Banner 1.19.4 – 1.21.1 |
+| Magma | GitHub releases of `magmamaintained/MagmaMaintained-{1.12.2,1.18.2,1.19.3,1.20.1}` (the `magmafoundation` API is gone) | none → TOFU | 1.12.2, 1.18.2, 1.19.3, 1.20.1 |
+| Crucible | GitHub releases of `CrucibleMC/Crucible` (+ `libraries.zip`, extracted zip-slip safe) | none → TOFU | 1.7.10 |
+| Thermos | GitHub releases of `CyberdyneCC/Thermos` (one jar per Forge build + `libraries.zip`) | none → TOFU | 1.7.10 (Java 8) |
+| Arclight (Forge/NeoForge/Fabric) | GitHub releases of `IzzelAliz/Arclight`, asset `arclight-{loader}-{game}-{version}.jar` | GitHub asset `digest` (SHA-256) when present (uploads since mid-2025), else TOFU | Forge 1.14 – 1.21.1, NeoForge/Fabric 1.20.4 – 1.21.1 |
+
+Not offered (no trustworthy public source): **MCPC+** and **Cauldron** (GitHub repositories
+DMCA-blocked since 2014-09-05), **KCauldron** (its Maven `repo.prok.pw` is gone; only unofficial
+re-uploads), **Ketting** (no release artifacts on GitHub; its own Maven is not public), pre-1.3.2
+Forge servers. Hybrids are labelled experimental (`ServerKind::is_experimental`).
+
+**TOFU pins** live in `<data>/meta/server-pins.json` (URL → SHA-256). The first download of a
+hash-less artifact is pinned; any later download of the same URL must match or it is refused
+(`LocalServerError::PinMismatch`).
+
+**Java**: the vanilla version JSON `javaVersion.majorVersion` (Paper's `java.version.minimum`
+when higher); Forge-family servers up to 1.16 need exactly Java 8
+(`hermes_java::requires_java8_only`). Runtimes are picked/installed with `hermes-java`.
+
+### 11.2 EULA
+
+Verified by scanning the official server jars for the `eula` check: added in **1.7.10-pre1**
+(2014-05-14); the 1.8 snapshots **14w20a – 14w28a** still lacked it (it returns in 14w28b).
+Older servers ignore `eula.txt`. Hermes never writes `eula=true` on its own: only
+`ServerRepo::accept_eula` (after the user's explicit agreement) writes it and records
+`eula_accepted_at`. Duplicating a server resets it.
+
+### 11.3 Running
+
+- Default isolation **Job Object only** (`ServerIsolation::JobOnly`): killed with Hermes's Job
+  handle only on Quit (servers keep running when the window closes), memory limit
+  (Xmx × 1.5 + 512 MiB), no child processes, CPU/RAM accounting.
+- `ServerIsolation::AppContainer`: AppContainer with `internetClient`, `internetClientServer` and
+  `privateNetworkClientServer` (`hermes_sandbox::SpawnOptions::allow_inbound`), RW only on the
+  server folder, data root on the virtual drive. **Measured on Windows 11 26200:** loopback
+  isolation blocks connections from this PC in both directions (an unsandboxed client cannot
+  reach the sandboxed listener on `127.0.0.1` or on the PC's LAN address, and a sandboxed Hermes
+  game cannot reach a server on this PC either); Hermes never installs a loopback exemption
+  (needs elevation). So the AppContainer mode only serves remote players, who also need a
+  Windows Firewall rule. Vanilla, Paper and Forge 1.20.1 installers/servers run fine inside it.
+- Forge/NeoForge installers always run in the AppContainer (network on, writes only to the
+  server folder) unless the UI explicitly retries without it (`Installer::sandbox_installers`).
+
+### 11.4 Content
+
+- Plugins: Modrinth (`project_type:plugin`, loaders `paper`/`purpur`/`folia`/`spigot`/`bukkit`),
+  Hangar (`hangar.papermc.io/api/v1`, platform `PAPER`, `fileInfo.sha256Hash`; external-only
+  versions refused) and CurseForge class 5 "Bukkit Plugins" (SHA-1; `downloadUrl: null` →
+  manual download). Mods: Modrinth/CurseForge (class 6 + `modLoaderType`). Data packs:
+  Modrinth `datapack`, CurseForge class 6945.
+- Data packs (1.13+, `supports_datapacks`): per-world list/enable/disable (`level.dat` when
+  stopped; `datapack enable|disable "file/<name>"` while running), one data-pack library per PC
+  shared with instances (`<data>/datapacks/`, `hermes_instance::datapack_library`). Packs added
+  while the server runs stay disabled until the user applies them (`reload` + `datapack enable`).
+- Worlds created in Hermes are pending (seed, type, feature packs) until activated; activation
+  writes `level-seed`, `level-type`, `generate-structures` and `initial-enabled-packs`
+  (`vanilla,<feature packs>`), and the server generates the world on its next start.
