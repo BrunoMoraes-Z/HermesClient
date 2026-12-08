@@ -70,6 +70,34 @@ fn legacy_jvm_defaults() -> Vec<String> {
     .collect()
 }
 
+/// JVM flag that works around LWJGL 2's OpenAL context bug (see [`uses_lwjgl2`]).
+///
+/// LWJGL 2 (every 2.x, used by Minecraft 1.0–1.12.2) builds the `alcCreateContext` attribute
+/// list in `ALCcontext.createAttributeList` with seven `put` calls and never `flip`s the buffer;
+/// `ALC10.alcCreateContext` then passes `MemoryUtil.getAddress(buffer)` = base + position, i.e. a
+/// pointer just **past the end** of the 28-byte direct buffer. OpenAL Soft walks that "list"
+/// until it meets a zero key, reading whatever the C heap holds after the allocation; when that
+/// memory is non-zero up to an unmapped page the game dies with `EXCEPTION_ACCESS_VIOLATION` in
+/// `OpenAL64.dll` (`alcCreateContext`, thread "Thread-3", during `SoundSystem` start-up).
+///
+/// With page-aligned direct memory the JDK allocates `capacity + page size` bytes, zeroes all of
+/// them and aligns the buffer start inside the block, so at least 16 zeroed bytes (malloc
+/// alignment) always follow the buffer: OpenAL reads a zero key first and uses its defaults (which is what the game gets
+/// in every run that does not crash). Honoured since Java 7 (`VM.isDirectMemoryPageAligned`).
+/// Cost: one extra page per direct buffer, negligible for LWJGL 2-era games.
+pub(crate) const LWJGL2_OPENAL_WORKAROUND: &str = "-Dsun.nio.PageAlignDirectMemory=true";
+
+/// Is LWJGL 2 (`org.lwjgl.lwjgl:lwjgl:2.*`) among the libraries? LWJGL 3 uses the `org.lwjgl` group.
+pub(crate) fn uses_lwjgl2<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    names.into_iter().any(|name| {
+        let mut parts = name.split(':');
+        matches!(
+            (parts.next(), parts.next(), parts.next()),
+            (Some("org.lwjgl.lwjgl"), Some("lwjgl"), Some(version)) if version.starts_with("2.")
+        )
+    })
+}
+
 /// `(targets, subdirs)` relative to the natives root, from the raw JVM args:
 /// targets = where native libraries must be extracted (`java.library.path`,
 /// LWJGL extract path); subdirs = every `${natives_directory}/X` mentioned.
@@ -218,6 +246,8 @@ pub async fn prepare(
         &main_class,
         &files.client_jar,
         &req.credentials,
+        &policy,
+        &layout.launch,
     ))
     .await?;
     raw_jvm.extend(legacy_launch.jvm_args.iter().cloned());
@@ -273,6 +303,10 @@ pub async fn prepare(
     let min = cfg.java.min_memory_mb.unwrap_or(ctx.java_defaults.min_memory_mb);
     let mut base_jvm = memory_flags(min, max, java.major, None);
     base_jvm.extend(gc_flags(cfg.java.gc.unwrap_or(ctx.java_defaults.gc), java.major, java.vm, max).flags);
+    if uses_lwjgl2(libs.iter().map(|l| l.name.as_str())) {
+        // Intermittent OpenAL64.dll crash at sound start-up (see the constant's docs).
+        base_jvm.push(LWJGL2_OPENAL_WORKAROUND.to_owned());
+    }
     let extra: Vec<String> = ctx.java_defaults.extra_jvm_args.iter().chain(&cfg.java.extra_jvm_args).cloned().collect();
     let sanitized = sanitize_jvm_args(&extra, &instance.dir);
     warnings.extend(sanitized.removed.into_iter().map(LaunchWarning::JvmArgRemoved));
@@ -335,6 +369,19 @@ mod tests {
         assert_eq!(s, ["java", "jna", "lwjgl", "netty"].map(PathBuf::from).to_vec());
         let (t, s) = natives_dirs(&["-Djava.library.path=${natives_directory}".to_string()]);
         assert!(t.is_empty() && s.is_empty());
+    }
+
+    #[test]
+    fn lwjgl2_detection() {
+        // 1.12.2, 1.7.10/1.8.9 and pre-1.6 (MultiMC packs too).
+        for v in ["2.9.4-nightly-20150209", "2.9.1", "2.9.0", "2.9.1-nightly-20131120"] {
+            let name = format!("org.lwjgl.lwjgl:lwjgl:{v}");
+            assert!(uses_lwjgl2(["com.mojang:patchy:1.3.9", name.as_str()]), "{name}");
+        }
+        // LWJGL 3 (1.13+), LWJGL 2 natives/util alone, malformed names.
+        assert!(!uses_lwjgl2(["org.lwjgl:lwjgl:3.3.3", "org.lwjgl:lwjgl-openal:3.3.3:natives-windows"]));
+        assert!(!uses_lwjgl2(["org.lwjgl.lwjgl:lwjgl_util:2.9.4-nightly-20150209"]));
+        assert!(!uses_lwjgl2(["org.lwjgl.lwjgl:lwjgl", "org.lwjgl.lwjgl:lwjgl:3.0.0", ""]));
     }
 
     #[test]

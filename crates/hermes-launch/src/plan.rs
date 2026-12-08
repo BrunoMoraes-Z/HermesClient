@@ -201,6 +201,8 @@ impl PreparedLaunch {
             .set("game_assets", m(&self.files.game_assets))
             .set("natives_directory", m(&l.natives))
             .set("library_directory", m(&self.dirs.libraries()))
+            // Launcher-written files read by the JVM (legacy agent textures).
+            .set("hermes_launch_directory", m(&l.launch))
             .set("classpath", classpath.clone())
             .set("classpath_separator", separator())
             .set("launcher_name", LAUNCHER_NAME)

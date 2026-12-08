@@ -280,7 +280,10 @@ official Forge artifacts (no code from other launchers).
   telemetry URLs in the game's constant pools to an in-process `hermeslegacy:` handler: skins
   and capes from the current profile/texture APIs (64×32), the dead resource index fails fast so
   the game installs the sounds placed in `resources/`, and `joinserver.jsp` uses the session
-  server. No proxy, no socket.
+  server. No proxy, no socket. When the sandbox gives the game no internet access (any network
+  policy but "Allow all", e.g. Strict), the launcher fetches the player's own skin/cape before
+  the launch (`legacy::textures`) into `<instance>/launch/legacy-textures/` (read-only for the
+  game) and the agent serves them from disk (`textures=` option); see `docs/02-sandbox.md` §5.3.1.
 - **FML 1.3–1.5 runtime files** (`legacy::fml`): the names/SHA-1s are read from
   `CoreFMLLibraries.class` and `fmlversion.properties` of the patched jar and the files are
   pre-placed in `<gameDir>/lib/` from `hermes_meta::library_corrections().fml_library`

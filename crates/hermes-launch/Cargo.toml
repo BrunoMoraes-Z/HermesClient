@@ -30,6 +30,8 @@ sha1.workspace = true
 sha2.workspace = true
 hex.workspace = true
 zip.workspace = true
+# legacy textures: the `textures` property of session profiles (MIT/Apache-2.0).
+base64 = "0.22"
 # forge: installer work directory (MIT/Apache-2.0).
 tempfile.workspace = true
 

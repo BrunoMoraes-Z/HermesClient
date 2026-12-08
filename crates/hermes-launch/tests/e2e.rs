@@ -11,6 +11,10 @@
 //! through the virtual drive, waits until the log shows the game reached the main menu
 //! (sound engine started / texture atlases created), takes a screenshot into
 //! `design/impl/launch-<name>.png`, then kills the game.
+//!
+//! Switches: `HERMES_E2E_PROFILE=off|strict` (default Balanced), `HERMES_E2E_NO_SCREENSHOT=1`,
+//! `HERMES_E2E_QUIET=1`, `HERMES_E2E_NO_SHIM=1`, `HERMES_E2E_NO_MITIGATIONS=1`,
+//! `HERMES_E2E_LWJGL_DEBUG=1`, `HERMES_E2E_MODRINTH=controlify` (extra Fabric mods + required deps).
 #![cfg(windows)]
 
 use std::path::{Path, PathBuf};
@@ -131,6 +135,41 @@ async fn install_fabric_api(http: &HttpClient, mods: &Path, game: &str) {
     eprintln!("[e2e] Fabric API: {}", spec.dest.display());
 }
 
+/// `HERMES_E2E_MODRINTH=slug[,slug...]`: newest Fabric build of each project for `game`, plus
+/// its required dependencies (e.g. `controlify`, a native-heavy mod that loads SDL).
+async fn install_modrinth_mods(http: &HttpClient, mods: &Path, game: &str, slugs: &str) {
+    let mut queue: Vec<String> = slugs.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
+    let mut done = std::collections::HashSet::new();
+    done.insert("fabric-api".to_owned());
+    done.insert("P7dR8mSH".to_owned()); // Fabric API project id: installed by `install_fabric_api`.
+    while let Some(project) = queue.pop() {
+        if !done.insert(project.clone()) {
+            continue;
+        }
+        let url = format!(
+            "https://api.modrinth.com/v2/project/{project}/version?game_versions=%5B%22{game}%22%5D&loaders=%5B%22fabric%22%5D"
+        );
+        let versions: serde_json::Value = http.get_json(&url).await.expect("modrinth");
+        let version = &versions[0];
+        let file = version["files"].as_array().and_then(|f| f.iter().find(|f| f["primary"] == true).or(f.first())).expect("file");
+        let spec = DownloadSpec {
+            url: file["url"].as_str().unwrap().to_owned(),
+            dest: mods.join(file["filename"].as_str().unwrap()),
+            hash: Some(Hash::Sha512(file["hashes"]["sha512"].as_str().unwrap().to_owned())),
+            size: file["size"].as_u64(),
+        };
+        hermes_net::Downloader::new(http.clone(), 2).download(&spec, &CancellationToken::new()).await.unwrap();
+        eprintln!("[e2e] mod {project}: {}", spec.dest.display());
+        for dep in version["dependencies"].as_array().into_iter().flatten() {
+            if dep["dependency_type"] == "required"
+                && let Some(id) = dep["project_id"].as_str()
+            {
+                queue.push(id.to_owned());
+            }
+        }
+    }
+}
+
 /// Creates the instance, launches it, waits for the main menu, screenshots and kills.
 async fn run_case(name: &str, game: Option<&str>, loader: LoaderKind) {
     run_case_with(name, game, loader, None).await;
@@ -186,7 +225,12 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
     }
     let inst = repo.create(spec).unwrap();
     let mut cfg = inst.config.clone();
-    cfg.sandbox.profile = SandboxProfile::Balanced;
+    // `HERMES_E2E_PROFILE=off|strict`: compare the same launch with another sandbox profile.
+    cfg.sandbox.profile = match std::env::var("HERMES_E2E_PROFILE").as_deref() {
+        Ok("off") => SandboxProfile::Off,
+        Ok("strict") => SandboxProfile::Strict,
+        _ => SandboxProfile::Balanced,
+    };
     cfg.java.max_memory_mb = Some(3072);
     let mut expect_java_drive = false;
     match java {
@@ -215,6 +259,9 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         let mods = inst.game_dir().join("mods");
         std::fs::create_dir_all(&mods).unwrap();
         install_fabric_api(&http, &mods, &game).await;
+        if let Ok(slugs) = std::env::var("HERMES_E2E_MODRINTH") {
+            install_modrinth_mods(&http, &mods, &game, &slugs).await;
+        }
     }
     eprintln!("[e2e] {name}: Minecraft {game} {loader:?} instance {}", inst.id);
 
@@ -231,7 +278,12 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         prepared.warnings
     );
     // `HERMES_E2E_NO_SHIM=1`: compare against a launch without the writability shim.
-    let options = LaunchOptions { writability_shim: std::env::var("HERMES_E2E_NO_SHIM").is_err(), ..LaunchOptions::default() };
+    // `HERMES_E2E_NO_MITIGATIONS=1`: AppContainer without process mitigations (diagnostics).
+    let options = LaunchOptions {
+        writability_shim: std::env::var("HERMES_E2E_NO_SHIM").is_err(),
+        process_mitigations: std::env::var("HERMES_E2E_NO_MITIGATIONS").is_err(),
+        ..LaunchOptions::default()
+    };
     let mut session = launch(prepared, options).await.unwrap_or_else(|e| panic!("launch failed: {e} ({e:?})"));
     eprintln!("[e2e] pid {} report {:?}", session.pid(), session.report());
     assert_eq!(!session.report().extra_drives.is_empty(), expect_java_drive, "Java home drive");
@@ -283,8 +335,11 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
                 eprintln!("[game {:?}] {}", l.level, l.message.lines().next().unwrap_or(""));
             }
         }
-        let shot = screenshot(session.pid(), name);
-        eprintln!("[e2e] screenshot: {shot:?}");
+        // `HERMES_E2E_NO_SCREENSHOT=1`: repeated runs (crash-rate checks) keep `design/impl` untouched.
+        if std::env::var("HERMES_E2E_NO_SCREENSHOT").is_err() {
+            let shot = screenshot(session.pid(), name);
+            eprintln!("[e2e] screenshot: {shot:?}");
+        }
     }
     if exited.is_none() {
         session.kill().unwrap();

@@ -3,6 +3,8 @@ package dev.hermesclient.legacyfix;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,6 +22,10 @@ import javax.imageio.ImageIO;
  * The current Mojang services behind the legacy URLs: profile lookup by name, the session server's
  * textures property, the texture CDN and the session join endpoint. Every answer is untrusted:
  * sizes are bounded, ids validated and texture URLs restricted to {@code textures.minecraft.net}.
+ *
+ * <p>When the launcher passed {@link Options#textures} (sandbox profiles without internet access
+ * for the game), the launching player's own skin and cape are read from that folder instead and
+ * no request is made for them.
  */
 public final class Services {
     static final String PROFILE_BY_NAME = "https://api.mojang.com/users/profiles/minecraft/";
@@ -149,8 +155,35 @@ public final class Services {
         return url.startsWith("http://") ? "https://" + url.substring("http://".length()) : url;
     }
 
+    /** The launcher-provided folder of {@code name}'s textures, or {@code null}. */
+    static File localTextures(String name) {
+        String dir = Options.textures;
+        if (dir.isEmpty() || Options.player.isEmpty() || !name.equalsIgnoreCase(Options.player)) {
+            return null;
+        }
+        return new File(dir);
+    }
+
+    private static byte[] readLocal(File file) throws IOException {
+        if (!file.isFile()) {
+            return null;
+        }
+        try (InputStream in = new FileInputStream(file)) {
+            return readBounded(in, MAX_IMAGE);
+        }
+    }
+
     /** The skin of {@code name} as a 64x32 PNG (legacy layout), or {@code null}. */
     public static byte[] legacySkin(String name) throws IOException {
+        File local = localTextures(name);
+        if (local != null) {
+            byte[] slim = readLocal(new File(local, "skin-slim.png"));
+            if (slim != null) {
+                return Skins.toLegacy(slim, true);
+            }
+            byte[] classic = readLocal(new File(local, "skin.png"));
+            return classic == null ? null : Skins.toLegacy(classic, false);
+        }
         Textures t = texturesOf(name);
         if (t.skin == null) {
             return null;
@@ -164,19 +197,29 @@ public final class Services {
 
     /** The cape of {@code name} as a PNG, or {@code null}. */
     public static byte[] cape(String name) throws IOException {
-        Textures t = texturesOf(name);
-        if (t.cape == null) {
+        byte[] png;
+        File local = localTextures(name);
+        if (local != null) {
+            png = readLocal(new File(local, "cape.png"));
+        } else {
+            Textures t = texturesOf(name);
+            if (t.cape == null) {
+                return null;
+            }
+            Response r = get(t.cape, MAX_IMAGE);
+            if (r.status != 200) {
+                return null;
+            }
+            png = r.body;
+        }
+        if (png == null) {
             return null;
         }
-        Response r = get(t.cape, MAX_IMAGE);
-        if (r.status != 200) {
-            return null;
-        }
-        BufferedImage img = ImageIO.read(new ByteArrayInputStream(r.body));
+        BufferedImage img = ImageIO.read(new ByteArrayInputStream(png));
         if (img == null) {
             return null;
         }
-        return r.body;
+        return png;
     }
 
     /** {@code joinserver.jsp} on top of the current session server. Answers "OK" or "Bad login". */

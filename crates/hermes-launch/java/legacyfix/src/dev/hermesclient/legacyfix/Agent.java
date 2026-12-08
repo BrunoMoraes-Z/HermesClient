@@ -16,7 +16,9 @@ import java.lang.instrument.Instrumentation;
  *
  * <p>Options ({@code -javaagent:hermes-legacyfix.jar=key=value,key=value}): {@code player} (name of
  * the launching account), {@code uuid} (its profile id when it is a real Microsoft account),
- * {@code skins} ({@code 0} disables skins and capes), {@code log} ({@code 0} silences the agent).
+ * {@code skins} ({@code 0} disables skins and capes), {@code log} ({@code 0} silences the agent),
+ * {@code textures} (always last: folder with the player's own skin/cape fetched by the launcher, for
+ * sandbox profiles where the game has no internet access).
  */
 public final class Agent {
     private Agent() {}
@@ -28,7 +30,8 @@ public final class Agent {
         String ours = "dev.hermesclient.legacyfix.protocol";
         System.setProperty("java.protocol.handler.pkgs", pkgs == null || pkgs.isEmpty() ? ours : pkgs + "|" + ours);
         inst.addTransformer(new UrlRewriter(), false);
-        Log.info("legacy fixes active (skins " + (Options.skins ? "on" : "off") + ")");
+        Log.info("legacy fixes active (skins " + (Options.skins ? "on" : "off")
+                + (Options.textures.isEmpty() ? "" : ", local textures") + ")");
     }
 
     public static void agentmain(String args, Instrumentation inst) {

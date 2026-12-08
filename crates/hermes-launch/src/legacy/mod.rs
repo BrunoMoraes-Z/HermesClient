@@ -13,7 +13,9 @@
 //! - [`technic`]: detects the loader of a Technic pack (`bin/modpack.jar`, `bin/version.json`);
 //! - [`modloader`]: the "add ModLoader / jar mod" flow and the archived ModLoaderMP download;
 //! - [`mmc`]: import of MultiMC/Prism instance exports;
-//! - [`fixes`]: the launcher's legacy jar (Java agent for retired services, applet-style launch).
+//! - [`fixes`]: the launcher's legacy jar (Java agent for retired services, applet-style launch);
+//! - [`textures`]: the player's own skin/cape fetched by the launcher for the agent when the
+//!   sandbox gives the game no internet access (Strict).
 //!
 //! Pipeline hook: [`prepare_legacy`] runs after the vanilla files are downloaded and returns the
 //! jar to put on the classpath instead of the vanilla client jar.
@@ -31,6 +33,7 @@ pub mod jarmod;
 pub mod mmc;
 pub mod modloader;
 pub mod technic;
+pub mod textures;
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -78,6 +81,9 @@ pub struct LegacyLaunchAdjustments {
 /// the `-javaagent` argument (unless the instance turned the fixes off) and, when the client jar
 /// carries ModLoader without FML's relauncher, the applet-style main class that replaces
 /// LaunchWrapper (whose `jar:` code sources break ModLoader's self-location).
+/// When `policy` gives the game no internet access, the player's skin and cape are fetched here
+/// into `<launch_dir>/legacy-textures/` for the agent ([`textures`]; failures only log).
+#[allow(clippy::too_many_arguments)]
 pub async fn legacy_launch_adjustments(
     ctx: &LaunchContext,
     cfg: &InstanceConfig,
@@ -85,6 +91,8 @@ pub async fn legacy_launch_adjustments(
     main_class: &str,
     client_jar: &Path,
     credentials: &crate::account::Credentials,
+    policy: &hermes_core::SandboxPolicy,
+    launch_dir: &Path,
 ) -> Result<LegacyLaunchAdjustments> {
     let mut out = LegacyLaunchAdjustments::default();
     let fixes_on = fixes::applies(layout, cfg.launch.disable_legacy_fixes);
@@ -98,7 +106,24 @@ pub async fn legacy_launch_adjustments(
     let libraries = ctx.dirs.libraries();
     let agent = blocking(move || fixes::install_agent(&libraries)).await?;
     if fixes_on {
-        out.jvm_args.push(fixes::agent_jvm_arg(credentials));
+        let dest = launch_dir.join(textures::DIR_NAME);
+        let local = if textures::needed(policy) {
+            match textures::prefetch_with_timeout(&ctx.http, &textures::TextureEndpoints::default(), credentials, &dest).await {
+                Ok(t) => {
+                    tracing::info!(skin = t.skin.is_some(), cape = t.cape.is_some(), "legacy textures fetched for the sandboxed game");
+                    true
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not fetch the player's textures; the game will use the default skin");
+                    let _ = textures::clear(&dest);
+                    false
+                }
+            }
+        } else {
+            let _ = std::fs::remove_dir_all(&dest);
+            false
+        };
+        out.jvm_args.push(fixes::agent_jvm_arg(credentials, local));
     }
     if applet {
         out.main_class = Some(fixes::APPLET_MAIN.to_owned());

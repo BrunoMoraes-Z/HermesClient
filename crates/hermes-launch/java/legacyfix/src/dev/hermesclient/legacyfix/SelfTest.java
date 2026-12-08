@@ -16,12 +16,14 @@ import javax.imageio.ImageIO;
  * rewrites the client jar's classes in memory (printing every redirected constant), then resolves
  * the skin and cape of each player through the {@code hermeslegacy:} handler. Prints
  * {@code SELFTEST OK} when the jar had redirected constants and the resource index fails fast.
+ * The system property {@code hermes.legacyfix.options} sets the agent options.
  */
 public final class SelfTest {
     private SelfTest() {}
 
     public static void main(String[] args) throws Exception {
-        Options.parse("log=1");
+        // Agent options to test with (e.g. "player=Steve,textures=<dir>" for launcher-provided textures).
+        Options.parse(System.getProperty("hermes.legacyfix.options", "log=1"));
         System.setProperty("java.protocol.handler.pkgs", "dev.hermesclient.legacyfix.protocol");
         int rewritten = 0;
         try (ZipFile jar = new ZipFile(args[0])) {

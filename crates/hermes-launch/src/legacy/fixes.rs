@@ -18,7 +18,10 @@
 //! (the account's own profile id is passed for Microsoft accounts), which also gives offline
 //! accounts the skin of the real player with that name, as the original game did.
 //! The game needs network access to `api.mojang.com`, `sessionserver.mojang.com` and
-//! `textures.minecraft.net` for skins; without it the requests fail and the default skin is used.
+//! `textures.minecraft.net` for skins. When the sandbox gives it none (any network policy but
+//! "Allow all", e.g. Strict), the launcher fetches the player's own skin and cape before the
+//! launch ([`super::textures`]) and the agent serves them from `<instance>/launch/legacy-textures/`
+//! (`textures=` option); other players then get the default skin.
 
 use std::path::{Path, PathBuf};
 
@@ -78,15 +81,23 @@ pub fn install_agent(libraries: &Path) -> Result<PathBuf> {
     Ok(dest)
 }
 
+/// Placeholder (see `plan.rs`) for `<instance>/launch`, mapped like every path of the plan.
+pub const LAUNCH_DIR_PLACEHOLDER: &str = "${hermes_launch_directory}";
+
 /// The `-javaagent` argument, with the path as `${library_directory}` so that it is mapped like
-/// every library (virtual drive under the sandbox).
-pub fn agent_jvm_arg(credentials: &Credentials) -> String {
+/// every library (virtual drive under the sandbox). `local_textures`: the launcher fetched the
+/// player's textures into `<instance>/launch/legacy-textures/` ([`super::textures`]); the option
+/// is last because the agent reads the rest of the string as the folder.
+pub fn agent_jvm_arg(credentials: &Credentials, local_textures: bool) -> String {
     let mut opts = Vec::new();
     let name = &credentials.name;
     if !name.is_empty() && name.len() <= 16 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         opts.push(format!("player={name}"));
         if !credentials.is_offline() {
             opts.push(format!("uuid={}", credentials.uuid.simple()));
+        }
+        if local_textures {
+            opts.push(format!("textures={LAUNCH_DIR_PLACEHOLDER}/{}", super::textures::DIR_NAME));
         }
     }
     let mut arg = format!("-javaagent:${{library_directory}}/{}", agent_rel_path());
@@ -172,14 +183,19 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), AGENT_JAR);
 
         let offline = Credentials::offline("Steve");
-        let arg = agent_jvm_arg(&offline);
+        let arg = agent_jvm_arg(&offline, false);
         assert!(arg.starts_with("-javaagent:${library_directory}/dev/hermesclient/hermes-legacyfix/"));
         assert!(arg.ends_with(".jar=player=Steve"), "{arg}");
         let mut msa = Credentials::offline("Alex_1");
         msa.user_type = crate::account::UserType::Msa;
-        assert!(agent_jvm_arg(&msa).ends_with(&format!("player=Alex_1,uuid={}", msa.uuid.simple())));
+        assert!(agent_jvm_arg(&msa, false).ends_with(&format!("player=Alex_1,uuid={}", msa.uuid.simple())));
+        assert!(
+            agent_jvm_arg(&msa, true)
+                .ends_with(&format!("player=Alex_1,uuid={},textures=${{hermes_launch_directory}}/legacy-textures", msa.uuid.simple()))
+        );
         let odd = Credentials::offline("name with,comma");
-        assert!(agent_jvm_arg(&odd).ends_with(".jar"));
+        assert!(agent_jvm_arg(&odd, false).ends_with(".jar"));
+        assert!(agent_jvm_arg(&odd, true).ends_with(".jar"), "no player, no local textures");
 
         assert!(applies(AssetLayout::MapToResources, false));
         assert!(applies(AssetLayout::Virtual, false));
