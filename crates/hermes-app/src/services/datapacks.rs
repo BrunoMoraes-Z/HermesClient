@@ -33,15 +33,8 @@ pub fn library_dir(instance_dir: &Path) -> PathBuf {
     instance_dir.join(LIBRARY_DIR)
 }
 
-/// A data pack kept in the library.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LibraryPack {
-    pub file_name: String,
-    pub path: PathBuf,
-    pub size: u64,
-    /// Project title when it came from a platform.
-    pub title: Option<String>,
-}
+/// A data pack kept in the library (shared with local servers).
+pub use hermes_instance::datapack_library::LibraryPack;
 
 /// Where a library pack came from (`index.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,33 +65,12 @@ fn save_index(instance_dir: &Path, entries: &[LibraryEntry]) -> Result<(), Insta
 
 /// Library packs (zips), sorted by name.
 pub fn list_library(instance_dir: &Path) -> Vec<LibraryPack> {
-    let index = load_index(instance_dir);
-    let Ok(rd) = std::fs::read_dir(library_dir(instance_dir)) else { return Vec::new() };
-    let mut out: Vec<LibraryPack> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.to_ascii_lowercase().ends_with(".zip").then(|| LibraryPack {
-                title: index.iter().find(|i| i.file_name == name).map(|i| i.title.clone()),
-                size: e.metadata().map(|m| m.len()).unwrap_or(0),
-                path: e.path(),
-                file_name: name,
-            })
-        })
-        .collect();
-    out.sort_by_key(|p| p.file_name.to_lowercase());
-    out
+    hermes_instance::datapack_library::list_library(&library_dir(instance_dir))
 }
 
 /// A plain file or folder name (no separators, no `..`).
 fn plain_name(name: &str) -> Result<&str, InstanceError> {
-    let ok = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\\', ':', '\0'])
-        && Path::new(name).components().count() == 1;
-    if ok { Ok(name) } else { Err(InstanceError::InvalidPath(name.to_owned())) }
+    hermes_instance::datapack_library::plain_name(name)
 }
 
 /// Folder of a world of the instance (must exist).
@@ -116,24 +88,8 @@ pub fn add_to_worlds(
     world_folders: &[String],
 ) -> Result<usize, InstanceError> {
     hermes_instance::lock::ensure_not_running(instance_dir)?;
-    let lib = library_dir(instance_dir);
-    let mut copies = 0;
-    for folder in world_folders {
-        let world = world_dir(game_dir, folder)?;
-        for file in files {
-            let src = lib.join(plain_name(file)?);
-            let existing = world.join(DATAPACKS_DIR).join(file);
-            if existing.is_file()
-                && let (Ok(a), Ok(b)) = (hash_file(&existing), hash_file(&src))
-                && a.sha1 == b.sha1
-            {
-                continue;
-            }
-            worlds::add_datapack(&world, &src)?;
-            copies += 1;
-        }
-    }
-    Ok(copies)
+    let worlds = world_folders.iter().map(|f| world_dir(game_dir, f)).collect::<Result<Vec<_>, _>>()?;
+    hermes_instance::datapack_library::add_to_worlds(&library_dir(instance_dir), files, &worlds)
 }
 
 /// Moves a library pack to the trash.

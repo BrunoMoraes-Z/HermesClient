@@ -6,6 +6,7 @@
 //! Fluent resources live in `locales/<locale>/hermes-instance.ftl`.
 
 pub mod content;
+pub mod datapack_library;
 pub mod error;
 pub mod fsutil;
 pub mod icons;
