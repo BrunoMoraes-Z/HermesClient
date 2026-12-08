@@ -100,6 +100,14 @@ pub struct SpawnOptions {
     pub experimental_lpac: bool,
     /// Applies process mitigations (see [`windows_mitigations`]). Default: `true`.
     pub process_mitigations: bool,
+    /// Adds `IMAGE_LOAD_NO_LOW_LABEL` (refuse DLLs the sandboxed process wrote
+    /// itself, which carry the Low label) to the mitigations. `None` (default):
+    /// the profile decides — on for `Strict`, off for `Balanced`/`Off` (see
+    /// [`blocks_low_label_images_by_default`]). Without it the process is still
+    /// inside the AppContainer; it only means natives extracted at runtime by
+    /// mods (sqlite-jdbc, voice-chat codecs, LWJGL's own extraction) can load.
+    /// Ignored when `process_mitigations` is `false`.
+    pub block_low_label_images: Option<bool>,
     /// Grants read access to the Java runtime directory (parent of `bin/`).
     /// Default: `true`. If it is already readable by `ALL APPLICATION PACKAGES`
     /// (e.g. `C:\Program Files\Java`) nothing is changed.
@@ -129,6 +137,16 @@ pub struct SpawnOptions {
 }
 
 impl SpawnOptions {
+    /// Whether `IMAGE_LOAD_NO_LOW_LABEL` applies to a launch with `profile`.
+    pub fn blocks_low_label_images(&self, profile: SandboxProfile) -> bool {
+        self.process_mitigations && self.block_low_label_images.unwrap_or_else(|| blocks_low_label_images_by_default(profile))
+    }
+
+    /// Mitigation bits applied to a launch with `profile` (0 when disabled).
+    pub fn mitigations(&self, profile: SandboxProfile) -> u64 {
+        if self.process_mitigations { windows_mitigations(self.blocks_low_label_images(profile)) } else { 0 }
+    }
+
     /// Every drive mapping the plan uses (`virtual_drive` first).
     pub fn drives(&self) -> Vec<DriveMapping> {
         self.virtual_drive.iter().chain(&self.extra_drives).cloned().collect()
@@ -141,6 +159,7 @@ impl Default for SpawnOptions {
             allow_lan: false,
             experimental_lpac: false,
             process_mitigations: true,
+            block_low_label_images: None,
             grant_java_home: true,
             label_read_write_low: false,
             acl_ledger: None,
@@ -151,13 +170,22 @@ impl Default for SpawnOptions {
 }
 
 /// Mitigations applied through `PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY` when
-/// `SpawnOptions::process_mitigations` is `true` (bits from `winbase.h`).
+/// `SpawnOptions::process_mitigations` is `true` (bits from `winbase.h`):
+/// force-relocate images, heap-terminate, bottom-up + high-entropy ASLR, strict
+/// handle checks, extension-point disable, no remote images, plus
+/// `IMAGE_LOAD_NO_LOW_LABEL` when `block_low_label_images`.
 ///
 /// Tested with `java -version` and a Java program (JDK 8/21/25) inside the
 /// AppContainer — see `README.md`. We do **not** use ACG (JIT), CIG
 /// (third-party DLLs), win32k lockdown (window) or font-disable (unvalidated).
-pub fn windows_mitigations() -> u64 {
-    cmdline::MITIGATIONS
+pub fn windows_mitigations(block_low_label_images: bool) -> u64 {
+    cmdline::mitigations(block_low_label_images)
+}
+
+/// Profile default for [`SpawnOptions::block_low_label_images`]: only `Strict`
+/// refuses Low-labelled images.
+pub fn blocks_low_label_images_by_default(profile: SandboxProfile) -> bool {
+    profile == SandboxProfile::Strict
 }
 
 /// Isolation level actually applied.
@@ -186,6 +214,9 @@ pub struct SpawnReport {
     pub job_ui_restrictions: Vec<String>,
     pub child_process_restricted: bool,
     pub mitigations: u64,
+    /// `IMAGE_LOAD_NO_LOW_LABEL` was applied (DLLs written by the game cannot load).
+    #[serde(default)]
+    pub low_label_images_blocked: bool,
     /// ACL grants **applied by this launch** (pre-existing ones are not listed;
     /// see the ledger).
     pub acl_grants: Vec<AclGrant>,

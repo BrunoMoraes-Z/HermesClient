@@ -94,6 +94,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, _opts: &SpawnOptions) ->
             job_ui_restrictions: vec![],
             child_process_restricted: false,
             mitigations: 0,
+            low_label_images_blocked: false,
             acl_grants: vec![],
             virtual_drive: None,
             extra_drives: Vec::new(),

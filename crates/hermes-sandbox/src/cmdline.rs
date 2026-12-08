@@ -28,16 +28,25 @@ const EXTENSION_POINT_DISABLE_ALWAYS_ON: u64 = 0x1 << 32;
 const IMAGE_LOAD_NO_REMOTE_ALWAYS_ON: u64 = 0x1 << 52;
 const IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON: u64 = 0x1 << 56;
 
-/// JVM-safe mitigations (docs §2.1.6). DEP/SEHOP are left out: DEP is always
-/// on for x64 and SEHOP only applies to x86.
-pub const MITIGATIONS: u64 = FORCE_RELOCATE_IMAGES_ALWAYS_ON
+/// JVM-safe mitigations applied to every sandboxed launch (docs §2.1.6).
+/// DEP/SEHOP are left out: DEP is always on for x64 and SEHOP only applies to x86.
+pub const BASE_MITIGATIONS: u64 = FORCE_RELOCATE_IMAGES_ALWAYS_ON
     | HEAP_TERMINATE_ALWAYS_ON
     | BOTTOM_UP_ASLR_ALWAYS_ON
     | HIGH_ENTROPY_ASLR_ALWAYS_ON
     | STRICT_HANDLE_CHECKS_ALWAYS_ON
     | EXTENSION_POINT_DISABLE_ALWAYS_ON
-    | IMAGE_LOAD_NO_REMOTE_ALWAYS_ON
-    | IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON;
+    | IMAGE_LOAD_NO_REMOTE_ALWAYS_ON;
+
+/// Refuses to map images (DLLs/EXEs) carrying the **Low** mandatory label, i.e.
+/// every file the AppContainer process wrote itself. On in the `Strict` profile
+/// only: it also breaks mods that extract natives at runtime.
+pub const NO_LOW_LABEL_IMAGES: u64 = IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON;
+
+/// Mitigation bits for a launch.
+pub fn mitigations(block_low_label_images: bool) -> u64 {
+    if block_low_label_images { BASE_MITIGATIONS | NO_LOW_LABEL_IMAGES } else { BASE_MITIGATIONS }
+}
 
 /// AppContainer profile name for an instance: `HermesClient.<instance-id>`.
 ///
@@ -251,6 +260,14 @@ mod tests {
         const WIN32K: u64 = 0x1 << 28;
         const ACG: u64 = 0x1 << 36;
         const CIG: u64 = 0x1 << 44;
-        assert_eq!(MITIGATIONS & (WIN32K | ACG | CIG), 0);
+        assert_eq!(mitigations(true) & (WIN32K | ACG | CIG), 0);
+    }
+
+    #[test]
+    fn low_label_image_block_is_a_separate_bit() {
+        assert_eq!(mitigations(false) & NO_LOW_LABEL_IMAGES, 0);
+        assert_eq!(mitigations(true), mitigations(false) | (0x1 << 56));
+        // No-remote-images stays on in both.
+        assert_ne!(mitigations(false) & (0x1 << 52), 0);
     }
 }

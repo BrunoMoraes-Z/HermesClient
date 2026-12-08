@@ -439,3 +439,48 @@ async fn java25_via_subst_drive_copy() {
     eprintln!("subst probe -> code {}\n{}{}", o.code, o.stdout, o.stderr);
     assert!(o.stdout.contains("TEMPFILE=ok"), "{}", o.stderr);
 }
+
+/// `regsvr32 /s <dll>` inside the sandbox: exit 3 = `LoadLibrary` failed,
+/// 4 = loaded but has no `DllRegisterServer` (what a plain DLL gives).
+async fn load_dll(id: &str, dir: &Path, dll: &Path, profile: SandboxProfile) -> (i64, bool) {
+    let mut plan = cmd_plan(id, dir, &[]);
+    plan.java = system32("regsvr32.exe");
+    plan.main_class = "/s".into();
+    plan.game_args = vec![Arg::Plain(dll.display().to_string())];
+    let mut policy = SandboxPolicy::for_profile(profile);
+    policy.network = NetworkPolicy::Blocked;
+    let p = Sandbox::spawn(&plan, &policy, &cmd_opts()).unwrap();
+    let blocked = p.report().low_label_images_blocked;
+    (run(p).await.code, blocked)
+}
+
+/// Decision 2: `IMAGE_LOAD_NO_LOW_LABEL` is on for Strict and off for Balanced.
+/// A DLL "extracted at runtime" by the sandboxed process (so Low-labelled) loads
+/// under Balanced and is refused under Strict; a launcher-written (Medium) copy
+/// loads under both.
+#[tokio::test]
+async fn low_label_dll_loads_in_balanced_and_is_refused_in_strict() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "hermes-test-lowdll";
+    let low = dir.path().join("extracted-native.dll");
+    let src = system32("version.dll");
+    // The container writes the DLL itself (cmd's built-in `copy`, no child process).
+    let plan = cmd_plan(id, dir.path(), &["copy", "/y", &src.display().to_string(), &low.display().to_string()]);
+    let o = run(Sandbox::spawn(&plan, &balanced(NetworkPolicy::Blocked), &cmd_opts()).unwrap()).await;
+    assert_eq!(o.code, 0, "copy failed: {} {}", o.stdout, o.stderr);
+    let icacls = std::process::Command::new(system32("icacls.exe")).arg(&low).output().unwrap();
+    let acl = String::from_utf8_lossy(&icacls.stdout);
+    assert!(acl.contains("Low Mandatory Level"), "the container's file should be Low-labelled:\n{acl}");
+    // Control: a copy written by the launcher (Medium, no explicit label).
+    let medium = dir.path().join("launcher-native.dll");
+    std::fs::copy(&src, &medium).unwrap();
+
+    let (code, blocked) = load_dll(id, dir.path(), &low, SandboxProfile::Balanced).await;
+    assert!(!blocked);
+    assert_eq!(code, 4, "Balanced: the Low-labelled DLL must load (regsvr32 exit {code})");
+    let (code, blocked) = load_dll(id, dir.path(), &low, SandboxProfile::Strict).await;
+    assert!(blocked);
+    assert_eq!(code, 3, "Strict: LoadLibrary of the Low-labelled DLL must fail (regsvr32 exit {code})");
+    let (code, _) = load_dll(id, dir.path(), &medium, SandboxProfile::Strict).await;
+    assert_eq!(code, 4, "Strict: a Medium DLL still loads (regsvr32 exit {code})");
+}

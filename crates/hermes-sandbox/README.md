@@ -24,7 +24,7 @@ drop(game);                       // closes the only Job handle => KILL_ON_JOB_C
 
 Other items:
 
-- `SpawnOptions { allow_lan, experimental_lpac, process_mitigations, grant_java_home, label_read_write_low, acl_ledger, virtual_drive, extra_drives }`
+- `SpawnOptions { allow_lan, experimental_lpac, process_mitigations, block_low_label_images, grant_java_home, label_read_write_low, acl_ledger, virtual_drive, extra_drives }`
   (`drives()` lists all of them).
 - Virtual drive (decision "option A", see below): `VirtualDrive::acquire(root) -> VirtualDriveGuard`
   (`letter()`, `map(host_path)`, `contains()`, `mapping() -> &DriveMapping`),
@@ -39,7 +39,9 @@ Other items:
   (Fluent ids `sandbox-*` in `locales/en-US` and `locales/pt-BR`, same ids, checked by a unit test).
 - `appcontainer_name(&InstanceId)` -> `HermesClient.<instance-id>` (truncated + FNV-1a hash if > 64 chars).
 - Windows only: `revoke_ledger(path)`, `delete_appcontainer_profile(&InstanceId)`.
-- `AclLedger`, `AclGrant`, `GrantAccess`, `windows_mitigations()`.
+- `AclLedger`, `AclGrant`, `GrantAccess`, `windows_mitigations(block_low_label_images)`,
+  `blocks_low_label_images_by_default(profile)`, `SpawnOptions::{blocks_low_label_images, mitigations}(profile)`,
+  `SpawnReport::low_label_images_blocked`.
 
 ## Virtual drive (architecture decision A)
 
@@ -116,10 +118,15 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
 6. ServerList network policy: returns `Unsupported` (fails closed). TODO(F4): WFP filters on
    `FWPM_CONDITION_ALE_PACKAGE_ID` installed by an elevated helper service (docs §5.3/§9.5).
 
-Mitigations (`windows_mitigations()`): force-relocate images, heap-terminate, bottom-up ASLR,
-high-entropy ASLR, strict handle checks, extension-point disable, no remote images, no Low-label
-images. Not used: ACG (JIT), CIG (third-party DLLs), win32k lockdown (window), font-disable
-(unvalidated). DEP/SEHOP are implicit on x64.
+Mitigations (`windows_mitigations(block_low_label_images)`): force-relocate images,
+heap-terminate, bottom-up ASLR, high-entropy ASLR, strict handle checks, extension-point disable,
+no remote images — in every profile — plus **no Low-label images (`IMAGE_LOAD_NO_LOW_LABEL`) in
+`Strict` only** (decision 2, see risk 10). `SpawnOptions::block_low_label_images: Option<bool>`
+overrides the profile default (`None` = `Strict` on, `Balanced`/`Off` off); the applied value is in
+`SpawnReport::low_label_images_blocked`. Either way the game stays inside the AppContainer; the
+Balanced profile only lets the process load DLLs it wrote itself (what mods that extract natives
+at runtime need). Not used: ACG (JIT), CIG (third-party DLLs), win32k lockdown (window),
+font-disable (unvalidated). DEP/SEHOP are implicit on x64.
 
 Linux/macOS: only `Off` (plain `tokio::process` with cleared env, killed on drop, no limits).
 `Balanced`/`Strict` return `Unsupported` (F5/F6). Compiles and passes clippy for
@@ -127,7 +134,8 @@ Linux/macOS: only `Off` (plain `tokio::process` with cleared env, killed on drop
 
 ## Real test results (Windows 11 Pro 10.0.26200, x64, RTX 5070 Ti)
 
-`cargo test -p hermes-sandbox --lib --tests`: 9 unit + 13 integration tests pass, 2 ignored.
+`cargo test -p hermes-sandbox --lib --tests`: unit + integration tests pass (some ignored: need
+`HERMES_E2E=1`, internet or a JDK copy).
 Integration tests (`tests/windows_sandbox.rs`) really spawn processes:
 
 | Check | Result |
@@ -141,6 +149,7 @@ Integration tests (`tests/windows_sandbox.rs`) really spawn processes:
 | `kill()` on a running `ping -n 30` (`Off`, children allowed) | whole Job terminated < 5 s, exit code 1 |
 | Early exit (`exit 7`) within `check_startup` | `AppContainerFailed { stage: EarlyExit, code: 7 }` |
 | Low label opt-in + ledger + `revoke_ledger` | works; after revocation, writing with a read-only grant fails |
+| DLL written by the container itself (`cmd /c copy` of `version.dll` → `icacls` shows `Low Mandatory Level`), loaded with `regsvr32 /s` in the container | **Balanced: loads** (exit 4 = no `DllRegisterServer`); **Strict: refused** (exit 3 = `LoadLibrary` failed); a launcher-written (Medium) copy loads under Strict (`low_label_dll_loads_in_balanced_and_is_refused_in_strict`) |
 | `java -version` in AppContainer with all mitigations | **OK for all 9 runtimes installed**: Oracle JDK 8u202, JRE 8u202, JRE 8u431, JDK 11, 17, 21, 23, 25, Microsoft OpenJDK 11 |
 | Java probe (`java Probe.java`, JDK 11/17/21/23): read secret, write instance, `createTempFile`, `ProcessBuilder`, socket to 1.1.1.1:443 | read **denied**, write **ok**, temp file **ok** (with `-Djava.io.tmpdir`), process **denied**, network **fails** when Blocked and **connects** with AllowAll (ignored test, needs internet) |
 | `Path.toRealPath()` on the instance dir (all JDKs) | **fails** with `AccessDeniedException` |
@@ -175,7 +184,8 @@ Real Minecraft launches through `hermes-launch` (offline account, Balanced, virt
 see `crates/hermes-launch/README.md`. Summary: vanilla 1.21.1, 26.3 (Java 25), 1.12.2 (Java 8,
 LWJGL 2) and Forge 1.20.1 reach the title screen with OpenGL on the NVIDIA driver
 (`Using graphics device: NVIDIA GeForce RTX 5070 Ti`) and OpenAL audio on the real device;
-Fabric 1.21.1 fails (risk 9).
+with the writability shim (risk 9) Fabric 1.21.1, Quilt 1.21.1, Fabric 26.3 and Fabric 1.16.5
+(Java 8u51) do too.
 
 Not tested yet: LPAC, Strict/ServerList, exFAT/GDI/keyboard canaries, AMD/Intel GPUs alone.
 
@@ -235,7 +245,8 @@ Practical findings that shaped the code:
 7. Tests leave AppContainer profiles named `HermesClient.hermes-test-*` registered for the user
    (harmless; reused on the next run).
 8. Linux/macOS have no isolation yet.
-9. **`Files.isWritable()` is always `false` inside the AppContainer (JDK limitation, found in F0).**
+9. **`Files.isWritable()` is always `false` inside the AppContainer (JDK limitation, found in F0) —
+   solved by the launcher's writability shim (`hermes-launch`, `java-shim/`, decision 1).**
    `WindowsFileSystemProvider.checkAccess(WRITE)` runs `AccessCheck` on a security descriptor
    read with DACL/owner/group only; without the label Windows assumes the default Medium
    mandatory label, and the Low-IL AppContainer token fails the no-write-up check, although real
@@ -243,15 +254,24 @@ Practical findings that shaped the code:
    does not help (the JDK never reads it). Consequence: `jdk.zipfs` opens existing/created jars
    **read-only**, which breaks Fabric Loader's game-jar remapping on obfuscated versions
    (≤ 1.21.x): `IOException: the jar file ...client-intermediary.jar.tmp can't be written`.
-   Candidate fixes: (a) a Hermes-shipped `java.nio.file.spi.DefaultFileSystemProvider` shim
-   (JDK 9+) whose `checkAccess(WRITE)` tries an actual open; (b) produce Fabric's
-   `.fabric/remappedJars/minecraft-<game>-<loader>/client-intermediary.jar` before the launch
-   (Fabric logs "Remapped files exist already, reusing them"); (c) the N1 level at Medium IL.
-10. **Natives and the `IMAGE_LOAD_NO_LOW_LABEL` mitigation.** Files written by the game are
-    Low-labelled and cannot be loaded as DLLs. LWJGL 3 normally extracts its natives itself
+   Chosen fix (a): a launcher-owned default `FileSystemProvider`
+   (`-Djava.nio.file.spi.DefaultFileSystemProvider`, read by `FileSystems` since Java 7 — so
+   Java 8 works too; jar on `-Xbootclasspath/a`) whose `checkAccess(WRITE)` performs a real
+   open/create when the platform says no. Validated in this AppContainer on Java 8u51, 17, 21,
+   25 and Temurin 25, and with real Fabric 1.21.1 / Quilt 1.21.1 / Fabric 26.3 launches; see
+   `crates/hermes-launch/README.md`. Java 8u51 additionally cannot evaluate the check at all on
+   the virtual drive (`FileSystemException: The directory is not a subdirectory of the root
+   directory`); the shim answers READ/WRITE by real opens there. `java.io.File.canWrite()` only
+   checks the read-only attribute and was never affected. Rejected alternatives: (b) pre-produce
+   Fabric's `remappedJars` outside the sandbox (loader-version specific, Quilt differs);
+   (c) the N1 level at Medium IL.
+10. **Natives and the `IMAGE_LOAD_NO_LOW_LABEL` mitigation — decided per profile: on in Strict,
+    off in Balanced** (validated by `low_label_dll_loads_in_balanced_and_is_refused_in_strict`).
+    Files written by the game are Low-labelled and, under Strict, cannot be loaded as DLLs. LWJGL 3 normally extracts its natives itself
     (and test-loads a copy to validate the folder), so `hermes-launch` pre-extracts natives,
     keeps the `natives-*` jars off the classpath and passes `-Dorg.lwjgl.librarypath`. Mods that
     extract natives at runtime (sqlite-jdbc, voice chat codecs...) will fail to load them under
-    this mitigation: decide per profile whether to keep it.
+    this mitigation, so they need Balanced. Balanced still keeps `natives/` read-only, so the
+    launcher-extracted LWJGL/JNA DLLs cannot be replaced by the game.
 11. **WMI/PDH (oshi)** queries are denied inside the AppContainer (`Win32_Processor`,
     `Win32_PhysicalMemory`, Perflib registry): harmless warnings, missing data in crash reports.

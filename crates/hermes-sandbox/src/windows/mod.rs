@@ -303,7 +303,8 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
         job_memory_limit_bytes: job_cfg.memory_limit_bytes,
         job_ui_restrictions: job_cfg.ui_names(),
         child_process_restricted: !policy.allow_child_processes,
-        mitigations: if opts.process_mitigations { cmdline::MITIGATIONS } else { 0 },
+        mitigations: opts.mitigations(policy.profile),
+        low_label_images_blocked: opts.blocks_low_label_images(policy.profile),
         acl_grants: vec![],
         virtual_drive: opts.virtual_drive.clone(),
         extra_drives: opts.extra_drives.clone(),
@@ -375,7 +376,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
     let job_list = [raw(&job.job)];
     let child_policy: u32 = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
     let lpac_policy: u32 = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
-    let mitigations: u64 = cmdline::MITIGATIONS;
+    let mitigations: u64 = opts.mitigations(policy.profile);
 
     let restrict_children = !policy.allow_child_processes;
     let count = 2
