@@ -1,5 +1,6 @@
 //! Instance content (`docs/04` §6): mods, resource packs and shader packs.
 
+pub mod icons;
 mod lockfile;
 mod metadata;
 
@@ -12,6 +13,7 @@ use crate::error::{InstanceError, Result, io_err};
 use crate::fsutil::Trash;
 use crate::lock::ensure_not_running;
 
+pub use icons::{CONTENT_ICON_SIZE, ContentIconCache, extract_icon};
 pub use lockfile::{CONTENT_LOCK_FILE, ContentLock, ContentSource, LockEntry};
 pub use metadata::{MetadataLimits, ModFormat, ModMetadata, read_mod_metadata, read_mod_metadata_with};
 

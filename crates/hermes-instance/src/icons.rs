@@ -147,6 +147,11 @@ impl IconLibrary {
 
 /// Validates and normalizes an untrusted image into a 256×256 PNG without metadata.
 pub fn process_icon(bytes: &[u8]) -> Result<Vec<u8>> {
+    process_icon_sized(bytes, ICON_SIZE)
+}
+
+/// [`process_icon`] with another output side (content list icons use 64 px).
+pub fn process_icon_sized(bytes: &[u8], size: u32) -> Result<Vec<u8>> {
     if bytes.len() > MAX_ICON_FILE_BYTES {
         return Err(InstanceError::Image(format!("file is {} bytes (max {MAX_ICON_FILE_BYTES})", bytes.len())));
     }
@@ -173,7 +178,10 @@ pub fn process_icon(bytes: &[u8]) -> Result<Vec<u8>> {
     let img = reader.decode().map_err(|e| InstanceError::Image(e.to_string()))?;
     let side = w.min(h);
     let cropped = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
-    let resized = cropped.resize_exact(ICON_SIZE, ICON_SIZE, FilterType::Lanczos3).to_rgba8();
+    let size = size.max(1);
+    // Small sources are usually pixel art: scale them up without blurring.
+    let filter = if side < size { FilterType::Nearest } else { FilterType::Lanczos3 };
+    let resized = cropped.resize_exact(size, size, filter).to_rgba8();
     let mut out = Vec::new();
     resized.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(|e| InstanceError::Image(e.to_string()))?;
     Ok(out)
