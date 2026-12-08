@@ -8,7 +8,8 @@
 //!   [`AccountManager::login_with_device`];
 //! - before launching: [`AccountManager::ensure_fresh`];
 //! - offline accounts: [`AccountManager::add_offline`], [`offline_uuid`];
-//! - skins/capes: [`AccountManager::upload_skin`] and friends, [`validate_skin_png`].
+//! - skins/capes: [`AccountManager::upload_skin`] and friends, [`validate_skin_png`];
+//! - skin/cape textures for previews: [`TextureCache`] (download, validation, disk cache).
 //!
 //! Secrets: the Microsoft refresh token lives only in the [`TokenStore`] and is never exposed by
 //! the public API; the Minecraft token only leaves in [`MinecraftSession`] (as `SecretString`).
@@ -26,6 +27,7 @@ mod oauth;
 mod offline;
 mod progress;
 mod skin;
+mod textures;
 mod token_store;
 
 pub use config::{AuthConfig, CLIENT_ID_ENV, DeviceFlowTiming, Endpoints, MSA_SCOPE, SCOPE_ENV};
@@ -37,4 +39,8 @@ pub use oauth::{BrowserLogin, DeviceLogin, MsaGrant};
 pub use offline::{is_valid_offline_name, offline_uuid};
 pub use progress::{LoginProgress, LoginStep, NoProgress};
 pub use skin::{MAX_SKIN_BYTES, SkinCheck, validate_skin_png};
+pub use textures::{
+    MAX_TEXTURE_BYTES, TEXTURES_ORIGIN, TextureCache, TextureKind, texture_dimensions_ok, texture_hash,
+    validate_texture_png,
+};
 pub use token_store::{MemoryTokenStore, TokenStore};

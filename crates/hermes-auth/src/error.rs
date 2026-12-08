@@ -186,6 +186,8 @@ pub enum AuthError {
     InvalidSkin(SkinProblem),
     #[error("profile does not own this cape")]
     CapeNotOwned,
+    #[error("invalid skin/cape texture: {0}")]
+    InvalidTexture(String),
     #[error("unexpected service response: {0}")]
     InvalidResponse(String),
     #[error(transparent)]
@@ -290,6 +292,7 @@ impl Localize for AuthError {
                 SkinProblem::Rejected(_) => Message::new("auth-skin-rejected"),
             },
             Self::CapeNotOwned => Message::new("auth-cape-not-owned"),
+            Self::InvalidTexture(_) => Message::new("auth-invalid-texture"),
             Self::InvalidResponse(_) => Message::new("auth-invalid-response"),
             Self::Net(_) => Message::new("auth-network"),
             Self::Store(_) => Message::new("auth-store-failed"),

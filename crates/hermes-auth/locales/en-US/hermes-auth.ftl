@@ -50,6 +50,7 @@ auth-skin-bad-dimensions = The skin must be 64×64 or 64×32 pixels (this one is
 auth-skin-bad-url = The skin URL must start with http:// or https://.
 auth-skin-rejected = The Minecraft servers rejected this skin.
 auth-cape-not-owned = This cape does not belong to this account.
+auth-invalid-texture = A skin or cape image from the Minecraft servers is invalid.
 auth-invalid-response = Unexpected response from the Microsoft/Mojang servers. Try again later.
 auth-network = Could not reach the Microsoft/Mojang servers. Check your internet connection and try again.
 auth-store-failed = Could not save the account list.
