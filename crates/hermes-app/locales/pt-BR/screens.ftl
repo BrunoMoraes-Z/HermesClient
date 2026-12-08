@@ -376,8 +376,33 @@ settings-services-key-missing = Sem chave
 settings-services-experimental = Experimental
 
 ## Configurações — Atalhos
-settings-shortcuts-subtitle = Atalhos de teclado disponíveis em todo o Hermes.
+settings-shortcuts-subtitle = Atalhos de teclado disponíveis em todo o Hermes. Clique em um atalho para alterá-lo.
 settings-shortcuts-global = Globais
+settings-shortcuts-global-desc = Cada ação pode ter vários atalhos; o primeiro aparece nos menus e dicas.
+settings-shortcuts-fixed = Fixos
+settings-shortcuts-fixed-desc = Teclas usadas para navegar e fechar diálogos. Não podem ser alteradas.
+settings-shortcut-filter = Filtrar a lista atual
+settings-shortcuts-not-set = Não definido
+settings-shortcuts-press = Pressione as teclas…
+settings-shortcuts-capture-hint = Esc cancela · Backspace remove este atalho
+settings-shortcuts-use-esc = Usar Esc
+settings-shortcuts-add = Adicionar atalho alternativo
+settings-shortcuts-change = Alterar atalho
+settings-shortcuts-remove = Remover atalho
+settings-shortcuts-reset = Restaurar padrão
+settings-shortcuts-reset-all = Restaurar todos
+settings-shortcuts-conflict = { $chord } já é usado por “{ $action }”. Mover para “{ $target }”?
+settings-shortcuts-replace = Substituir
+settings-shortcuts-cancel = Cancelar
+settings-shortcuts-rules = Atalhos precisam de { $os ->
+        [mac] ⌃, ⌥ ou ⌘
+       *[other] Ctrl ou Alt
+    } (as teclas F1–F24 funcionam sozinhas). Esc sozinho só pode ser adicionado a Voltar e só age quando não há diálogo, menu ou seleção para fechar.
+settings-shortcuts-reserved-text = { $chord } digita texto nos campos. Adicione Ctrl ou Alt.
+settings-shortcuts-reserved-navigation = { $chord } move o foco ou edita texto. Adicione Ctrl ou Alt.
+settings-shortcuts-reserved-editing = { $chord } é usado para copiar, colar e desfazer em campos de texto.
+settings-shortcuts-reserved-system = { $chord } é usado pelo sistema operacional.
+settings-shortcuts-reserved-escape = Esc sozinho fecha diálogos. Só pode ser adicionado a Voltar.
 settings-shortcut-palette = Paleta de comandos
 settings-shortcut-new-instance = Nova instância
 settings-shortcut-settings = Configurações

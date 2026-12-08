@@ -34,6 +34,7 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 | `HERMES_MOCK_LOGIN=not-approved` | Mock mode: the Microsoft login modal shows the "client ID not approved by Mojang" error (screenshots) |
 | `HERMES_MOCK_LOGS=long` | Mock mode: the running session's log is 40× longer (console scrolling, follow/jump to latest, screenshots) |
 | `HERMES_MOCK_MANUAL=job` | Mock mode: adds a content install that failed on a file its author only allows to download manually (tasks panel / toast action buttons, screenshots) |
+| `HERMES_MOCK_TRAY=1` | Mock mode: "Minimize to system tray on close" is on (tray icon and menu with mock instances/accounts, screenshots) |
 | `HERMES_DOWNLOADS_DIR=<dir>` | Folder watched for manual downloads instead of the user's Downloads folder (end-to-end checks, screenshots) |
 
 ## UI stack: GPUI Kit 0.13 (gpui-component 0.13 + gpui-pre 0.3.16)
@@ -69,7 +70,10 @@ emit `gpui::` paths — this is the alias GPUI Kit documents.
 
 | Module | Role |
 |---|---|
-| `lib.rs` / `main.rs` | Bootstrap: tokio runtime, fonts, gpui-component init, settings, i18n, theme, key bindings, window |
+| `lib.rs` / `main.rs` | Bootstrap: tokio runtime, single-instance check, fonts, gpui-component init, settings, i18n, theme, key bindings, lifecycle, tray, window |
+| `lifecycle` | Main window and process lifetime: close button (close or hide to the tray), headless while games run, quit with confirmation (see *Closing the window and the system tray*) |
+| `tray` | System tray (Windows, `tray-icon` + `muda`): icon, tooltip, context menu built from `tray::model` (pure, unit-tested) and kept in sync with instances/accounts/sessions/language |
+| `single_instance` | One launcher per data root (Windows named event): a second `hermes.exe` shows the running launcher's window and exits |
 | `rt` | tokio ⇄ GPUI bridge (own implementation of the `gpui_tokio` idea, §4): `Tokio` global, `rt::spawn` / `rt::spawn_blocking` return a `gpui::Task`; dropping it aborts the tokio task |
 | `theme` | Maps `hermes_theme::Theme` tokens to a `Palette` of GPUI colors (`ActiveTheme` global) and to gpui-component's `Theme` |
 | `settings` | `AppSettings` global: `hermes_store::GlobalConfig` (`config.toml`), theme registry (built-in + `<data>/themes/*.toml`), save on change (tokio blocking pool) |
@@ -125,6 +129,25 @@ top bar doubles as the title bar:
 - **Linux:** client-side decorations; the bar moves the window with `start_window_move` and our buttons act.
 
 Caption buttons are 46 px wide, theme-aware (hover `surface2`, close hover `danger`), with Fluent tooltips.
+
+## Closing the window and the system tray
+
+Games run in a kill-on-close Job Object owned by the launcher process, so the launcher keeps its process alive
+while a game runs (details: `docs/01-architecture.md` §3.9):
+
+- **Default:** the close button (and Alt+F4) closes the window. If no game is running or launching, the launcher
+  quits. Otherwise it keeps running without a window and quits about 2 s after the last game exits (play time and
+  logs are already written by then). Starting `hermes.exe` again meanwhile reopens the window in that process.
+- **Settings → Behavior → "Minimize to system tray on close"** (`[behavior] close_to_tray`, off by default,
+  applied live, Windows only for now): a tray icon appears; the close button hides the window. Left-click the
+  icon to restore it (same page, same bounds). Right-click it for *Open Hermes Client*, *Play* (recent instances
+  first, 10 + *More…*), *Account* (switch the default account or offline profile; offline profiles play offline
+  under their name), *Stop <game>* and *Quit*. Quitting with games running asks first and stops them.
+- **Single instance:** one launcher per data root. Separate `HERMES_DATA_DIR` roots run side by side; mock mode
+  never checks.
+
+Crates: `tray-icon` 0.27 (re-exports `muda` 0.22 as `tray_icon::menu`), MIT OR Apache-2.0, Windows target only.
+On Linux they would pull GTK/libappindicator; there the setting is shown disabled.
 
 ## Fonts and licenses
 

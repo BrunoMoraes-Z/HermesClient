@@ -4,13 +4,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, px, rgb,
 };
 
 use crate::app::{GoBack, GoForward, HermesApp, Overlay, Route, SettingsSection, click};
 use crate::i18n::{t, ta};
 use crate::services::AppModels;
+use crate::services::shortcuts::primary_display;
+use crate::shortcuts::ShortcutAction;
 use crate::theme::colors;
 use crate::ui::widgets::{icon, keycap};
 use crate::ui::window_controls::{DRAW_CAPTION_BUTTONS, MACOS_TRAFFIC_LIGHTS_INSET, TOPBAR_HEIGHT};
@@ -27,6 +29,8 @@ enum PaletteAction {
     NewGroup,
     RenameGroup(String),
     DeleteGroup(String),
+    /// Server Hub: "Add server connection".
+    AddServerConnection,
 }
 
 struct PaletteItem {
@@ -95,6 +99,35 @@ impl HermesApp {
                     .child("H"),
             )
             .child(nav("nav-library", IconName::LibraryBig, lib_active, Route::Library, t(cx, "nav-library"), cx))
+            // Server Hub (opt-in): between Library and Discover, with a badge when a connection fails.
+            .when(crate::services::server_hub::enabled(cx), |d| {
+                let failing =
+                    crate::services::server_hub::HubModel::existing(cx).map(|h| h.read(cx).failing()).unwrap_or(0);
+                let mut tip =
+                    crate::services::shortcuts::tooltip(&t(cx, "hub-title"), ShortcutAction::OpenServerHub, cx);
+                if failing > 0 {
+                    tip.push_str(" · ");
+                    tip.push_str(&ta(cx, "hub-rail-problems", crate::args![("count", failing as i64)]));
+                }
+                let active = matches!(current, Route::ServerHub(_));
+                let route = Route::ServerHub(crate::ui::server_hub::HubRoute::Home);
+                d.child(nav("nav-server-hub", IconName::ServerCog, active, route, tip.into(), cx).relative().when(
+                    failing > 0,
+                    |n| {
+                        n.child(
+                            div()
+                                .absolute()
+                                .top(px(7.))
+                                .right(px(7.))
+                                .size(px(8.))
+                                .rounded(px(4.))
+                                .bg(c.danger)
+                                .border_1()
+                                .border_color(c.rail),
+                        )
+                    },
+                ))
+            })
             .child(nav(
                 "nav-discover",
                 IconName::Compass,
@@ -147,8 +180,12 @@ impl HermesApp {
             .into_any_element()
     }
 
-    fn breadcrumb(&self, cx: &mut Context<Self>) -> Vec<SharedString> {
-        match self.history.page() {
+    /// Labels of the breadcrumb and where each one leads.
+    fn breadcrumb(&self, cx: &mut Context<Self>) -> Vec<(SharedString, Route)> {
+        if let Route::ServerHub(r) = self.history.page() {
+            return crate::ui::server_hub::breadcrumb(&r, cx);
+        }
+        let labels = match self.history.page() {
             Route::Library | Route::NewInstance | Route::IconPicker { .. } => vec![t(cx, "nav-library")],
             Route::Instance { id, .. } => {
                 let name = AppModels::get(cx).instances.read(cx).get(&id).map(|i| i.name.clone()).unwrap_or_default();
@@ -157,7 +194,9 @@ impl HermesApp {
             Route::Discover => vec![t(cx, "nav-discover")],
             Route::Accounts => vec![t(cx, "breadcrumb-accounts")],
             Route::Settings(_) => vec![t(cx, "nav-settings")],
-        }
+            Route::ServerHub(_) => Vec::new(),
+        };
+        labels.into_iter().map(|l| (l, Route::Library)).collect()
     }
 
     pub fn render_topbar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -198,23 +237,31 @@ impl HermesApp {
             .child(
                 hist_btn("nav-back", IconName::ChevronLeft, can_back)
                     .occlude()
-                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Alt+←").build(w, cx))
+                    .tooltip({
+                        let tip = shortcut_tip("settings-shortcut-back", ShortcutAction::GoBack, cx);
+                        move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    })
                     .on_click(cx.listener(|this, _, w, cx| this.go_back(&GoBack, w, cx))),
             )
             .child(
                 hist_btn("nav-forward", IconName::ChevronRight, can_fwd)
                     .occlude()
-                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Alt+→").build(w, cx))
+                    .tooltip({
+                        let tip = shortcut_tip("settings-shortcut-forward", ShortcutAction::GoForward, cx);
+                        move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    })
                     .on_click(cx.listener(|this, _, w, cx| this.go_forward(&GoForward, w, cx))),
             )
-            .child(div().flex().items_center().gap(px(8.)).ml(px(6.)).children(
-                crumbs.into_iter().enumerate().flat_map(|(i, crumb)| {
+            .child(div().flex().items_center().gap(px(8.)).ml(px(6.)).min_w_0().overflow_hidden().children(
+                crumbs.into_iter().enumerate().flat_map(|(i, (crumb, target))| {
                     let mut parts = Vec::new();
                     if i > 0 {
                         parts.push(div().text_color(c.subtle).child("/").into_any_element());
                     }
                     let el = div()
                         .id(("crumb", i))
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
@@ -222,7 +269,7 @@ impl HermesApp {
                             d.occlude()
                                 .cursor_pointer()
                                 .hover(move |s| s.text_color(c.accent))
-                                .on_click(click(cx, |this, _, cx| this.navigate(Route::Library, cx)))
+                                .on_click(click(cx, move |this, _, cx| this.navigate(target.clone(), cx)))
                         })
                         .child(crumb);
                     parts.push(el.into_any_element());
@@ -248,7 +295,7 @@ impl HermesApp {
                     .hover(move |s| s.border_color(c.border_strong))
                     .child(icon(IconName::Search, 15., c.muted))
                     .child(div().flex_1().truncate().text_color(c.muted).child(t(cx, "topbar-search")))
-                    .child(keycap("Ctrl K", &c))
+                    .when_some(primary_display(ShortcutAction::CommandPalette, cx), |d, k| d.child(keycap(k, &c)))
                     .on_click(cx.listener(|this, _, w, cx| this.open_palette_from_click(w, cx))),
             )
             .when_some(running, |d, (run_id, run_name, run_at, more)| {
@@ -343,7 +390,9 @@ impl HermesApp {
             PaletteItem {
                 icon: IconName::Plus,
                 label: t(cx, "palette-new-instance"),
-                hint: "Ctrl N".into(),
+                hint: primary_display(ShortcutAction::NewInstance, cx)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| t(cx, "palette-kind-action")),
                 action: PaletteAction::NewInstance,
             },
             PaletteItem {
@@ -367,10 +416,62 @@ impl HermesApp {
             PaletteItem {
                 icon: IconName::Settings,
                 label: t(cx, "nav-settings"),
-                hint: "Ctrl ,".into(),
+                hint: primary_display(ShortcutAction::OpenSettings, cx)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| t(cx, "palette-kind-screen")),
                 action: PaletteAction::Go(Route::Settings(SettingsSection::Appearance)),
             },
         ];
+        // Server Hub (only with the feature on): open, add a connection, connect to each saved one.
+        if crate::ui::server_hub::available(cx) {
+            items.push(PaletteItem {
+                icon: IconName::ServerCog,
+                label: t(cx, "hub-palette-open"),
+                hint: primary_display(ShortcutAction::OpenServerHub, cx)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| t(cx, "palette-kind-screen")),
+                action: PaletteAction::Go(Route::ServerHub(crate::ui::server_hub::HubRoute::Home)),
+            });
+            items.push(PaletteItem {
+                icon: IconName::Plus,
+                label: t(cx, "hub-palette-add"),
+                hint: t(cx, "palette-kind-action"),
+                action: PaletteAction::AddServerConnection,
+            });
+            if let Some(hub) = crate::services::server_hub::HubModel::existing(cx) {
+                let hub = hub.read(cx);
+                for conn in &hub.connections {
+                    match &conn.target {
+                        hermes_servers::ConnectionTarget::Rcon { .. } => items.push(PaletteItem {
+                            icon: IconName::SquareTerminal,
+                            label: ta(cx, "hub-palette-connect", crate::args![("name", conn.name.clone())]),
+                            hint: t(cx, "palette-kind-action"),
+                            action: PaletteAction::Go(Route::ServerHub(crate::ui::server_hub::HubRoute::Rcon(conn.id))),
+                        }),
+                        hermes_servers::ConnectionTarget::Panel { .. } => {
+                            for s in hub.panels.get(&conn.id).map(|p| p.servers.as_slice()).unwrap_or_default() {
+                                items.push(PaletteItem {
+                                    icon: IconName::Server,
+                                    label: ta(
+                                        cx,
+                                        "hub-palette-connect",
+                                        crate::args![("name", hub.server_name(conn.id, &s.server))],
+                                    ),
+                                    hint: SharedString::from(conn.name.clone()),
+                                    action: PaletteAction::Go(Route::ServerHub(
+                                        crate::ui::server_hub::HubRoute::Panel {
+                                            conn: conn.id,
+                                            server: s.server.identifier.clone(),
+                                            tab: crate::ui::server_hub::PanelTab::Console,
+                                        },
+                                    )),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let instances = AppModels::get(cx).instances.read(cx).instances.clone();
         for i in &instances {
             items.push(PaletteItem {
@@ -494,6 +595,10 @@ impl HermesApp {
                 self.start_group_rename(&id, window, cx);
             }
             PaletteAction::DeleteGroup(id) => self.request_delete_group(&id, cx),
+            PaletteAction::AddServerConnection => {
+                self.navigate(Route::ServerHub(crate::ui::server_hub::HubRoute::Home), cx);
+                crate::ui::server_hub::open_add_dialog(self, false, window, cx);
+            }
         }
     }
 
@@ -588,4 +693,9 @@ impl HermesApp {
             )
             .into_any_element()
     }
+}
+
+/// Tooltip `"<action> (<current primary chord>)"`.
+fn shortcut_tip(label_id: &str, action: ShortcutAction, cx: &App) -> SharedString {
+    crate::services::shortcuts::tooltip(&t(cx, label_id), action, cx).into()
 }

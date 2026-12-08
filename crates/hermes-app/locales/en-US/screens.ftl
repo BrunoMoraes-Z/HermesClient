@@ -376,8 +376,33 @@ settings-services-key-missing = No key
 settings-services-experimental = Experimental
 
 ## Settings — Shortcuts
-settings-shortcuts-subtitle = Keyboard shortcuts available everywhere in Hermes.
+settings-shortcuts-subtitle = Keyboard shortcuts available everywhere in Hermes. Click a shortcut to change it.
 settings-shortcuts-global = Global
+settings-shortcuts-global-desc = Each action can have several shortcuts; the first one is shown in menus and tooltips.
+settings-shortcuts-fixed = Fixed
+settings-shortcuts-fixed-desc = Keys used to move around and close dialogs. They cannot be changed.
+settings-shortcut-filter = Filter the current list
+settings-shortcuts-not-set = Not set
+settings-shortcuts-press = Press keys…
+settings-shortcuts-capture-hint = Esc cancels · Backspace removes this shortcut
+settings-shortcuts-use-esc = Use Esc
+settings-shortcuts-add = Add alternative shortcut
+settings-shortcuts-change = Change shortcut
+settings-shortcuts-remove = Remove shortcut
+settings-shortcuts-reset = Reset to default
+settings-shortcuts-reset-all = Reset all
+settings-shortcuts-conflict = { $chord } is already used by “{ $action }”. Move it to “{ $target }”?
+settings-shortcuts-replace = Replace
+settings-shortcuts-cancel = Cancel
+settings-shortcuts-rules = Shortcuts need { $os ->
+        [mac] ⌃, ⌥ or ⌘
+       *[other] Ctrl or Alt
+    } (function keys F1–F24 work alone). Esc alone can only be added to Back, and it runs only when there is no dialog, menu or selection to close.
+settings-shortcuts-reserved-text = { $chord } types text in input fields. Add Ctrl or Alt.
+settings-shortcuts-reserved-navigation = { $chord } moves focus or edits text. Add Ctrl or Alt.
+settings-shortcuts-reserved-editing = { $chord } is used to copy, paste and undo in text fields.
+settings-shortcuts-reserved-system = { $chord } is used by the operating system.
+settings-shortcuts-reserved-escape = Esc alone closes dialogs. It can only be added to Back.
 settings-shortcut-palette = Command palette
 settings-shortcut-new-instance = New instance
 settings-shortcut-settings = Settings

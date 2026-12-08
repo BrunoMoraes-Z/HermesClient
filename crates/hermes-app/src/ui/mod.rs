@@ -21,6 +21,7 @@ pub mod library;
 pub mod menu;
 pub mod missing_files;
 pub mod new_instance;
+pub mod server_hub;
 pub mod settings_pages;
 pub mod settings_view;
 pub mod shell;

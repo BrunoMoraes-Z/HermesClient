@@ -34,11 +34,13 @@ pub fn theme_display_name(id: &str, cx: &App) -> SharedString {
 fn section_meta(s: SettingsSection) -> (IconName, &'static str) {
     match s {
         SettingsSection::Appearance => (IconName::Palette, "settings-appearance"),
+        SettingsSection::Behavior => (IconName::AppWindow, "settings-behavior"),
         SettingsSection::Java => (IconName::Coffee, "settings-java"),
         SettingsSection::Sandbox => (IconName::Shield, "settings-sandbox"),
         SettingsSection::Downloads => (IconName::HardDrive, "settings-downloads"),
         SettingsSection::Accounts => (IconName::KeyRound, "settings-accounts"),
         SettingsSection::Shortcuts => (IconName::Keyboard, "settings-shortcuts"),
+        SettingsSection::Experimental => (IconName::FlaskConical, "settings-experimental"),
         SettingsSection::Advanced => (IconName::Wrench, "settings-advanced"),
         SettingsSection::About => (IconName::Info, "settings-about"),
     }
@@ -75,11 +77,13 @@ impl HermesApp {
             .collect::<Vec<_>>();
         let body = match section {
             SettingsSection::Appearance => self.render_appearance(window, cx),
+            SettingsSection::Behavior => crate::ui::settings_pages::behavior::render(self, window, cx),
             SettingsSection::Java => crate::ui::settings_pages::java::render(self, window, cx),
             SettingsSection::Sandbox => crate::ui::settings_pages::sandbox::render(self, window, cx),
             SettingsSection::Downloads => crate::ui::settings_pages::downloads::render(self, window, cx),
             SettingsSection::Accounts => crate::ui::settings_pages::accounts::render(self, window, cx),
             SettingsSection::Shortcuts => crate::ui::settings_pages::shortcuts::render(self, window, cx),
+            SettingsSection::Experimental => crate::ui::settings_pages::experimental::render(self, window, cx),
             SettingsSection::Advanced => crate::ui::settings_pages::advanced::render(self, window, cx),
             SettingsSection::About => crate::ui::settings_pages::about::render(self, window, cx),
         };

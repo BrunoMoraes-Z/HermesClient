@@ -6,28 +6,26 @@ extern crate gpui_kit as gpui;
 pub mod app;
 pub mod assets;
 pub mod i18n;
+pub mod lifecycle;
 pub mod mock;
 pub mod model;
 pub mod rt;
 pub mod services;
 pub mod settings;
+pub mod shortcuts;
+pub mod single_instance;
 pub mod theme;
+pub mod tray;
 pub mod ui;
 
 use anyhow::Context as _;
-use gpui_kit::{
-    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point,
-    px, size,
-};
+use gpui_kit::{App, AsyncApp};
 
-use crate::app::HermesApp;
-use crate::i18n::{I18n, t};
+use crate::i18n::I18n;
 use crate::settings::AppSettings;
 
-const WINDOW_SIZE: (f32, f32) = (1280., 800.);
-const WINDOW_MIN_SIZE: (f32, f32) = (1024., 640.);
-
-/// Starts the tokio runtime and the GPUI application; returns when the last window closes.
+/// Starts the tokio runtime and the GPUI application; returns when the launcher quits (the last
+/// window closed and no game runs, or "Quit" in the tray; see [`lifecycle`]).
 pub fn run() -> anyhow::Result<()> {
     load_dotenv();
     tracing_subscriber::fmt()
@@ -45,6 +43,19 @@ pub fn run() -> anyhow::Result<()> {
     } else {
         tracing::info!("data root: {}", services.dirs.root.display());
     }
+    // One launcher per data root: a second start shows the running launcher's window instead.
+    // Mock mode (screenshots, several at once) always starts a new launcher.
+    let activations = if mock {
+        None
+    } else {
+        match single_instance::acquire(&services.dirs.root) {
+            single_instance::Instance::Primary(rx) => Some(rx),
+            single_instance::Instance::Secondary => {
+                tracing::info!("Hermes Client is already running for this data root: showing its window");
+                return Ok(());
+            }
+        }
+    };
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx: &mut App| {
         cx.set_global(tokio);
@@ -67,6 +78,14 @@ pub fn run() -> anyhow::Result<()> {
         {
             settings.config.library = lib;
         }
+        // Mock mode only: `HERMES_MOCK_HUB=<anything>` turns the Server Hub on (screenshots).
+        if mock && std::env::var_os("HERMES_MOCK_HUB").is_some() {
+            settings.config.features.server_hub = true;
+        }
+        // Mock mode only: `HERMES_MOCK_TRAY=1` turns "Minimize to system tray on close" on (screenshots).
+        if mock && std::env::var("HERMES_MOCK_TRAY").is_ok_and(|v| v == "1") {
+            settings.config.behavior.close_to_tray = true;
+        }
         let locale = settings.language().resolve();
         cx.set_global(settings);
         cx.set_global(I18n::new(locale));
@@ -77,33 +96,20 @@ pub fn run() -> anyhow::Result<()> {
         services::data_location::init(cx);
         services::updates::init(cx);
         services::pack_updates::init(cx);
+        // Window close / headless / quit rules, then the tray icon (follows its setting live).
+        lifecycle::init(cx);
+        tray::init(cx);
+        if let Some(mut rx) = activations {
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                use futures::StreamExt as _;
+                while rx.next().await.is_some() {
+                    cx.update(lifecycle::show_main_window);
+                }
+            })
+            .detach();
+        }
 
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1))),
-            // Custom title bar (see `ui::window_controls`): no OS caption, our top bar is the drag region.
-            titlebar: Some(TitlebarOptions {
-                title: Some(t(cx, "app-title")),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(14.), px(14.))),
-            }),
-            window_decorations: Some(WindowDecorations::Client),
-            app_id: Some("hermes-client".into()),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| HermesApp::new(window, cx))).detach_and_log_err(cx);
-        cx.activate(true);
+        lifecycle::open_main_window(cx);
     });
     Ok(())
 }

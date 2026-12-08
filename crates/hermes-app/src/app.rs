@@ -28,7 +28,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use hermes_core::{LoaderKind, Locale};
 
@@ -36,20 +36,15 @@ use crate::i18n::{I18n, t};
 use crate::services::AppModels;
 use crate::theme::colors;
 
-gpui_kit::actions!(hermes, [OpenPalette, NewInstance, OpenSettings, GoBack, GoForward, Dismiss]);
+gpui_kit::actions!(hermes, [OpenPalette, NewInstance, OpenSettings, GoBack, GoForward, FocusFilter, Dismiss]);
 
 /// Context name of the shell's key bindings.
-const SHELL_CONTEXT: &str = "HermesShell";
+pub const SHELL_CONTEXT: &str = "HermesShell";
 
+/// Binds the launcher shortcuts (the user's map from `config.toml`; see
+/// [`crate::services::shortcuts`], which also rebinds them when they are edited).
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-k", OpenPalette, None),
-        KeyBinding::new("ctrl-n", NewInstance, None),
-        KeyBinding::new("ctrl-,", OpenSettings, None),
-        KeyBinding::new("alt-left", GoBack, None),
-        KeyBinding::new("alt-right", GoForward, None),
-        KeyBinding::new("escape", Dismiss, Some(SHELL_CONTEXT)),
-    ]);
+    crate::services::shortcuts::init(cx);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,11 +83,15 @@ impl InstanceTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     Appearance,
+    /// Window and process behaviour (close to the system tray).
+    Behavior,
     Java,
     Sandbox,
     Downloads,
     Accounts,
     Shortcuts,
+    /// Opt-in features (Server Hub).
+    Experimental,
     Advanced,
     About,
 }
@@ -101,13 +100,15 @@ pub enum SettingsPage {
 pub type SettingsSection = SettingsPage;
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 8] = [
+    pub const ALL: [SettingsPage; 10] = [
         SettingsPage::Appearance,
+        SettingsPage::Behavior,
         SettingsPage::Java,
         SettingsPage::Sandbox,
         SettingsPage::Downloads,
         SettingsPage::Accounts,
         SettingsPage::Shortcuts,
+        SettingsPage::Experimental,
         SettingsPage::Advanced,
         SettingsPage::About,
     ];
@@ -130,6 +131,8 @@ pub enum Route {
     /// Accounts and skins.
     Accounts,
     Settings(SettingsPage),
+    /// Server Hub (opt-in feature; see `ui::server_hub`).
+    ServerHub(crate::ui::server_hub::HubRoute),
 }
 
 impl Route {
@@ -144,6 +147,7 @@ impl Route {
         match self {
             Route::Settings(_) | Route::Discover | Route::Accounts => true,
             Route::Instance { tab, .. } => matches!(tab, InstanceTab::Logs | InstanceTab::Settings),
+            Route::ServerHub(_) => true,
             Route::Library | Route::NewInstance | Route::IconPicker { .. } => false,
         }
     }
@@ -156,6 +160,7 @@ impl Route {
             Route::Discover => "content-scroll-discover",
             Route::Accounts => "content-scroll-accounts",
             Route::Settings(_) => "content-scroll-settings",
+            Route::ServerHub(_) => "content-scroll-hub",
         }
     }
 }
@@ -441,6 +446,11 @@ impl HermesApp {
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        crate::services::shortcuts::cancel_capture(cx);
+        // Unsaved Server Hub editor changes: ask first.
+        if crate::ui::server_hub::guard_navigation(self, crate::ui::server_hub::Pending::Navigate(route.clone()), cx) {
+            return;
+        }
         self.history.push(route);
         self.overlay = Overlay::None;
         self.menu = None;
@@ -485,6 +495,10 @@ impl HermesApp {
     }
 
     pub fn go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
+        crate::services::shortcuts::cancel_capture(cx);
+        if crate::ui::server_hub::guard_navigation(self, crate::ui::server_hub::Pending::Back, cx) {
+            return;
+        }
         if self.history.back() {
             self.overlay = Overlay::None;
             cx.notify();
@@ -492,16 +506,26 @@ impl HermesApp {
     }
 
     pub fn go_forward(&mut self, _: &GoForward, _: &mut Window, cx: &mut Context<Self>) {
+        crate::services::shortcuts::cancel_capture(cx);
+        if crate::ui::server_hub::guard_navigation(self, crate::ui::server_hub::Pending::Forward, cx) {
+            return;
+        }
         if self.history.forward() {
             self.overlay = Overlay::None;
             cx.notify();
         }
     }
 
-    /// Esc: close the overlay/menu/modal, else clear the selection.
+    /// Esc: close the overlay/menu/modal, else clear the selection; when there was nothing to close,
+    /// run the action the user bound to Esc alone (Settings → Shortcuts, e.g. Back).
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.group_editing(cx).is_some() {
+        if crate::services::shortcuts::is_busy(cx) {
+            crate::services::shortcuts::resolve_conflict(false, cx);
+            crate::services::shortcuts::cancel_capture(cx);
+        } else if self.group_editing(cx).is_some() {
             self.cancel_group_edit(window, cx);
+        } else if crate::ui::server_hub::dismiss(self, cx) {
+            // Closed a Server Hub dialog.
         } else if self.overlay != Overlay::None {
             self.pending_group_delete = None;
             self.overlay = Overlay::None;
@@ -510,10 +534,26 @@ impl HermesApp {
             self.menu = None;
         } else if self.history.current.is_modal() {
             self.close_modal(cx);
-        } else {
+        } else if !self.selected_mods.is_empty() {
             self.selected_mods.clear();
+        } else {
+            crate::services::shortcuts::run_plain_escape(window, cx);
         }
         cx.notify();
+    }
+
+    /// Ctrl+F: focus the filter field of the current list (library, instance content).
+    fn focus_filter(&mut self, _: &FocusFilter, window: &mut Window, cx: &mut Context<Self>) {
+        let input = match self.history.current {
+            Route::Library => Some(self.library_filter.clone()),
+            Route::Instance { tab: InstanceTab::Content, .. } => self
+                .screen_existing::<crate::ui::instance_content::ContentState>(cx)
+                .map(|st| st.read(cx).filter.clone()),
+            _ => None,
+        };
+        if let Some(input) = input {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        }
     }
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -541,6 +581,7 @@ impl HermesApp {
             Route::Discover => crate::ui::discover::render(self, window, cx),
             Route::Accounts => crate::ui::accounts::render(self, window, cx),
             Route::Settings(page) => self.render_settings(page, window, cx),
+            Route::ServerHub(r) => crate::ui::server_hub::render(self, r, window, cx),
             // Modal routes never reach here (`History::page` skips them).
             Route::NewInstance | Route::IconPicker { .. } => self.render_library(window, cx),
         }
@@ -583,6 +624,7 @@ impl Render for HermesApp {
         };
         let data_dialog = crate::ui::data_location::render_dialog(self, window, cx);
         let pack_dialog = crate::ui::pack_update::render_dialog(self, window, cx);
+        let hub_dialog = crate::ui::server_hub::render_dialog(self, window, cx);
         // Drag and drop of jars/zips/mrpacks (design system §5) over the whole content area.
         let area = div()
             .flex_1()
@@ -608,6 +650,8 @@ impl Render for HermesApp {
             .on_action(cx.listener(Self::go_back))
             .on_action(cx.listener(Self::go_forward))
             .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::focus_filter))
+            .on_action(cx.listener(crate::ui::server_hub::open_hub))
             .relative()
             .size_full()
             .flex()
@@ -632,6 +676,7 @@ impl Render for HermesApp {
             .when_some(menu, |d, m| d.child(m))
             .when_some(modal, |d, m| d.child(m))
             .when_some(overlay, |d, o| d.child(o))
+            .when_some(hub_dialog, |d, o| d.child(o))
             .when_some(pack_dialog, |d, o| d.child(o))
             // Data location dialog (first-run migration, move progress): above everything else.
             .when_some(data_dialog, |d, o| d.child(o))
@@ -662,6 +707,10 @@ fn start_route() -> (Route, crate::ui::instance_settings::SettingsSubPage) {
     match parts.as_slice() {
         ["discover"] => (Route::Discover, SettingsSubPage::General),
         ["accounts"] => (Route::Accounts, SettingsSubPage::General),
+        // `hub`, `hub/rcon/<id>`, `hub/panel/<id>/<server>[/<tab>]` (Server Hub screenshots).
+        ["hub", rest @ ..] => {
+            (Route::ServerHub(crate::ui::server_hub::HubRoute::parse(rest)), SettingsSubPage::General)
+        }
         // `new-instance/import`: the import preview (mock data) for screenshots.
         ["new-instance", ..] => (Route::NewInstance, SettingsSubPage::General),
         ["settings", page] => {
