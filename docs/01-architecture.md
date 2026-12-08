@@ -91,9 +91,13 @@ HermesClient/
 │   ├── hermes-instance/       # instances and groups, play time, content, servers.dat, ping, keybinds, icons, scanner
 │   ├── hermes-launch/         # pipeline: resolve → download → verify → build LaunchPlan (in progress)
 │   ├── hermes-sandbox/        # runs a LaunchPlan under a policy (own document)
-│   └── hermes-theme/          # theme model, built-in themes, user TOML themes, contrast checks
+│   ├── hermes-theme/          # theme model, built-in themes, user TOML themes, contrast checks
+│   └── hermes-update/         # signed self-update (minisign manifest, staging, apply) + `hermes-release` tool
 │   # crates with user-facing messages ship crates/<crate>/locales/{en-US,pt-BR}/<crate>.ftl
-├── assets/                    # branding, screenshots
+├── assets/                    # branding (logo PNG/SVG, hermes.ico), screenshots
+├── packaging/windows/         # NSIS installer script (docs/06-release.md)
+├── scripts/                   # packaging (package-windows.ps1), icon generation, smoke tests
+├── .github/workflows/         # ci.yml, release.yml
 ├── design/screens/            # PNG exports of the prototype (HermesClient.pen)
 └── docs/                      # these documents
 ```
@@ -117,6 +121,7 @@ Shared external dependency versions are declared in `[workspace.dependencies]` (
 | `hermes-launch` | Orchestrates the pipeline (section 6) and produces a `LaunchPlan`; hands it to the sandbox; parses the log. Currently a skeleton that depends only on `hermes-core`. | (planned) `hermes-core`, `hermes-meta`, `hermes-net`, `hermes-store`, `hermes-java`, `hermes-auth`, `hermes-instance`, `hermes-sandbox` | GPUI |
 | `hermes-sandbox` | Receives `LaunchPlan` + `SandboxPolicy`, creates the confined process, exposes output streams and control (kill). | `hermes-core`, `tokio` (+ OS crates such as `windows`) | GPUI, network (`hermes-net`) |
 | `hermes-theme` | Theme token model (semantic colors), the 6 built-in themes (Hermes, Light, Dracula, One Dark Pro, Darcula, Classic), loading/validation of user TOML themes, WCAG contrast checks. | `serde`, `toml` | GPUI (the mapping to GPUI lives in `hermes-app`; decided, see 10.2) |
+| `hermes-update` | Launcher self-update (`docs/06-release.md`): fetch and verify the signed release manifest (minisign/Ed25519, public key embedded), SemVer/channel/expiry checks, hash-verified staged download, apply (silent installer or portable executable swap with rollback). Ships the `hermes-release` maintainer tool. | `hermes-core`, `hermes-net`, `ed25519-dalek`, `semver`, `zip` | GPUI |
 | `hermes-app` | Binary. GPUI bootstrap, tokio runtime, views/entities, `JobManager`, i18n (Fluent), custom title bar, application of the theme to `gpui-component`. | the crates above (today `hermes-core`, `hermes-store`, `hermes-theme`; the rest as the screens are wired), `gpui-kit` | — |
 
 ### 2.3 Dependency diagram
@@ -143,6 +148,9 @@ graph TD
     app --> java
     app --> theme
     app --> store
+    app --> update[hermes-update]
+    update --> net
+    update --> core
     launch --> meta
     launch --> java
     launch --> auth
@@ -908,7 +916,12 @@ Online features need credentials that belong to **Hermes' own** application regi
 
 Fonts embedded in the binary (Inter, JetBrains Mono) are SIL OFL 1.1 and ship with their license texts; Lucide icons are ISC (with MIT parts). `cargo-packager` (CrabNebula) covers MSI/NSIS/DMG/AppImage/deb and has an updater; evaluate it vs. dedicated tools **[decision 10.2]**.
 
+Implemented for Windows: NSIS per-user installer + portable zip, see `docs/06-release.md` (MSI/MSIX not pursued for now).
+
 ### 9.6 Signed auto-update
+
+Implemented in `hermes-update` as described below (GitHub Releases hosts `latest.json` + `latest.json.minisig`; channels `stable`/`prerelease`); details and key management in `docs/06-release.md`.
+
 
 - Channels: `stable`/`beta`. The app checks a **release manifest** (`https://<domain>/releases/<channel>/latest.json` **[domain to be defined]**) with version, notes and, per platform: URL, size, SHA-256.
 - The manifest is **signed with Ed25519** (minisign/`ed25519-dalek`); the public key is embedded in the binary. Verification: manifest signature → package hash → (Windows/macOS) OS code signature.
@@ -958,8 +971,8 @@ Still open:
 3. **Content dedupe:** reflink/hardlink/copy — default and whether the user can choose; automatic or manual GC.
 4. **log4j patch:** only flags + Mojang's config vs. also replacing the log4j jars with a fixed version.
 5. **Groups vs. tags:** keep one group per instance (Prism) or allow multiple tags.
-6. **Packaging:** `cargo-packager` vs. dedicated tools (WiX, appimagetool, flatpak-builder, create-dmg); MSIX yes/no; Flatpak yes/no in the initial release.
-7. **Auto-update mechanism:** our own (Ed25519 manifest) vs. the `cargo-packager`/Velopack updater.
+6. **Packaging (Linux/macOS):** appimagetool, flatpak-builder, create-dmg or `cargo-packager`; Flatpak yes/no in the initial release. (Windows resolved: NSIS + portable zip, `docs/06-release.md`.)
+7. ~~Auto-update mechanism~~ — resolved: our own minisign-signed manifest (`hermes-update`, `docs/06-release.md`).
 8. **Support for "playable" pre-1.6 versions** (fixes for legacy skins/sounds/online): scope and tooling.
 9. **Third-party mirrors and proxies** (e.g. BMCLAPI): enabled by default or only by configuration.
 10. **Single instance + deep links** (`hermes://`, `modrinth://`/`curseforge://` links): IPC mechanism per OS.

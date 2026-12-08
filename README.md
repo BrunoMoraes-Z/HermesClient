@@ -23,7 +23,7 @@
 ---
 
 > [!WARNING]
-> Hermes Client is in **early development (pre-alpha)**. Minecraft already launches inside the sandbox on Windows: vanilla from beta 1.7.3 to 26.x, Fabric, Quilt, Forge (1.2.5 to 1.20.1), NeoForge, ModLoader, and old Technic/MultiMC packs such as Tekkit Classic. Microsoft login is waiting for Mojang to approve the app, and there are no installers yet. See [Roadmap](#roadmap).
+> Hermes Client is in **early development (pre-alpha)**. Minecraft already launches inside the sandbox on Windows: vanilla from beta 1.7.3 to 26.x, Fabric, Quilt, Forge (1.2.5 to 1.20.1), NeoForge, ModLoader, and old Technic/MultiMC packs such as Tekkit Classic. Microsoft login is waiting for Mojang to approve the app, and no release has been published yet. See [Roadmap](#roadmap).
 
 ## Why Hermes?
 
@@ -44,7 +44,7 @@ Compromised mods (for example *fractureiser*) and malicious resource packs (for 
 | Instances | Create any version (alpha/beta to latest) with Fabric, Quilt, Forge or NeoForge; groups; duplicate; play time per instance and in total | Done |
 | Content | Enable/disable/update/remove mods, change versions, batch actions, hash verification, Modrinth update checks | Done |
 | Modpacks | Modrinth (`.mrpack`), CurseForge, Technic, FTB (import) with zip-slip-safe extraction | `.mrpack`, CurseForge, Technic (incl. Solder) and MultiMC/Prism imports done; FTB browse only |
-| Discover | Search mods, modpacks, resource packs, shaders and data packs on Modrinth and CurseForge, with dependency resolution | Done (CurseForge needs an API key) |
+| Discover | Search mods, modpacks, resource packs, shaders and data packs on Modrinth and CurseForge, with dependency resolution and the CurseForge manual-download flow | Done (CurseForge needs an API key) |
 | Servers | Edit `servers.dat`, ping servers (modern and legacy protocol), join directly | Done |
 | Controls | Remap vanilla keybinds in `options.txt` (pre-1.13 and modern formats) with conflict detection | Done |
 | Java | Auto-detection, managed runtimes (Mojang/Adoptium), memory recommendation, G1/ZGC/Shenandoah presets, JVM argument validation and sanitizing; system JDK 24+ supported in the sandbox | Done |
@@ -60,6 +60,18 @@ Compromised mods (for example *fractureiser*) and malicious resource packs (for 
 | ![Instance content](assets/screenshots/instance-content.png) | ![Appearance](assets/screenshots/appearance.png) | ![Command palette](assets/screenshots/command-palette.png) |
 
 The full UI prototype (all screens and themes) is in [`HermesClient.pen`](HermesClient.pen) (OpenPen), with exports in [`design/screens/`](design/screens).
+
+## Installing
+
+> [!NOTE]
+> No release has been published yet. Until then, build from source (below).
+
+Download the latest release from [GitHub Releases](https://github.com/BrunoMoraes-Z/HermesClient/releases) (Windows 10/11, x86_64):
+
+- **Installer** (`HermesClient-<version>-windows-x86_64-setup.exe`): installs for the current user only (no administrator rights), adds a Start menu shortcut and an uninstaller (*Settings → Apps*). Uninstalling keeps your instances and settings.
+- **Portable** (`HermesClient-<version>-windows-x86_64-portable.zip`): extract anywhere and run `hermes.exe`; all data stays in the `data` folder next to it.
+
+Hermes checks for updates in *Settings → About & updates* (automatically at startup, unless disabled). Updates are signed: the launcher verifies the release manifest's Ed25519 signature and every package's SHA-256 before installing, never installs an older version, and only restarts when you click *Restart to update*. You can choose the *Stable* or *Pre-release* channel. Release builds are not Authenticode-signed yet, so Windows SmartScreen may warn on first run; `SHA256SUMS.txt` and `latest.json.minisig` on each release let you verify the download. Maintainers: see [`docs/06-release.md`](docs/06-release.md).
 
 ## Building from source
 
@@ -102,6 +114,7 @@ A Cargo workspace with small crates and strict dependency boundaries. Only `herm
 | [`hermes-sandbox`](crates/hermes-sandbox) | Runs a `LaunchPlan` confined (AppContainer, Job Object, ACL grants) |
 | [`hermes-launch`](crates/hermes-launch) | Launch pipeline: resolve, download, verify, build the `LaunchPlan` (in progress) |
 | [`hermes-theme`](crates/hermes-theme) | Theme model, built-in themes, user themes and WCAG contrast checks |
+| [`hermes-update`](crates/hermes-update) | Signed self-update: release manifest (minisign/Ed25519), version checks, staged download, installer/portable apply with rollback |
 | [`hermes-app`](crates/hermes-app) | The GPUI desktop app (gpui-component), Fluent i18n, custom title bar |
 
 Design documents:
@@ -112,6 +125,7 @@ Design documents:
 - [`docs/03-integrations.md`](docs/03-integrations.md): Microsoft auth, Mojang metadata, loaders and content platforms
 - [`docs/04-java-and-instances.md`](docs/04-java-and-instances.md): Java, instances, servers and keybinds
 - [`docs/05-design-system.md`](docs/05-design-system.md): design tokens, themes and components
+- [`docs/06-release.md`](docs/06-release.md): Windows packaging, release process, update manifest and signing key
 
 ## Roadmap
 
@@ -125,9 +139,10 @@ Design documents:
 - [x] UI wired to the domain crates: library, instance tabs, discover, new instance, accounts and skins, settings
 - [x] Fabric/Quilt inside the sandbox (launcher-owned NIO writability shim)
 - [x] ModLoader, legacy skin/cape/sound fixes (launcher-owned Java agent), MultiMC/Prism and Technic imports, worlds tab
-- [ ] UI for adding ModLoader jars; Strict network allow-list for legacy skin hosts
+- [x] Jar mods tab (ModLoader, ModLoaderMP), legacy skins under network-blocked sandboxes, CurseForge modpacks tested live
 - [ ] Network allow-list for servers (WFP), Linux (bubblewrap/Landlock) and macOS sandboxes
-- [ ] Installers and signed auto-update
+- [x] Windows installer and portable zip, signed auto-update (stable and pre-release channels)
+- [ ] Authenticode signing; Linux and macOS packages
 
 ## Contributing
 
