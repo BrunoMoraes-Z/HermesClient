@@ -160,6 +160,10 @@ pub struct LaunchSettings {
     /// Server to join directly (`host[:port]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_join_server: Option<String>,
+    /// Turns off the launcher's fixes for versions before 1.6 (skins/capes through the current
+    /// services, offline resource loading, legacy online-mode join). On by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_legacy_fixes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
