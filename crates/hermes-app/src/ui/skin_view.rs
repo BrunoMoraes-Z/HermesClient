@@ -154,6 +154,21 @@ pub fn head_canvas(skin: Arc<SkinTexture>, side: f32) -> impl IntoElement {
     canvas(|_, _, _| (), move |bounds, (), window, _| paint_texels(&head, bounds, side / 8., window)).size(px(side))
 }
 
+/// Mojang's classic Steve skin, used for offline accounts (and players without a skin). It is
+/// fetched at runtime from Mojang's texture server and cached like any other skin, never bundled
+/// (it is Mojang's artwork). Offline (no network yet), the procedural Steve-like skin stands in.
+pub const STEVE_SKIN_URL: &str =
+    "https://textures.minecraft.net/texture/1a4af718455d4aab528e7a61f86fa25e6a369d1768dcb13f7df319a713eb810b";
+
+/// The default skin for offline accounts: the real Steve once cached, else the built-in stand-in.
+/// Classic (4 px) arms.
+pub fn steve_skin(cx: &mut App) -> Arc<SkinTexture> {
+    skin_store::skin(STEVE_SKIN_URL, cx).unwrap_or_else(|| {
+        static FALLBACK: OnceLock<Arc<SkinTexture>> = OnceLock::new();
+        FALLBACK.get_or_init(|| Arc::new(SkinTexture::fallback())).clone()
+    })
+}
+
 /// The avatar of an account: its real skin head (Microsoft accounts with a custom skin), else the
 /// default Steve/Alex-like head derived from the UUID. While a skin downloads, a neutral tile.
 pub fn account_head(acc: &AccountInfo, side: f32, cx: &mut App) -> AnyElement {
@@ -162,9 +177,10 @@ pub fn account_head(acc: &AccountInfo, side: f32, cx: &mut App) -> AnyElement {
 }
 
 /// The single source of player heads (rail, accounts list, switcher menu, offline dialog): the
-/// cached real skin of `skin_url` (face + hat, nearest neighbour), else the default Steve/Alex-like
-/// head picked from `uuid`. While the skin downloads, a neutral tile (no default-skin flash).
-pub fn head_for(skin_url: Option<&str>, uuid: uuid::Uuid, side: f32, cx: &mut App) -> AnyElement {
+/// cached real skin of `skin_url` (face + hat, nearest neighbour), else Mojang's classic Steve
+/// (offline accounts). While a skin downloads, a neutral tile (no default-skin flash). `_uuid` is
+/// kept for callers; offline accounts no longer pick Steve/Alex from it.
+pub fn head_for(skin_url: Option<&str>, _uuid: uuid::Uuid, side: f32, cx: &mut App) -> AnyElement {
     if let Some(url) = skin_url {
         if let Some(skin) = skin_store::skin(url, cx) {
             return head_canvas(skin, side).into_any_element();
@@ -173,7 +189,10 @@ pub fn head_for(skin_url: Option<&str>, uuid: uuid::Uuid, side: f32, cx: &mut Ap
             return div().size(px(side)).bg(colors(cx).surface3).into_any_element();
         }
     }
-    head_canvas(SkinTexture::default_for(uuid).0, side).into_any_element()
+    if skin_store::is_loading(STEVE_SKIN_URL, TextureKind::Skin, cx) {
+        return div().size(px(side)).bg(colors(cx).surface3).into_any_element();
+    }
+    head_canvas(steve_skin(cx), side).into_any_element()
 }
 
 /// The head of the default (active) account, for the rail; the built-in head without accounts.
@@ -181,7 +200,7 @@ pub fn active_account_head(side: f32, cx: &mut App) -> AnyElement {
     let account = crate::services::AppModels::get(cx).accounts.read(cx).default_account().cloned();
     match account {
         Some(acc) => account_head(&acc, side, cx),
-        None => head_canvas(Arc::new(SkinTexture::fallback()), side).into_any_element(),
+        None => head_canvas(steve_skin(cx), side).into_any_element(),
     }
 }
 

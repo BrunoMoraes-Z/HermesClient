@@ -234,6 +234,10 @@ impl AccountsState {
         if let Some(skin) = url.and_then(|u| skin_store::skin(&u, cx)) {
             return (skin, None);
         }
+        if acc.kind != AccountKind::Microsoft {
+            // Offline accounts always show Mojang's classic Steve.
+            return (crate::ui::skin_view::steve_skin(cx), Some(false));
+        }
         let (skin, slim) = SkinTexture::default_for(acc.profile.uuid);
         (skin, Some(slim))
     }
