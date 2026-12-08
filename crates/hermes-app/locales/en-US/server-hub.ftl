@@ -1,13 +1,11 @@
 # Server Hub (opt-in): home, connection dialog, RCON console, panel server pages.
 
 hub-title = Server Hub
-hub-subtitle = Manage your servers through RCON or the Pterodactyl/Pelican panel. Experimental.
 hub-filter-placeholder = Filter connections
 hub-refresh = Refresh
 hub-add-connection = Add connection
 hub-section-panels = Panels
 hub-section-rcon = RCON
-hub-vault-note = RCON passwords and API keys are kept in the operating system's encrypted vault. Nothing is synced.
 hub-shortcut-hint = { $keys } opens the Hub
 hub-connecting = Connecting…
 hub-connected = Connected

@@ -77,7 +77,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
 
     let header = div()
         .flex()
-        .items_start()
+        .items_center()
         .gap(px(16.))
         .child(
             div()
@@ -86,8 +86,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                 .flex_1()
                 .min_w_0()
                 .gap(px(4.))
-                .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(t(cx, "hub-title")))
-                .child(div().text_color(c.muted).child(t(cx, "hub-subtitle"))),
+                .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(t(cx, "hub-title"))),
         )
         .child(header_actions);
 
@@ -142,8 +141,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         .py(px(12.))
         .text_size(px(12.))
         .text_color(c.subtle)
-        .child(icon(IconName::Lock, 13., c.subtle))
-        .child(div().flex_1().truncate().child(t(cx, "hub-vault-note")))
+        .justify_end()
         .when(!empty, |d| {
             d.when_some(shortcut, |d, k| d.child(ta(cx, "hub-shortcut-hint", crate::args![("keys", k)])))
         });

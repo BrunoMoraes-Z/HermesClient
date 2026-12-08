@@ -1,13 +1,11 @@
 # Central de servidores (opcional): início, diálogo de conexão, console RCON, páginas do painel.
 
 hub-title = Central de servidores
-hub-subtitle = Administre seus servidores por RCON ou pelo painel Pterodactyl/Pelican. Experimental.
 hub-filter-placeholder = Filtrar conexões
 hub-refresh = Atualizar
 hub-add-connection = Adicionar conexão
 hub-section-panels = Painéis
 hub-section-rcon = RCON
-hub-vault-note = Senhas RCON e chaves de API ficam no cofre criptografado do sistema operacional. Nada é sincronizado.
 hub-shortcut-hint = { $keys } abre a Central
 hub-connecting = Conectando...
 hub-connected = Conectado
