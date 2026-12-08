@@ -92,7 +92,7 @@ manifest files.
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
 
-- Windows: `cargo fmt --all --check` (informational until the code base is formatted once),
+- Windows: `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets --locked -- -D warnings`,
   `cargo test --workspace --lib --tests --locked`;
 - Linux and macOS: `cargo check --workspace --all-targets` (non-blocking portability signal);

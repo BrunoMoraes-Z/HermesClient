@@ -24,6 +24,7 @@ Minecraft launcher written in Rust + GPUI with a per-instance sandbox. Specs liv
 - The local toolchain has no `rustdoc`: run tests with `cargo test -p <crate> --lib --tests`.
 - To build in parallel without fighting over the build lock, use a dedicated target dir: `$env:CARGO_TARGET_DIR="target-<crate>"`.
 - `cargo clippy -p <crate> --all-targets -- -D warnings` must pass.
+- Code is formatted with `cargo fmt --all` (`rustfmt.toml`); CI fails on unformatted code (`just check` runs the same checks).
 
 ## License
 

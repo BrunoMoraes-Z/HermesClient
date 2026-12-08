@@ -32,10 +32,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Not blocking yet: the existing code base predates a rustfmt configuration. Make this step
-      # blocking (drop `continue-on-error`) after a one-off `cargo fmt --all`.
       - name: rustfmt
-        continue-on-error: true
         run: cargo fmt --all --check
 
       - name: clippy
