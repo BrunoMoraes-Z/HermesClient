@@ -307,6 +307,7 @@ impl MissingFiles {
             self.placed_revision += 1;
             for id in touched {
                 self.reload(&id, cx);
+                AppModels::get(cx).content.update(cx, |r, cx| r.bump(&id, cx));
             }
         }
         cx.notify();
@@ -475,6 +476,7 @@ impl MissingFiles {
         if added + manual_found > 0 {
             self.placed_revision += 1;
             self.reload(instance_id, cx);
+            AppModels::get(cx).content.update(cx, |r, cx| r.bump(instance_id, cx));
         }
         if let Some(p) = imports.into_iter().next() {
             with_shell(cx, move |app, cx| crate::ui::new_instance::open_import(app, p, cx));

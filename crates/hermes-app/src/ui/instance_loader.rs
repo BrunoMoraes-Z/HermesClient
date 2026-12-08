@@ -367,6 +367,7 @@ impl GameLoaderView {
                     }
                     Err(_) => {}
                 }
+                crate::ui::instance_content::content_changed(&this.instance_id, cx);
                 this.scan_mods(cx);
             });
         }));

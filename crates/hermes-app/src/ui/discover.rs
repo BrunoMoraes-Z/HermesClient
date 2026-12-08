@@ -7,7 +7,7 @@ use hermes_platforms::{Platform, ProjectType};
 
 use crate::app::{HermesApp, Route};
 use crate::services::AppModels;
-use crate::ui::discover_view::{DiscoverState, InstanceContext};
+use crate::ui::discover_view::{DiscoverState, InstanceContext, WorldTarget};
 
 type Pending = (Option<Platform>, Option<ProjectType>, Option<Option<InstanceContext>>);
 
@@ -69,15 +69,36 @@ pub fn open_with(
     request(app, (platform, ptype, None), cx);
 }
 
-/// Opens Discover locked to an instance ("Search content" in the instance Content tab): the game
-/// version and loader filters follow the instance and "Install" goes straight into it.
-pub fn open_for_instance(app: &mut HermesApp, instance_id: &str, cx: &mut Context<HermesApp>) {
+/// Opens Discover locked to an instance ("Browse content" in the instance Content tab): the game
+/// version and loader filters follow the instance and "Install" goes straight into it. `ptype`
+/// opens on the content type of the tab the user came from (mods, resource packs, shaders).
+pub fn open_for_instance(
+    app: &mut HermesApp,
+    instance_id: &str,
+    ptype: Option<ProjectType>,
+    cx: &mut Context<HermesApp>,
+) {
     let ctx = AppModels::get(cx).instances.read(cx).get(instance_id).map(|vm| InstanceContext {
         id: vm.id.clone(),
         name: vm.name.clone(),
         game_version: vm.mc_version.clone(),
         loader: vm.loader,
         dir: vm.dir.clone(),
+        world: None,
     });
-    request(app, (None, None, Some(ctx)), cx);
+    request(app, (None, ptype, Some(ctx)), cx);
+}
+
+/// Opens Discover on data packs for a world of an instance ("Browse data packs" in the Worlds
+/// tab): filtered to the instance's game version, and "Install" puts the pack into that world.
+pub fn open_for_world(app: &mut HermesApp, instance_id: &str, world: WorldTarget, cx: &mut Context<HermesApp>) {
+    let ctx = AppModels::get(cx).instances.read(cx).get(instance_id).map(|vm| InstanceContext {
+        id: vm.id.clone(),
+        name: vm.name.clone(),
+        game_version: vm.mc_version.clone(),
+        loader: vm.loader,
+        dir: vm.dir.clone(),
+        world: Some(world),
+    });
+    request(app, (None, Some(ProjectType::DataPack), Some(ctx)), cx);
 }

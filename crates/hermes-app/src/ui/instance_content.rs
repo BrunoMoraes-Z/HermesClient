@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, Image, InteractiveElement, IntoElement,
     ObjectFit, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, StyledImage as _,
-    Subscription, Task, Window, div, img, px,
+    Subscription, Task, WeakEntity, Window, div, img, px,
 };
 use hermes_core::jobs::JobKind;
 use hermes_core::{LoaderKind, Message};
@@ -26,6 +26,7 @@ use crate::i18n::{I18n, t, ta};
 use crate::model::{ContentIconSource, ContentSource, ContentStatus, InstanceVm, ModUpdate, ModVm};
 use crate::services::content::{self as svc, UpdateReport};
 use crate::services::content_icons::ContentIcons;
+use crate::services::content_watch::{POLL_INTERVAL, folder_signature};
 use crate::services::toasts::{ToastAction, ToastKind};
 use crate::services::{AppModels, JobRequest, Services, user_error};
 use crate::theme::{colors, hsla};
@@ -50,6 +51,11 @@ fn disk_kind(k: ContentKind) -> Option<DiskKind> {
 }
 
 /// Content tab state (one instance at a time).
+///
+/// The list is cached here and reloaded when the instance's content revision moves
+/// ([`ContentRevisions`]: installs, updates, loader changes, add/remove/enable/disable), when a
+/// manual download is placed, and — while the tab is visible — when the content folders change on
+/// disk behind our back (polled [`folder_signature`]).
 pub struct ContentState {
     pub instance_id: String,
     pub items: HashMap<DiskKind, Vec<ModVm>>,
@@ -61,14 +67,21 @@ pub struct ContentState {
     pub projects: HashMap<String, String>,
     pub checked: bool,
     pub filter: Entity<InputState>,
-    /// `MissingFiles::placed_revision` last seen (a placed manual download reloads the list).
-    missing_rev: u64,
+    /// (`ContentRevisions` revision, `MissingFiles::placed_revision`) last loaded.
+    seen_rev: (u64, u64),
+    /// Instance directory (`None` in mock mode).
+    dir: Option<PathBuf>,
+    /// Folder signature taken right before the last load (outside changes are detected against it).
+    signature: Option<u64>,
+    app: WeakEntity<HermesApp>,
     load_task: Option<Task<()>>,
+    watch_task: Option<Task<()>>,
+    check_task: Option<Task<()>>,
     _sub: Subscription,
 }
 
 impl ContentState {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(app: WeakEntity<HermesApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx));
         let sub = cx.subscribe(&filter, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -84,35 +97,47 @@ impl ContentState {
             projects: HashMap::new(),
             checked: false,
             filter,
-            missing_rev: 0,
+            seen_rev: (0, 0),
+            dir: None,
+            signature: None,
+            app,
             load_task: None,
+            watch_task: None,
+            check_task: None,
             _sub: sub,
         }
     }
 
-    /// Switches to another instance (clears everything and reloads).
-    fn ensure(&mut self, inst: &InstanceVm, missing_rev: u64, cx: &mut Context<Self>) {
+    /// Switches to another instance (clears everything and reloads), or reloads the same one when
+    /// its content revision moved.
+    fn ensure(&mut self, inst: &InstanceVm, rev: (u64, u64), cx: &mut Context<Self>) {
         if self.instance_id == inst.id {
-            if self.missing_rev != missing_rev {
-                self.missing_rev = missing_rev;
+            if self.seen_rev != rev {
+                self.seen_rev = rev;
                 self.reload(inst.dir.clone(), cx);
             }
             return;
         }
-        self.missing_rev = missing_rev;
+        self.seen_rev = rev;
         self.instance_id = inst.id.clone();
         self.items.clear();
         self.updates.clear();
         self.known.clear();
         self.projects.clear();
         self.checked = false;
+        self.signature = None;
+        self.check_task = None;
         self.reload(inst.dir.clone(), cx);
+        self.watch_task = inst.dir.is_some().then(|| Self::watch(cx));
     }
 
-    /// Reloads the three kinds from disk (mock: mock mods).
+    /// Reloads the three kinds from disk (mock: mock mods plus what was "installed" this session).
     pub fn reload(&mut self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.dir = dir.clone();
         let Some(dir) = dir else {
-            self.items.insert(DiskKind::Mod, crate::mock::mods());
+            let mut mods = crate::mock::mods();
+            mods.extend(AppModels::get(cx).content.read(cx).mock_added(&self.instance_id).iter().cloned());
+            self.items.insert(DiskKind::Mod, mods);
             self.items.insert(DiskKind::ResourcePack, Vec::new());
             self.items.insert(DiskKind::ShaderPack, Vec::new());
             cx.notify();
@@ -121,11 +146,13 @@ impl ContentState {
         self.loading = true;
         let id = self.instance_id.clone();
         let task = crate::rt::spawn_blocking(cx, move || {
+            // Signature first: a change racing with the scan is seen by the next poll.
+            let signature = folder_signature(&dir.join(hermes_instance::repo::GAME_DIR));
             let mut out = HashMap::new();
             for k in DiskKind::ALL {
                 out.insert(k, svc::load(&dir, k));
             }
-            out
+            (signature, out)
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -134,7 +161,8 @@ impl ContentState {
                     return;
                 }
                 s.loading = false;
-                if let Ok(map) = result {
+                if let Ok((signature, map)) = result {
+                    s.signature = Some(signature);
                     for (k, r) in map {
                         match r {
                             Ok(mut list) => {
@@ -154,6 +182,58 @@ impl ContentState {
             });
         }));
         cx.notify();
+    }
+
+    /// Polls the content folders every [`POLL_INTERVAL`] while this instance's Content tab is the
+    /// visible page; reloads when they changed on disk. Ends with the state (task dropped).
+    fn watch(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+                let alive = this.update(cx, |s, cx| {
+                    if s.is_visible(cx) {
+                        s.check_folders(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn is_visible(&self, cx: &App) -> bool {
+        let Some(app) = self.app.upgrade() else { return false };
+        matches!(
+            app.read(cx).history.page(),
+            Route::Instance { id, tab: InstanceTab::Content } if id == self.instance_id
+        )
+    }
+
+    /// One poll: lists the folders off the UI thread and reloads when the signature moved.
+    fn check_folders(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.check_task.is_some() {
+            return;
+        }
+        let (Some(dir), Some(before)) = (self.dir.clone(), self.signature) else { return };
+        let id = self.instance_id.clone();
+        let task = crate::rt::spawn_blocking(cx, move || folder_signature(&dir.join(hermes_instance::repo::GAME_DIR)));
+        self.check_task = Some(cx.spawn(async move |this, cx| {
+            let now = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.check_task = None;
+                if s.instance_id != id || s.loading || s.signature != Some(before) {
+                    return;
+                }
+                if let Ok(now) = now
+                    && now != before
+                {
+                    tracing::debug!(instance = %id, "content folders changed on disk; reloading");
+                    let dir = s.dir.clone();
+                    s.reload(dir, cx);
+                }
+            });
+        }));
     }
 
     fn apply_check(&self, m: &mut ModVm) {
@@ -197,7 +277,16 @@ impl ContentState {
 }
 
 fn state(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesApp>) -> Entity<ContentState> {
-    app.screen::<ContentState>(cx, |cx| cx.new(|cx| ContentState::new(window, cx)))
+    app.screen::<ContentState>(cx, |cx| {
+        let weak = cx.entity().downgrade();
+        cx.new(|cx| ContentState::new(weak, window, cx))
+    })
+}
+
+/// Marks an instance's content as changed: its Content tab (and Discover's "Installed" badges)
+/// reload from disk.
+pub fn content_changed(instance_id: &str, cx: &mut App) {
+    AppModels::get(cx).content.update(cx, |r, cx| r.bump(instance_id, cx));
 }
 
 fn mod_matches(filter: ModFilter, m: &ModVm, query: &str) -> bool {
@@ -222,8 +311,9 @@ impl HermesApp {
             self.content_kind = ContentKind::Mods;
         }
         let st = state(self, window, cx);
-        let missing_rev = AppModels::get(cx).missing.read(cx).placed_revision;
-        st.update(cx, |s, cx| s.ensure(inst, missing_rev, cx));
+        let models = AppModels::get(cx);
+        let rev = (models.content.read(cx).revision(&inst.id), models.missing.read(cx).placed_revision);
+        st.update(cx, |s, cx| s.ensure(inst, rev, cx));
         let (mods, counts, loading, query) = {
             let s = st.read(cx);
             (
@@ -401,7 +491,12 @@ impl HermesApp {
                         )
                         .on_click(click(cx, move |this, _, cx| {
                             this.discover_for = Some(iid3.clone());
-                            crate::ui::discover::open_for_instance(this, &iid3, cx)
+                            let ptype = match this.content_kind {
+                                ContentKind::ResourcePacks => hermes_platforms::ProjectType::ResourcePack,
+                                ContentKind::Shaders => hermes_platforms::ProjectType::Shader,
+                                ContentKind::Mods | ContentKind::JarMods => hermes_platforms::ProjectType::Mod,
+                            };
+                            crate::ui::discover::open_for_instance(this, &iid3, Some(ptype), cx)
                         })),
                     ),
             )
@@ -494,13 +589,6 @@ impl HermesApp {
     fn current_instance(&self, cx: &App) -> Option<InstanceVm> {
         let Route::Instance { id, .. } = &self.history.current else { return None };
         AppModels::get(cx).instances.read(cx).get(id).cloned()
-    }
-
-    fn reload_content(&self, cx: &mut Context<Self>) {
-        let dir = self.current_instance(cx).and_then(|i| i.dir);
-        if let Some(st) = self.content_state(cx) {
-            st.update(cx, |s, cx| s.reload(dir, cx));
-        }
     }
 
     fn render_mod_row(
@@ -763,14 +851,15 @@ impl HermesApp {
             }
             Ok::<(), hermes_instance::InstanceError>(())
         });
-        cx.spawn(async move |this, cx| {
+        let id = inst.id.clone();
+        cx.spawn(async move |_, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
+            cx.update(|cx| {
                 if let Ok(Err(e)) = result {
                     let err = user_error(&e);
                     AppModels::get(cx).toasts.update(cx, |t, cx| t.error(&err, cx));
                 }
-                this.reload_content(cx);
+                content_changed(&id, cx);
             });
         })
         .detach();
@@ -792,17 +881,18 @@ impl HermesApp {
             }
             Ok::<_, hermes_instance::InstanceError>(moved)
         });
-        cx.spawn(async move |this, cx| {
+        let id = inst.id.clone();
+        cx.spawn(async move |_, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
+            cx.update(|cx| {
                 match result {
                     Ok(Ok(moved)) => {
-                        let entity = cx.entity().downgrade();
+                        let id = id.clone();
                         let undo = ToastAction {
                             label: Message::new("action-undo"),
                             run: std::rc::Rc::new(move |cx: &mut App| {
                                 let moved = moved.clone();
-                                let entity = entity.clone();
+                                let id = id.clone();
                                 let task = crate::rt::spawn_blocking(cx, move || {
                                     for (from, to) in moved {
                                         if let Err(e) = std::fs::rename(&from, &to) {
@@ -812,7 +902,7 @@ impl HermesApp {
                                 });
                                 cx.spawn(async move |cx| {
                                     let _ = task.await;
-                                    let _ = entity.update(cx, |this, cx| this.reload_content(cx));
+                                    cx.update(|cx| content_changed(&id, cx));
                                 })
                                 .detach();
                             }),
@@ -832,7 +922,7 @@ impl HermesApp {
                     }
                     Err(e) => tracing::warn!("remove task failed: {e}"),
                 }
-                this.reload_content(cx);
+                content_changed(&id, cx);
             });
         })
         .detach();
@@ -899,7 +989,6 @@ impl HermesApp {
             let downloader = downloader.clone();
             let trash = trash.clone();
             let dir = dir.clone();
-            let entity = cx.entity().downgrade();
             AppModels::get(cx).jobs.update(cx, |jobs, cx| {
                 jobs.submit(
                     JobRequest::new(
@@ -915,9 +1004,8 @@ impl HermesApp {
                             svc::apply_update(&downloader, dir, trash, path, update, ctx.cancel.clone()).await
                         }
                     },
-                    move |_: PathBuf, cx| {
-                        let _ = entity.update(cx, |this, cx| this.reload_content(cx));
-                    },
+                    // The job's end bumps the content revision (`JobEvent::ContentChanged`).
+                    |_: PathBuf, _| {},
                     cx,
                 );
             });
@@ -932,7 +1020,8 @@ impl HermesApp {
         let folder = game.join(kind.folder());
         let rx =
             cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
-        cx.spawn(async move |this, cx| {
+        let id = inst.id.clone();
+        cx.spawn(async move |_, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let copy = cx.update(|cx| {
                 crate::rt::spawn_blocking(cx, move || -> std::io::Result<usize> {
@@ -951,13 +1040,13 @@ impl HermesApp {
                 })
             });
             let result = copy.await;
-            let _ = this.update(cx, |this, cx| {
+            cx.update(|cx| {
                 if let Ok(Err(e)) = result {
                     tracing::warn!("could not add files: {e}");
                     let err = crate::services::errors::internal_error(e);
                     AppModels::get(cx).toasts.update(cx, |t, cx| t.error(&err, cx));
                 }
-                this.reload_content(cx);
+                content_changed(&id, cx);
             });
         })
         .detach();

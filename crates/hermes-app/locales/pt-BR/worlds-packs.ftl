@@ -63,6 +63,20 @@ worlds-datapack-dialog = Adicionar data packs
 worlds-datapack-filter = Data pack (zip)
 worlds-datapack-remove = Mover para a lixeira
 worlds-datapack-removed = "{ $name }" movido para a lixeira
+worlds-datapack-from-disk = Do disco…
+worlds-datapack-from-library = Dos data packs baixados…
+worlds-datapack-browse = Procurar data packs
+worlds-datapack-library = Data packs baixados
+worlds-datapack-library-empty = Nenhum data pack baixado para esta instância ainda. Use "Procurar data packs" para encontrar alguns.
+worlds-datapack-library-worlds = Adicionar aos mundos
+worlds-datapack-library-apply = { $worlds ->
+    [one] Adicionar a 1 mundo
+   *[other] Adicionar a { $worlds } mundos
+}
+worlds-datapack-library-added = { $count ->
+    [one] 1 data pack adicionado a { $list }
+   *[other] { $count } data packs adicionados a { $list }
+}
 
 # Contas: client ID ainda não aprovado pela Mojang
 accounts-login-not-approved-title = O login do Minecraft ainda não está liberado para esta build

@@ -4,11 +4,13 @@
 //! another instance; the selected world shows its data packs (enable/disable, add, remove).
 //! Writes are refused while the game runs (`hermes_instance::worlds`).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -23,9 +25,11 @@ use hermes_instance::worlds::{self, BackupInfo, DataPack, GameMode, WorldInfo};
 use crate::app::HermesApp;
 use crate::i18n::{t, ta};
 use crate::model::InstanceVm;
+use crate::services::datapacks::{self, LibraryPack};
 use crate::services::toasts::ToastAction;
 use crate::services::{AppModels, JobRequest, Services, ToastKind, user_error};
 use crate::theme::colors;
+use crate::ui::discover_view::WorldTarget;
 use crate::ui::instance::running_lock_banner;
 use crate::ui::kit::{Tone, banner, format_bytes, pill};
 use crate::ui::library::last_played_text;
@@ -51,6 +55,13 @@ pub struct WorldsState {
     pub selected: Option<String>,
     pub datapacks: Option<Vec<DataPack>>,
     pub backups: Vec<BackupInfo>,
+    /// `ContentRevisions` revision last loaded (installs from Discover reload the lists).
+    seen_rev: u64,
+    /// "From library" panel: the instance's downloaded data packs, the packs and worlds ticked.
+    pub library_open: bool,
+    pub library: Option<Vec<LibraryPack>>,
+    pub lib_packs: BTreeSet<String>,
+    pub lib_worlds: BTreeSet<String>,
     tasks: Vec<Task<()>>,
 }
 
@@ -63,18 +74,63 @@ impl WorldsState {
             selected: None,
             datapacks: None,
             backups: Vec::new(),
+            seen_rev: 0,
+            library_open: false,
+            library: None,
+            lib_packs: BTreeSet::new(),
+            lib_worlds: BTreeSet::new(),
             tasks: Vec::new(),
         }
     }
 
-    fn ensure(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
+    /// Loads another instance, or reloads this one when its content revision moved (a data pack
+    /// installed from Discover, a library pack added...).
+    fn ensure(&mut self, inst: &InstanceVm, rev: u64, cx: &mut Context<Self>) {
         if self.instance_id == inst.id {
+            if self.seen_rev != rev {
+                self.seen_rev = rev;
+                self.reload(inst, cx);
+                if self.library_open {
+                    self.load_library(inst, cx);
+                }
+            }
             return;
         }
+        self.seen_rev = rev;
         self.instance_id = inst.id.clone();
         self.selected = None;
         self.datapacks = None;
+        self.library_open = false;
+        self.library = None;
         self.reload(inst, cx);
+        // Screenshot helper (mock mode): `HERMES_START_DATAPACK_LIBRARY=1` opens "From library".
+        if inst.dir.is_none() && std::env::var("HERMES_START_DATAPACK_LIBRARY").is_ok_and(|v| v == "1") {
+            self.open_library(inst, cx);
+        }
+    }
+
+    /// Opens the "From library" panel with the selected world ticked.
+    pub fn open_library(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
+        self.library_open = true;
+        self.lib_packs.clear();
+        self.lib_worlds = self.selected.iter().cloned().collect();
+        self.load_library(inst, cx);
+        cx.notify();
+    }
+
+    fn load_library(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
+        let Some(dir) = inst.dir.clone() else {
+            self.library = Some(mock_library());
+            return;
+        };
+        let task = crate::rt::spawn_blocking(cx, move || datapacks::list_library(&dir));
+        self.tasks.push(cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.library = Some(r.unwrap_or_default());
+                cx.notify();
+            });
+        }));
     }
 
     /// Re-reads the worlds and the backups.
@@ -88,7 +144,7 @@ impl WorldsState {
             if self.selected.is_none() {
                 self.selected = self.worlds.first().map(|w| w.info.folder.clone());
             }
-            self.datapacks = Some(mock_datapacks());
+            self.load_datapacks(cx);
             cx.notify();
             return;
         };
@@ -159,7 +215,18 @@ impl WorldsState {
             return;
         };
         if Services::get(cx).mock {
-            self.datapacks = Some(mock_datapacks());
+            // Packs added this session first, so they show without scrolling.
+            let mut list = Vec::new();
+            let added = AppModels::get(cx).content.read(cx).mock_datapacks(&self.instance_id, &w.info.folder).to_vec();
+            list.extend(added.into_iter().map(|(file, desc)| DataPack {
+                id: format!("file/{file}"),
+                is_zip: true,
+                description: Some(desc),
+                enabled: true,
+                file_name: file,
+            }));
+            list.extend(mock_datapacks());
+            self.datapacks = Some(list);
             return;
         }
         let path = w.info.path.clone();
@@ -230,6 +297,20 @@ fn mock_worlds() -> Vec<WorldVm> {
         w("Creative Lab", "Creative Lab", GameMode::Creative, false, 3, 214_000_000, "1.21.1"),
         w("Hardcore 2", "Hardcore #2", GameMode::Survival, true, 21, 96_500_000, "1.20.1"),
         w("SkyBlock", "SkyBlock Adventure", GameMode::Adventure, false, 64, 18_200_000, "1.20.1"),
+    ]
+}
+
+fn mock_library() -> Vec<LibraryPack> {
+    let p = |file: &str, title: &str, size: u64| LibraryPack {
+        file_name: file.into(),
+        path: PathBuf::from(file),
+        size,
+        title: Some(title.into()),
+    };
+    vec![
+        p("Terralith_1.21_v2.5.4.zip", "Terralith", 9_800_000),
+        p("incendium_1.21_v5.4.zip", "Incendium", 6_400_000),
+        p("BlazeandCave's Advancements Pack 1.19.zip", "BlazeandCave's Advancements Pack", 3_100_000),
     ]
 }
 
@@ -439,7 +520,8 @@ impl HermesApp {
     pub fn render_worlds_tab(&mut self, inst: &InstanceVm, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let st = self.screen::<WorldsState>(cx, |cx| cx.new(|_| WorldsState::new()));
-        st.update(cx, |s, cx| s.ensure(inst, cx));
+        let rev = AppModels::get(cx).content.read(cx).revision(&inst.id);
+        st.update(cx, |s, cx| s.ensure(inst, rev, cx));
         let locked = AppModels::get(cx).sessions.read(cx).is_running(&inst.id) || inst.read_only;
         let busy = AppModels::get(cx).jobs.read(cx).is_locked(&inst.id);
         let (vms, loaded, selected, backups) = {
@@ -847,8 +929,8 @@ impl HermesApp {
                 .collect(),
         };
         let (st_add, inst_add, path_add) = (st.clone(), inst.clone(), info.path.clone());
-        let add_title = t(cx, "worlds-datapack-dialog").to_string();
-        let add_filter = t(cx, "worlds-datapack-filter").to_string();
+        let world_add = WorldTarget { folder: info.folder.clone(), name: info.name.clone() };
+        let library = self.render_datapack_library(inst, st, locked, cx);
         let st_backup = st.clone();
         let (inst_backup, info_backup) = (inst.clone(), info.clone());
         let mode = mode_label(&info, cx);
@@ -920,51 +1002,255 @@ impl HermesApp {
                     )
                     .when(locked, |b| b.opacity(0.5).cursor_default())
                     .when(!locked, |b| {
-                        b.on_click(move |_, _, cx| {
-                            if Services::get(cx).mock {
-                                return;
-                            }
-                            let (st, inst, path, title, filter) = (
-                                st_add.clone(),
-                                inst_add.clone(),
-                                path_add.clone(),
-                                add_title.clone(),
-                                add_filter.clone(),
-                            );
-                            cx.spawn(async move |cx| {
-                                let Some(files) = rfd::AsyncFileDialog::new()
-                                    .set_title(title)
-                                    .add_filter(filter, &["zip"])
-                                    .pick_files()
-                                    .await
-                                else {
-                                    return;
-                                };
-                                let sources: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
-                                cx.update(|cx| {
-                                    st.update(cx, |s, cx| {
-                                        s.run(
-                                            &inst,
-                                            move || {
-                                                for src in &sources {
-                                                    worlds::add_datapack(&path, src)?;
-                                                }
-                                                Ok(())
-                                            },
-                                            |_, _, _| {},
-                                            cx,
-                                        )
-                                    })
-                                });
-                            })
-                            .detach();
-                        })
+                        b.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                let entries = datapack_add_menu(&st_add, &inst_add, &path_add, &world_add, cx);
+                                this.open_menu(point(ev.position.x - px(200.), ev.position.y + px(16.)), entries, cx);
+                            }),
+                        )
                     }),
                 ),
             )
+            .when_some(library, |d, l| d.child(l))
             .children(pack_rows)
             .child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "worlds-datapacks-hint")))
             .into_any_element()
+    }
+}
+
+/// "Add" menu of a world's data packs: from disk, from the instance's library, or Discover.
+fn datapack_add_menu(
+    st: &Entity<WorldsState>,
+    inst: &InstanceVm,
+    world_path: &Path,
+    world: &WorldTarget,
+    cx: &App,
+) -> Vec<MenuEntry> {
+    let (st1, inst1, path1) = (st.clone(), inst.clone(), world_path.to_path_buf());
+    let (st2, inst2) = (st.clone(), inst.clone());
+    let (id3, world3) = (inst.id.clone(), world.clone());
+    vec![
+        MenuEntry::item(IconName::HardDrive, t(cx, "worlds-datapack-from-disk"), move |_, _, cx| {
+            add_from_disk(&st1, &inst1, &path1, cx)
+        }),
+        MenuEntry::item(IconName::Library, t(cx, "worlds-datapack-from-library"), move |_, _, cx| {
+            st2.update(cx, |s, cx| s.open_library(&inst2, cx))
+        }),
+        MenuEntry::item(IconName::Search, t(cx, "worlds-datapack-browse"), move |app, _, cx| {
+            crate::ui::discover::open_for_world(app, &id3, world3.clone(), cx)
+        }),
+    ]
+}
+
+/// "From disk…": native picker (zips), copied into the world.
+fn add_from_disk(st: &Entity<WorldsState>, inst: &InstanceVm, world_path: &Path, cx: &mut App) {
+    if Services::get(cx).mock {
+        AppModels::get(cx).toasts.update(cx, |t, cx| t.info(Message::new("toast-mock-action"), cx));
+        return;
+    }
+    let (st, inst, path) = (st.clone(), inst.clone(), world_path.to_path_buf());
+    let title = t(cx, "worlds-datapack-dialog").to_string();
+    let filter = t(cx, "worlds-datapack-filter").to_string();
+    cx.spawn(async move |cx| {
+        let Some(files) = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, &["zip"]).pick_files().await
+        else {
+            return;
+        };
+        let sources: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+        cx.update(|cx| {
+            st.update(cx, |s, cx| {
+                s.run(
+                    &inst,
+                    move || {
+                        for src in &sources {
+                            worlds::add_datapack(&path, src)?;
+                        }
+                        Ok(())
+                    },
+                    |_, _, _| {},
+                    cx,
+                )
+            })
+        });
+    })
+    .detach();
+}
+
+/// Copies the ticked library packs into the ticked worlds.
+fn add_from_library(st: &Entity<WorldsState>, inst: &InstanceVm, cx: &mut App) {
+    let (files, folders): (Vec<String>, Vec<String>) = {
+        let s = st.read(cx);
+        (s.lib_packs.iter().cloned().collect(), s.lib_worlds.iter().cloned().collect())
+    };
+    if files.is_empty() || folders.is_empty() {
+        return;
+    }
+    let names: Vec<String> = {
+        let s = st.read(cx);
+        folders
+            .iter()
+            .map(|f| s.worlds.iter().find(|w| &w.info.folder == f).map(|w| w.info.name.clone()).unwrap_or(f.clone()))
+            .collect()
+    };
+    let toast = Message::new("worlds-datapack-library-added")
+        .arg("count", files.len() as u64)
+        .arg("worlds", folders.len() as u64)
+        .arg("list", names.join(", "));
+    st.update(cx, |s, _| s.library_open = false);
+    if Services::get(cx).mock {
+        let titles: Vec<(String, String)> = st
+            .read(cx)
+            .library
+            .iter()
+            .flatten()
+            .filter(|p| files.contains(&p.file_name))
+            .map(|p| (p.file_name.clone(), p.title.clone().unwrap_or_default()))
+            .collect();
+        AppModels::get(cx).content.update(cx, |r, cx| {
+            for f in &folders {
+                for (file, title) in &titles {
+                    r.add_mock_datapack(&inst.id, f, file, title, cx);
+                }
+            }
+        });
+        AppModels::get(cx).toasts.update(cx, |t, cx| t.push(ToastKind::Success, toast, None, cx));
+        return;
+    }
+    let (Some(dir), Some(game)) = (inst.dir.clone(), inst.game_dir()) else { return };
+    let id = inst.id.clone();
+    st.update(cx, |s, cx| {
+        s.run(
+            inst,
+            move || datapacks::add_to_worlds(&dir, &game, &files, &folders),
+            move |_, _, cx| {
+                AppModels::get(cx).toasts.update(cx, |t, cx| t.push(ToastKind::Success, toast, None, cx));
+                crate::ui::instance_content::content_changed(&id, cx);
+            },
+            cx,
+        )
+    });
+}
+
+impl HermesApp {
+    /// "From library" panel: the instance's downloaded data packs and the worlds to add them to.
+    fn render_datapack_library(
+        &self,
+        inst: &InstanceVm,
+        st: &Entity<WorldsState>,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let c = colors(cx);
+        let s = st.read(cx);
+        if !s.library_open {
+            return None;
+        }
+        let library = s.library.clone();
+        let (picked, worlds_picked) = (s.lib_packs.clone(), s.lib_worlds.clone());
+        let worlds: Vec<(String, String)> =
+            s.worlds.iter().map(|w| (w.info.folder.clone(), w.info.name.clone())).collect();
+        let small = |text: SharedString| div().text_size(px(11.)).text_color(c.muted).child(text);
+        let pack_rows: Vec<AnyElement> = match &library {
+            None => vec![small(t(cx, "discover-loading")).into_any_element()],
+            Some(l) if l.is_empty() => vec![small(t(cx, "worlds-datapack-library-empty")).into_any_element()],
+            Some(l) => l
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let (st, file) = (st.clone(), p.file_name.clone());
+                    Checkbox::new(("lib-pack", i))
+                        .checked(picked.contains(&p.file_name))
+                        .label(p.title.clone().unwrap_or_else(|| p.file_name.clone()))
+                        .on_click(move |on, _, cx| {
+                            let (on, file) = (*on, file.clone());
+                            st.update(cx, |s, cx| {
+                                if on {
+                                    s.lib_packs.insert(file);
+                                } else {
+                                    s.lib_packs.remove(&file);
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element()
+                })
+                .collect(),
+        };
+        let world_rows: Vec<AnyElement> = worlds
+            .into_iter()
+            .enumerate()
+            .map(|(i, (folder, name))| {
+                let st = st.clone();
+                Checkbox::new(("lib-world", i))
+                    .checked(worlds_picked.contains(&folder))
+                    .label(name)
+                    .on_click(move |on, _, cx| {
+                        let (on, folder) = (*on, folder.clone());
+                        st.update(cx, |s, cx| {
+                            if on {
+                                s.lib_worlds.insert(folder);
+                            } else {
+                                s.lib_worlds.remove(&folder);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let ready = !picked.is_empty() && !worlds_picked.is_empty() && !locked;
+        let (st_add, inst_add, st_close) = (st.clone(), inst.clone(), st.clone());
+        Some(
+            div()
+                .id("datapack-library")
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(10.))
+                .rounded(px(10.))
+                .bg(c.surface2)
+                .border_1()
+                .border_color(c.border)
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "worlds-datapack-library")))
+                .children(pack_rows)
+                .child(div().h(px(4.)))
+                .child(small(t(cx, "worlds-datapack-library-worlds")))
+                .children(world_rows)
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .pt(px(4.))
+                        .child(
+                            button(
+                                "datapack-library-add",
+                                ButtonKind::Primary,
+                                Some(IconName::Plus),
+                                ta(
+                                    cx,
+                                    "worlds-datapack-library-apply",
+                                    crate::args![("worlds", worlds_picked.len() as i64)],
+                                ),
+                                true,
+                                cx,
+                            )
+                            .when(!ready, |b| b.opacity(0.5).cursor_default())
+                            .when(ready, |b| b.on_click(move |_, _, cx| add_from_library(&st_add, &inst_add, cx))),
+                        )
+                        .child(
+                            button("datapack-library-close", ButtonKind::Ghost, None, t(cx, "action-cancel"), true, cx)
+                                .on_click(move |_, _, cx| {
+                                    st_close.update(cx, |s, cx| {
+                                        s.library_open = false;
+                                        cx.notify();
+                                    })
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 }
 

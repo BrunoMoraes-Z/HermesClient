@@ -63,6 +63,20 @@ worlds-datapack-dialog = Add data packs
 worlds-datapack-filter = Data pack (zip)
 worlds-datapack-remove = Move to trash
 worlds-datapack-removed = "{ $name }" moved to the trash
+worlds-datapack-from-disk = From disk…
+worlds-datapack-from-library = From downloaded data packs…
+worlds-datapack-browse = Browse data packs
+worlds-datapack-library = Downloaded data packs
+worlds-datapack-library-empty = No data packs downloaded for this instance yet. Use "Browse data packs" to find some.
+worlds-datapack-library-worlds = Add to worlds
+worlds-datapack-library-apply = { $worlds ->
+    [one] Add to 1 world
+   *[other] Add to { $worlds } worlds
+}
+worlds-datapack-library-added = { $count ->
+    [one] 1 data pack added to { $list }
+   *[other] { $count } data packs added to { $list }
+}
 
 # Accounts: client ID not approved by Mojang yet
 accounts-login-not-approved-title = Minecraft sign-in is not enabled for this build yet

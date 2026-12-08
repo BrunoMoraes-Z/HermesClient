@@ -63,6 +63,18 @@ pub struct InstanceContext {
     pub game_version: String,
     pub loader: LoaderKind,
     pub dir: Option<PathBuf>,
+    /// Data packs: the world they go into ("Browse data packs" in the Worlds tab). Without one, a
+    /// data pack is saved to the instance's data-pack library only.
+    pub world: Option<WorldTarget>,
+}
+
+/// A world of the target instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldTarget {
+    /// Folder name in `saves/`.
+    pub folder: String,
+    /// Display name (`level.dat`).
+    pub name: String,
 }
 
 /// A result row, whatever the platform.
@@ -185,6 +197,7 @@ impl DiscoverState {
                 _ => {}
             }),
             cx.observe_global::<I18n>(|_, cx| cx.notify()),
+            cx.observe(&AppModels::get(cx).content, |this, _, cx| this.refresh_installed(cx)),
         ];
         let mut this = Self {
             app,
@@ -270,18 +283,14 @@ impl DiscoverState {
             if self.ptype == ProjectType::Modpack {
                 self.ptype = ProjectType::Mod;
             }
-            if let Some(dir) = c.dir.clone() {
-                let task = crate::rt::spawn_blocking(cx, move || content_install::installed_projects(&dir));
-                cx.spawn(async move |this, cx| {
-                    if let Ok(set) = task.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.installed = set;
-                            cx.notify();
-                        });
-                    }
-                })
-                .detach();
-            } else if Self::mock(cx) {
+            if c.world.is_some() {
+                self.ptype = ProjectType::DataPack;
+            }
+            // Technic and FTB only list modpacks: instance content comes from Modrinth/CurseForge.
+            if !platform_types(self.platform).contains(&self.ptype) {
+                self.platform = Platform::Modrinth;
+            }
+            if c.dir.is_none() && Self::mock(cx) {
                 self.installed.insert("AANobbMI".into());
             }
         } else {
@@ -289,7 +298,25 @@ impl DiscoverState {
             self.loader = None;
         }
         self.context = ctx;
+        self.refresh_installed(cx);
         self.search(false, cx);
+    }
+
+    /// Re-reads the target instance's installed projects ("Installed" badges, "Hide installed").
+    /// Also runs whenever that instance's content revision moves (an install finished, files were
+    /// removed in the Content tab...).
+    fn refresh_installed(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.context.as_ref().and_then(|c| c.dir.clone()) else { return };
+        let task = crate::rt::spawn_blocking(cx, move || content_install::installed_projects(&dir));
+        cx.spawn(async move |this, cx| {
+            if let Ok(set) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.installed = set;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn set_platform_and_type(
@@ -574,6 +601,14 @@ impl DiscoverState {
         self.failed.remove(&row.id);
         if Self::mock(cx) {
             self.installed.insert(row.id.clone());
+            if self.ptype != ProjectType::Modpack
+                && let Some(ctx) = target.or_else(|| self.context.clone())
+            {
+                match (self.ptype, &ctx.world) {
+                    (ProjectType::DataPack, Some(w)) => mock_install_datapack(&ctx.id, w, &row.title, cx),
+                    _ => mock_install(&ctx.id, &ctx.name, &row.title, &row.author, self.ptype, cx),
+                }
+            }
             cx.notify();
             return;
         }
@@ -679,6 +714,10 @@ impl DiscoverState {
             return;
         }
         let Some(ctx) = target.or_else(|| self.context.clone()) else { return };
+        if self.ptype == ProjectType::DataPack {
+            self.install_datapack(row, ctx, cx);
+            return;
+        }
         let Some(kind) = content_install::content_kind(self.ptype) else {
             self.failed.insert(row.id.clone(), t(cx, "discover-install-unsupported"));
             cx.notify();
@@ -693,28 +732,42 @@ impl DiscoverState {
         };
         let project = row.id.clone();
         let target_instance = ctx.id.clone();
+        let target_name = ctx.name.clone();
+        let root_title = row.title.clone();
+        let root_title_for_toast = row.title.clone();
         let curseforge = (platform == Platform::CurseForge)
             .then(|| CurseForgeClient::new(http.clone(), CurseForgeConfig::from_env()));
         let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
             jobs.submit(
                 JobRequest::new(JobKind::UpdateContent, title).instance(ctx.id.clone()),
                 move |jctx| {
-                    let (client, curseforge, http, target, project) =
-                        (client.clone(), curseforge.clone(), http.clone(), target.clone(), project.clone());
+                    let (client, curseforge, http, target, project, root_title) = (
+                        client.clone(),
+                        curseforge.clone(),
+                        http.clone(),
+                        target.clone(),
+                        project.clone(),
+                        root_title.clone(),
+                    );
                     async move {
-                        let versions = match &curseforge {
+                        let plan = match &curseforge {
                             Some(cf) => {
                                 content_install::resolve_curseforge_with_dependencies(cf, &project, kind, &target).await
                             }
                             None => content_install::resolve_with_dependencies(&client, &project, kind, &target).await,
                         }
                         .map_err(|e| install_error(&e))?;
-                        jctx.detail(Message::new("discover-job-files").arg("count", versions.len() as i64));
+                        jctx.detail(install_message(
+                            "discover-job-installing",
+                            &root_title,
+                            &plan.dependency_titles(),
+                            None,
+                        ));
                         let dirs = content_install::manual_search_dirs();
-                        content_install::install_versions(
+                        let outcome = content_install::install_versions(
                             http,
                             parallel,
-                            &versions,
+                            &plan.versions,
                             kind,
                             &target,
                             dirs,
@@ -722,11 +775,91 @@ impl DiscoverState {
                             &jctx.cancel,
                         )
                         .await
-                        .map_err(|e| install_error(&e))
+                        .map_err(|e| install_error(&e))?;
+                        Ok((plan, outcome))
                     }
                 },
-                move |outcome: content_install::InstallOutcome, cx| {
+                move |(plan, outcome): (content_install::InstallPlan, content_install::InstallOutcome), cx| {
+                    let summary = InstallSummary::from_plan(&plan);
+                    notify_installed(&root_title_for_toast, &target_name, &summary, !outcome.manual.is_empty(), cx);
                     notify_manual(&target_instance, &outcome.manual, cx)
+                },
+                cx,
+            )
+        });
+        self.installs.insert(row.id.clone(), job);
+        cx.notify();
+    }
+
+    /// Data pack → the instance's data-pack library, then into the context world (if any), with
+    /// its required data-pack dependencies.
+    fn install_datapack(&mut self, row: Row, ctx: InstanceContext, cx: &mut Context<Self>) {
+        let Some(dir) = ctx.dir.clone() else { return };
+        let services = Services::get(cx);
+        let (client, http) = (services.modrinth.clone(), services.http.clone());
+        let parallel = cx.global::<crate::settings::AppSettings>().config.downloads.max_parallel;
+        let world = ctx.world.clone();
+        let target = crate::services::datapacks::DatapackTarget {
+            game_dir: dir.join(hermes_instance::repo::GAME_DIR),
+            instance_dir: dir,
+            game_version: ctx.game_version.clone(),
+            worlds: world.iter().map(|w| w.folder.clone()).collect(),
+        };
+        let curseforge = (row.platform == Platform::CurseForge)
+            .then(|| CurseForgeClient::new(http.clone(), CurseForgeConfig::from_env()));
+        let (project, root_title) = (row.id.clone(), row.title.clone());
+        let title = Message::new("discover-job-install").arg("name", row.title.clone());
+        let place = world.map(|w| w.name).unwrap_or_else(|| ctx.name.clone());
+        let in_world = !target.worlds.is_empty();
+        let root_for_toast = row.title.clone();
+        let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+            jobs.submit(
+                JobRequest::new(JobKind::UpdateContent, title).instance(ctx.id.clone()),
+                move |jctx| {
+                    let (client, curseforge, http, target, project, root_title) = (
+                        client.clone(),
+                        curseforge.clone(),
+                        http.clone(),
+                        target.clone(),
+                        project.clone(),
+                        root_title.clone(),
+                    );
+                    async move {
+                        use crate::services::datapacks;
+                        let plan = match &curseforge {
+                            Some(cf) => datapacks::resolve(cf, &project, &target).await,
+                            None => datapacks::resolve(client.as_ref(), &project, &target).await,
+                        }
+                        .map_err(|e| install_error(&e))?;
+                        jctx.detail(install_message(
+                            "discover-job-installing",
+                            &root_title,
+                            &plan.dependency_titles(),
+                            None,
+                        ));
+                        let outcome = datapacks::install(http, parallel, &plan, &target, jctx.sink(), &jctx.cancel)
+                            .await
+                            .map_err(|e| install_error(&e))?;
+                        Ok((plan, outcome))
+                    }
+                },
+                move |(plan, outcome): (content_install::InstallPlan, crate::services::datapacks::DatapackOutcome),
+                      cx| {
+                    let mut summary = InstallSummary::from_plan(&plan);
+                    summary.unavailable.extend(outcome.manual.iter().map(|m| m.file_name.clone()));
+                    if in_world {
+                        notify_installed(&root_for_toast, &place, &summary, false, cx);
+                    } else {
+                        let msg = install_message(
+                            "discover-toast-datapack-library",
+                            &root_for_toast,
+                            &summary.dependencies,
+                            Some(&place),
+                        );
+                        AppModels::get(cx)
+                            .toasts
+                            .update(cx, |t, cx| t.push(crate::services::ToastKind::Success, msg, None, cx));
+                    }
                 },
                 cx,
             )
@@ -870,6 +1003,101 @@ fn install_error(e: &content_install::InstallError) -> hermes_core::jobs::UserFa
 
 /// Dependencies the user has to download by hand (already recorded in the instance's pending
 /// list): one toast with "Show" (the Content tab's "Missing files") and the first file page.
+/// Dependency names of a finished (or mock) install, for the end-of-install toasts.
+#[derive(Debug, Clone, Default)]
+pub struct InstallSummary {
+    /// Dependencies installed with the picked project.
+    pub dependencies: Vec<String>,
+    /// Required dependencies with no compatible version (not installed).
+    pub unavailable: Vec<String>,
+    /// Installed projects the new content is incompatible with.
+    pub incompatible: Vec<String>,
+    /// Optional dependencies (suggestions, not installed).
+    pub optional: Vec<String>,
+}
+
+impl InstallSummary {
+    pub fn from_plan(plan: &content_install::InstallPlan) -> Self {
+        let titles = |ids: &[String]| ids.iter().map(|i| plan.title(i)).collect();
+        Self {
+            dependencies: plan.dependency_titles(),
+            unavailable: titles(&plan.unavailable),
+            incompatible: titles(&plan.incompatible),
+            optional: titles(&plan.optional),
+        }
+    }
+}
+
+/// `"<root> + 2 dependencies: A, B"`-style message (`id` picks the wording); `instance` is passed
+/// as the `$instance` argument when given.
+pub fn install_message(id: &str, root: &str, deps: &[String], instance: Option<&str>) -> Message {
+    let mut m = Message::new(id).arg("name", root).arg("count", deps.len() as u64).arg("list", deps.join(", "));
+    if let Some(i) = instance {
+        m = m.arg("instance", i);
+    }
+    m
+}
+
+/// End-of-install toasts: what was installed (with the dependencies it pulled in), then warnings
+/// for required dependencies that could not be installed and declared incompatibilities, and the
+/// optional add-ons as a suggestion (skipped when the "missing files" toast follows).
+pub fn notify_installed(root: &str, instance: &str, summary: &InstallSummary, manual_pending: bool, cx: &mut App) {
+    let done = install_message("discover-toast-installed", root, &summary.dependencies, Some(instance));
+    let unavailable = (!summary.unavailable.is_empty()).then(|| {
+        Message::new("discover-toast-deps-unavailable")
+            .arg("name", root)
+            .arg("count", summary.unavailable.len() as u64)
+            .arg("list", summary.unavailable.join(", "))
+    });
+    let incompatible = (!summary.incompatible.is_empty()).then(|| {
+        Message::new("discover-toast-incompatible").arg("name", root).arg("list", summary.incompatible.join(", "))
+    });
+    let optional = (!summary.optional.is_empty() && !manual_pending)
+        .then(|| Message::new("discover-toast-optional").arg("name", root).arg("list", summary.optional.join(", ")));
+    AppModels::get(cx).toasts.update(cx, |t, cx| {
+        t.push(crate::services::ToastKind::Success, done, None, cx);
+        for m in [unavailable, incompatible].into_iter().flatten() {
+            t.push(crate::services::ToastKind::Warning, m, None, cx);
+        }
+        if let Some(m) = optional {
+            t.info(m, cx);
+        }
+    });
+}
+
+/// Mock mode: "installs" a data pack into a world (the Worlds tab lists it right away).
+pub fn mock_install_datapack(instance_id: &str, world: &WorldTarget, title: &str, cx: &mut App) {
+    let file = format!("{}.zip", title.to_lowercase().replace(' ', "-"));
+    AppModels::get(cx).content.update(cx, |r, cx| r.add_mock_datapack(instance_id, &world.folder, &file, title, cx));
+    notify_installed(title, &world.name, &InstallSummary::default(), false, cx);
+}
+
+/// Mock mode: "installs" a project (plus two made-up dependencies for mods) into an instance's
+/// mock content list and shows the same toasts as a real install (screenshots, UI work).
+pub fn mock_install(
+    instance_id: &str,
+    instance_name: &str,
+    title: &str,
+    author: &str,
+    ptype: ProjectType,
+    cx: &mut App,
+) {
+    let deps: Vec<(&str, &str)> = if ptype == ProjectType::Mod {
+        vec![("Cloth Config API", "shedaniel"), ("Architectury API", "shedaniel")]
+    } else {
+        Vec::new()
+    };
+    let mut mods = vec![crate::mock::installed_mod(title, author)];
+    mods.extend(deps.iter().map(|(n, a)| crate::mock::installed_mod(n, a)));
+    AppModels::get(cx).content.update(cx, |r, cx| r.add_mock(instance_id, mods, cx));
+    let summary = InstallSummary {
+        dependencies: deps.iter().map(|(n, _)| (*n).to_owned()).collect(),
+        optional: if ptype == ProjectType::Mod { vec!["Mod Menu".to_owned()] } else { Vec::new() },
+        ..InstallSummary::default()
+    };
+    notify_installed(title, instance_name, &summary, false, cx);
+}
+
 fn notify_manual(instance_id: &str, manual: &[hermes_platforms::ManualDownload], cx: &mut App) {
     use crate::services::missing_files;
     let Some(first) = manual.first() else { return };
@@ -1264,6 +1492,13 @@ impl DiscoverState {
                             .child(t(cx, "discover-context-title")),
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(ctx.name.clone()))
+                    .when_some(ctx.world.clone().filter(|_| self.ptype == ProjectType::DataPack), |d, w| {
+                        d.child(div().text_size(px(12.)).truncate().child(ta(
+                            cx,
+                            "discover-context-world",
+                            crate::args![("world", w.name)],
+                        )))
+                    })
                     .child(div().text_size(px(12.)).text_color(c.muted).child(ta(
                         cx,
                         "discover-context-meta",
@@ -1569,6 +1804,7 @@ impl DiscoverState {
                             game_version: vm.mc_version.clone(),
                             loader: vm.loader,
                             dir: vm.dir.clone(),
+                            world: None,
                         })
                         .collect();
                     let items: Vec<(SharedString, bool)> = if instances.is_empty() {

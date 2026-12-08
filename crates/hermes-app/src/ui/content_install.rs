@@ -3,7 +3,7 @@
 //! downloads every file hash-verified into `gameDir/<folder>/` and records it in `hermes.lock`.
 //! Also the modpack import flow (`.mrpack` / CurseForge zip → [`PackPlan`] → new instance).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -136,102 +136,329 @@ pub fn installed_modrinth_projects(instance_dir: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// Resolves the project's version plus every transitive `required` dependency not yet installed.
-/// The root comes first.
+/// What is already in the instance, for the dependency walk: platform project ids recorded in
+/// `hermes.lock` and the SHA-1 of every content file (indexed or not, so files copied in by hand
+/// also count).
+#[derive(Debug, Clone, Default)]
+pub struct InstalledContent {
+    pub modrinth: HashSet<String>,
+    /// CurseForge project ids (decimal strings, like [`ProjectVersion::project_id`]).
+    pub curseforge: HashSet<String>,
+    pub sha1: HashSet<String>,
+}
+
+impl InstalledContent {
+    /// Reads `hermes.lock` and hashes the content files it does not index yet (blocking).
+    pub fn scan(instance_dir: &Path, game_dir: &Path) -> Self {
+        let lock = ContentLock::load(instance_dir).unwrap_or_default();
+        let mut out = Self::default();
+        for e in &lock.entries {
+            out.sha1.insert(e.sha1.to_ascii_lowercase());
+            match &e.source {
+                ContentSource::Modrinth { project_id, .. } => {
+                    out.modrinth.insert(project_id.clone());
+                }
+                ContentSource::Curseforge { project_id, .. } => {
+                    out.curseforge.insert(project_id.to_string());
+                }
+                _ => {}
+            }
+        }
+        for kind in ContentKind::ALL {
+            let Ok(entries) = hermes_instance::content::list_content(game_dir, kind) else { continue };
+            for e in entries.into_iter().filter(|e| !e.is_dir) {
+                let rel = format!("{}/{}", kind.folder(), e.file_name);
+                if lock.get(&rel).is_some_and(|l| l.size == e.size) {
+                    continue;
+                }
+                if let Ok(h) = hash_file(&e.path) {
+                    out.sha1.insert(h.sha1.to_ascii_lowercase());
+                }
+            }
+        }
+        out
+    }
+
+    fn projects(&self, platform: Platform) -> &HashSet<String> {
+        if platform == Platform::CurseForge { &self.curseforge } else { &self.modrinth }
+    }
+
+    /// The version's project, or the exact file, is already in the instance.
+    fn has(&self, v: &ProjectVersion) -> bool {
+        self.projects(v.platform).contains(&v.project_id)
+            || v.primary_file()
+                .and_then(|f| f.hashes.sha1.as_deref())
+                .is_some_and(|sha| self.sha1.contains(&sha.to_ascii_lowercase()))
+    }
+}
+
+/// The versions to download (the picked project first, then its required dependencies) plus what
+/// the dependency walk found, for the job detail and the end-of-install toast.
+#[derive(Debug, Clone, Default)]
+pub struct InstallPlan {
+    pub versions: Vec<ProjectVersion>,
+    /// Project id → title (best effort; ids are shown when the lookup failed).
+    pub titles: HashMap<String, String>,
+    /// Required dependencies already in the instance (project ids), not downloaded again.
+    pub already_installed: Vec<String>,
+    /// Required dependencies with no version for this game version + loader, or gone from the
+    /// platform (project ids, or version ids when the dependency named only a version).
+    pub unavailable: Vec<String>,
+    /// Installed projects the new content declares incompatible.
+    pub incompatible: Vec<String>,
+    /// Optional dependencies that are not installed (suggestions; never downloaded).
+    pub optional: Vec<String>,
+    /// The walk stopped at [`MAX_DEPENDENCIES`].
+    pub truncated: bool,
+}
+
+impl InstallPlan {
+    /// Dependencies that will be downloaded with the picked project.
+    pub fn dependencies(&self) -> &[ProjectVersion] {
+        self.versions.get(1..).unwrap_or(&[])
+    }
+
+    /// Display name of a project id from the plan.
+    pub fn title(&self, project_id: &str) -> String {
+        self.titles.get(project_id).cloned().unwrap_or_else(|| project_id.to_owned())
+    }
+
+    /// Titles of the dependencies that will be downloaded, in install order.
+    pub fn dependency_titles(&self) -> Vec<String> {
+        self.dependencies().iter().map(|v| self.title(&v.project_id)).collect()
+    }
+
+    fn ids_to_name(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .versions
+            .iter()
+            .map(|v| v.project_id.clone())
+            .chain(self.unavailable.iter().cloned())
+            .chain(self.incompatible.iter().cloned())
+            .chain(self.optional.iter().cloned())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+}
+
+/// A dependency to resolve: a project (newest compatible version) or a pinned version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepRef {
+    pub project: Option<String>,
+    pub version: Option<String>,
+}
+
+/// Where the dependency walk gets versions and titles from (Modrinth or CurseForge).
+pub trait DependencySource: Sync {
+    /// Candidate versions for the reference, newest first: the pinned version alone, else the
+    /// project's versions matching `filter`. Empty when nothing is compatible.
+    fn fetch(
+        &self,
+        dep: &DepRef,
+        filter: &VersionFilter,
+    ) -> impl std::future::Future<Output = Result<Vec<ProjectVersion>, PlatformError>> + Send;
+
+    /// Project titles by id (best effort).
+    fn titles(
+        &self,
+        ids: &[String],
+    ) -> impl std::future::Future<Output = Result<HashMap<String, String>, PlatformError>> + Send;
+}
+
+impl DependencySource for ModrinthClient {
+    async fn fetch(&self, dep: &DepRef, filter: &VersionFilter) -> Result<Vec<ProjectVersion>, PlatformError> {
+        match (&dep.version, &dep.project) {
+            (Some(v), _) => self.version(v).await.map(|v| vec![v]),
+            (None, Some(p)) => self.versions(p, filter).await,
+            (None, None) => Ok(Vec::new()),
+        }
+    }
+
+    async fn titles(&self, ids: &[String]) -> Result<HashMap<String, String>, PlatformError> {
+        Ok(self.projects(ids).await?.into_iter().map(|p| (p.id, p.title)).collect())
+    }
+}
+
+impl DependencySource for CurseForgeClient {
+    async fn fetch(&self, dep: &DepRef, filter: &VersionFilter) -> Result<Vec<ProjectVersion>, PlatformError> {
+        let Some(id) = dep.project.as_deref() else { return Ok(Vec::new()) };
+        let id: u64 =
+            id.parse().map_err(|_| PlatformError::InvalidInput(format!("CurseForge ids are numeric: {id:?}")))?;
+        self.files(id, filter).await
+    }
+
+    async fn titles(&self, ids: &[String]) -> Result<HashMap<String, String>, PlatformError> {
+        let numeric: Vec<u64> = ids.iter().filter_map(|i| i.parse().ok()).collect();
+        Ok(self.projects(&numeric).await?.into_iter().map(|p| (p.details.id, p.details.title)).collect())
+    }
+}
+
+/// What a dependency walk looks for.
+#[derive(Debug, Clone)]
+pub struct ResolveSpec {
+    /// Game version (+ loader for mods) sent to the platform.
+    pub filter: VersionFilter,
+    /// Follow `required` dependencies.
+    pub walk_dependencies: bool,
+    /// Data packs: only Modrinth versions published for the `datapack` loader are usable (the
+    /// same project can also ship mod jars).
+    pub datapack: bool,
+}
+
+impl ResolveSpec {
+    /// Instance content of `kind` (mods walk dependencies; resource packs and shaders do not:
+    /// their folder cannot hold mod dependencies).
+    pub fn content(kind: ContentKind, target: &InstallTarget) -> Self {
+        Self { filter: filter_for(kind, target), walk_dependencies: kind == ContentKind::Mod, datapack: false }
+    }
+
+    /// World data packs for a game version (dependencies are data packs too).
+    pub fn datapack(game_version: &str) -> Self {
+        Self {
+            filter: VersionFilter { game_version: Some(game_version.to_owned()), loader: None },
+            walk_dependencies: true,
+            datapack: true,
+        }
+    }
+
+    fn accepts(&self, v: &ProjectVersion) -> bool {
+        !self.datapack || v.platform != Platform::Modrinth || v.loaders.iter().any(|l| l == "datapack")
+    }
+}
+
+/// Resolves the picked project plus (when `spec` walks them) every transitive `required`
+/// dependency (Modrinth `dependency_type: required`, CurseForge `relationType 3`) for the
+/// instance's game version and loader. Breadth-first with a visited set (cycles and diamonds resolve once); dependencies
+/// already installed (same project id, or the same file by SHA-1) are skipped. A dependency with
+/// no compatible version does not fail the install: it is reported in
+/// [`InstallPlan::unavailable`]. Optional dependencies are only listed; `embedded`/`include`
+/// ones are ignored; installed projects declared `incompatible` are reported.
+pub async fn resolve_plan<S: DependencySource>(
+    source: &S,
+    project_id: &str,
+    spec: &ResolveSpec,
+    installed: &InstalledContent,
+) -> Result<InstallPlan, InstallError> {
+    let filter = &spec.filter;
+    let walk_deps = spec.walk_dependencies;
+    let mut plan = InstallPlan::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut optional: Vec<String> = Vec::new();
+    let mut queue: VecDeque<DepRef> = VecDeque::new();
+    queue.push_back(DepRef { project: Some(project_id.to_owned()), version: None });
+    let mut root = true;
+    while let Some(dep) = queue.pop_front() {
+        if plan.versions.len() >= MAX_DEPENDENCIES {
+            plan.truncated = true;
+            tracing::warn!(project = %project_id, "dependency walk stopped at {MAX_DEPENDENCIES} files");
+            break;
+        }
+        if !root && let Some(p) = &dep.project {
+            if seen.contains(p) {
+                continue;
+            }
+            if installed.modrinth.contains(p) || installed.curseforge.contains(p) {
+                seen.insert(p.clone());
+                plan.already_installed.push(p.clone());
+                continue;
+            }
+        }
+        let fetched = match source.fetch(&dep, filter).await {
+            Ok(candidates) => {
+                let usable: Vec<ProjectVersion> = candidates.into_iter().filter(|v| spec.accepts(v)).collect();
+                pick_version(&usable).cloned()
+            }
+            Err(e) if !root && e.is_not_found() => None,
+            Err(e) => return Err(e.into()),
+        };
+        let Some(version) = fetched else {
+            if root {
+                return Err(InstallError::NoCompatibleVersion(project_id.to_owned()));
+            }
+            let id = dep.project.clone().or(dep.version.clone()).unwrap_or_default();
+            tracing::warn!(project = %id, "required dependency has no compatible version; skipped");
+            if let Some(p) = &dep.project {
+                seen.insert(p.clone());
+            }
+            plan.unavailable.push(id);
+            continue;
+        };
+        // A pinned version can lead to a project met through another path.
+        if !seen.insert(version.project_id.clone()) && !root {
+            continue;
+        }
+        if !root && installed.has(&version) {
+            plan.already_installed.push(version.project_id.clone());
+            continue;
+        }
+        root = false;
+        for d in &version.dependencies {
+            match d.kind {
+                DependencyKind::Required if walk_deps && (d.project_id.is_some() || d.version_id.is_some()) => {
+                    queue.push_back(DepRef { project: d.project_id.clone(), version: d.version_id.clone() });
+                }
+                DependencyKind::Optional => optional.extend(d.project_id.clone()),
+                DependencyKind::Incompatible => {
+                    if let Some(p) = &d.project_id
+                        && installed.projects(version.platform).contains(p)
+                        && !plan.incompatible.contains(p)
+                    {
+                        plan.incompatible.push(p.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        plan.versions.push(version);
+    }
+    for p in optional {
+        let installed_or_planned =
+            seen.contains(&p) || installed.modrinth.contains(&p) || installed.curseforge.contains(&p);
+        if !installed_or_planned && !plan.optional.contains(&p) {
+            plan.optional.push(p);
+        }
+    }
+    let ids = plan.ids_to_name();
+    match source.titles(&ids).await {
+        Ok(titles) => plan.titles = titles,
+        Err(e) => tracing::warn!("could not look up project titles: {e}"),
+    }
+    Ok(plan)
+}
+
+async fn scan_installed(target: &InstallTarget) -> InstalledContent {
+    let (instance_dir, game_dir) = (target.instance_dir.clone(), target.game_dir.clone());
+    tokio::task::spawn_blocking(move || InstalledContent::scan(&instance_dir, &game_dir)).await.unwrap_or_default()
+}
+
+/// Modrinth: [`resolve_plan`] against what the instance already has.
 pub async fn resolve_with_dependencies(
     client: &ModrinthClient,
     project_id: &str,
     kind: ContentKind,
     target: &InstallTarget,
-) -> Result<Vec<ProjectVersion>, InstallError> {
-    let installed = installed_modrinth_projects(&target.instance_dir);
-    let filter = filter_for(kind, target);
-    let mut out: Vec<ProjectVersion> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut queue: VecDeque<(Option<String>, Option<String>)> = VecDeque::new();
-    queue.push_back((Some(project_id.to_owned()), None));
-    let mut root = true;
-    while let Some((pid, vid)) = queue.pop_front() {
-        if out.len() >= MAX_DEPENDENCIES {
-            break;
-        }
-        let version = match (&vid, &pid) {
-            (Some(v), _) => client.version(v).await?,
-            (None, Some(p)) => {
-                let versions = client.versions(p, &filter).await?;
-                match pick_version(&versions) {
-                    Some(v) => v.clone(),
-                    None if root => return Err(InstallError::NoCompatibleVersion(p.clone())),
-                    None => {
-                        tracing::warn!(project = %p, "required dependency has no compatible version; skipped");
-                        continue;
-                    }
-                }
-            }
-            (None, None) => continue,
-        };
-        root = false;
-        if !seen.insert(version.project_id.clone()) || installed.contains(&version.project_id) && !out.is_empty() {
-            continue;
-        }
-        for dep in version.dependencies.iter().filter(|d| d.kind == DependencyKind::Required) {
-            let known = dep.project_id.as_ref().is_some_and(|p| seen.contains(p) || installed.contains(p));
-            if !known && (dep.project_id.is_some() || dep.version_id.is_some()) {
-                queue.push_back((dep.project_id.clone(), dep.version_id.clone()));
-            }
-        }
-        out.push(version);
-    }
-    Ok(out)
+) -> Result<InstallPlan, InstallError> {
+    let installed = scan_installed(target).await;
+    resolve_plan(client, project_id, &ResolveSpec::content(kind, target), &installed).await
 }
 
-/// CurseForge counterpart of [`resolve_with_dependencies`]: the newest compatible file of the
-/// project plus every transitive required dependency (CurseForge dependencies name projects, not
-/// files) that is not installed yet. The root comes first.
+/// CurseForge: [`resolve_plan`] against what the instance already has (CurseForge dependencies
+/// name projects, not files: the newest compatible file of each is picked).
 pub async fn resolve_curseforge_with_dependencies(
     client: &CurseForgeClient,
     project_id: &str,
     kind: ContentKind,
     target: &InstallTarget,
-) -> Result<Vec<ProjectVersion>, InstallError> {
-    let root_id: u64 = project_id.parse().map_err(|_| {
-        InstallError::Platform(PlatformError::InvalidInput(format!("CurseForge ids are numeric: {project_id:?}")))
-    })?;
-    let installed = installed_curseforge_projects(&target.instance_dir);
-    let filter = filter_for(kind, target);
-    let mut out: Vec<ProjectVersion> = Vec::new();
-    let mut seen: HashSet<u64> = HashSet::new();
-    let mut queue: VecDeque<u64> = VecDeque::from([root_id]);
-    while let Some(pid) = queue.pop_front() {
-        if out.len() >= MAX_DEPENDENCIES {
-            break;
-        }
-        if !seen.insert(pid) {
-            continue;
-        }
-        let root = pid == root_id;
-        if !root && installed.contains(&pid) {
-            continue;
-        }
-        let versions = client.files(pid, &filter).await?;
-        let Some(version) = pick_version(&versions).cloned() else {
-            if root {
-                return Err(InstallError::NoCompatibleVersion(project_id.to_owned()));
-            }
-            tracing::warn!(project = pid, "required CurseForge dependency has no compatible file; skipped");
-            continue;
-        };
-        for dep in version.dependencies.iter().filter(|d| d.kind == DependencyKind::Required) {
-            if let Some(id) = dep.project_id.as_deref().and_then(|p| p.parse::<u64>().ok())
-                && !seen.contains(&id)
-                && !installed.contains(&id)
-            {
-                queue.push_back(id);
-            }
-        }
-        out.push(version);
+) -> Result<InstallPlan, InstallError> {
+    if project_id.parse::<u64>().is_err() {
+        return Err(InstallError::Platform(PlatformError::InvalidInput(format!(
+            "CurseForge ids are numeric: {project_id:?}"
+        ))));
     }
-    Ok(out)
+    let installed = scan_installed(target).await;
+    resolve_plan(client, project_id, &ResolveSpec::content(kind, target), &installed).await
 }
 
 /// Downloads every spec (hash verified, bounded parallelism) reporting bytes/items to `progress`.
@@ -609,5 +836,462 @@ mod tests {
         });
         lock.save(dir.path()).unwrap();
         assert!(installed_modrinth_projects(dir.path()).contains("AANobbMI"));
+    }
+}
+
+/// Dependency resolution against fake Modrinth / CurseForge servers (no internet).
+#[cfg(test)]
+mod dependency_tests {
+    use super::*;
+    use hermes_net::HttpClientConfig;
+    use hermes_platforms::FileHashes;
+    use hermes_platforms::curseforge::CurseForgeConfig;
+    use serde_json::{Value, json};
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn http() -> HttpClient {
+        HttpClient::new(HttpClientConfig::default()).unwrap()
+    }
+
+    fn target(dir: &Path) -> InstallTarget {
+        InstallTarget {
+            instance_dir: dir.to_path_buf(),
+            game_dir: dir.join(hermes_instance::repo::GAME_DIR),
+            game_version: "1.21.1".into(),
+            loader: LoaderKind::Fabric,
+        }
+    }
+
+    fn jar(name: &str) -> Vec<u8> {
+        format!("jar of {name}").into_bytes()
+    }
+
+    /// Modrinth version JSON with one primary file served by `base`.
+    fn mr_version(base: &str, id: &str, project: &str, deps: Value) -> Value {
+        let data = jar(project);
+        let h = FileHashes::compute(&data);
+        json!({
+            "id": id,
+            "project_id": project,
+            "name": format!("{project} {id}"),
+            "version_number": id,
+            "version_type": "release",
+            "loaders": ["fabric"],
+            "game_versions": ["1.21.1"],
+            "date_published": "2026-01-01T00:00:00Z",
+            "dependencies": deps,
+            "files": [{
+                "url": format!("{base}/cdn/{project}.jar"),
+                "filename": format!("{project}-{id}.jar"),
+                "primary": true,
+                "size": data.len(),
+                "hashes": { "sha1": h.sha1, "sha512": h.sha512 },
+            }],
+        })
+    }
+
+    fn dep(project: Option<&str>, version: Option<&str>, kind: &str) -> Value {
+        json!({ "project_id": project, "version_id": version, "dependency_type": kind })
+    }
+
+    /// `GET /v2/project/{p}/version` filtered by the instance's loader and game version.
+    async fn mr_versions(server: &MockServer, project: &str, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/project/{project}/version")))
+            .and(query_param("loaders", r#"["fabric"]"#))
+            .and(query_param("game_versions", r#"["1.21.1"]"#))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    async fn mr_titles(server: &MockServer, titles: &[(&str, &str)]) {
+        let body: Vec<Value> = titles.iter().map(|(id, t)| json!({ "id": id, "title": t })).collect();
+        Mock::given(method("GET"))
+            .and(path("/v2/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    fn modrinth(server: &MockServer) -> ModrinthClient {
+        ModrinthClient::with_base_url(http(), format!("{}/v2", server.uri()))
+    }
+
+    fn lock_with(dir: &Path, entries: &[(&str, ContentSource, &str)]) {
+        let mut lock = ContentLock::default();
+        for (rel, source, sha1) in entries {
+            lock.upsert(LockEntry {
+                kind: ContentKind::Mod,
+                path: (*rel).into(),
+                sha1: (*sha1).into(),
+                sha512: String::new(),
+                size: 1,
+                source: source.clone(),
+                enabled: true,
+                env: None,
+            });
+        }
+        lock.save(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn modrinth_walks_required_dependencies_recursively() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        // root → (required) libA → (pinned version) libB; libB → root (cycle) and → libA (diamond).
+        // root also: optional "extra", embedded "inside" (ignored), incompatible "rival" (installed).
+        mr_versions(
+            &server,
+            "root",
+            json!([mr_version(
+                &base,
+                "r1",
+                "root",
+                json!([
+                    dep(Some("libA"), None, "required"),
+                    dep(Some("extra"), None, "optional"),
+                    dep(Some("inside"), None, "embedded"),
+                    dep(Some("rival"), None, "incompatible"),
+                ])
+            )]),
+        )
+        .await;
+        mr_versions(
+            &server,
+            "libA",
+            json!([
+                // Newest first: a beta, then the release that must be picked.
+                { "id": "a-beta", "project_id": "libA", "version_type": "beta", "files": [] },
+                mr_version(&base, "a1", "libA", json!([dep(None, Some("b7"), "required")])),
+            ]),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/version/b7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(mr_version(
+                &base,
+                "b7",
+                "libB",
+                json!([dep(Some("root"), None, "required"), dep(Some("libA"), None, "required")]),
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mr_titles(&server, &[("root", "Root Mod"), ("libA", "Library A"), ("libB", "Library B"), ("extra", "Extra")])
+            .await;
+
+        let d = tempfile::tempdir().unwrap();
+        lock_with(
+            d.path(),
+            &[("mods/rival.jar", ContentSource::Modrinth { project_id: "rival".into(), version_id: "x".into() }, "00")],
+        );
+        let plan =
+            resolve_with_dependencies(&modrinth(&server), "root", ContentKind::Mod, &target(d.path())).await.unwrap();
+        let ids: Vec<&str> = plan.versions.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["r1", "a1", "b7"], "root first, each dependency once");
+        assert_eq!(plan.dependency_titles(), ["Library A", "Library B"]);
+        assert_eq!(plan.optional, ["extra"]);
+        assert_eq!(plan.incompatible, ["rival"]);
+        assert!(plan.unavailable.is_empty() && plan.already_installed.is_empty() && !plan.truncated);
+    }
+
+    #[tokio::test]
+    async fn modrinth_skips_installed_and_reports_unavailable() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        mr_versions(
+            &server,
+            "root",
+            json!([mr_version(
+                &base,
+                "r1",
+                "root",
+                json!([
+                    dep(Some("byProject"), None, "required"),
+                    dep(Some("byHash"), None, "required"),
+                    dep(Some("noVersion"), None, "required"),
+                    dep(Some("gone"), None, "required"),
+                ])
+            )]),
+        )
+        .await;
+        // `byProject` is recorded in hermes.lock: never even fetched.
+        Mock::given(method("GET"))
+            .and(path("/v2/project/byProject/version"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        mr_versions(&server, "byHash", json!([mr_version(&base, "h1", "byHash", json!([]))])).await;
+        mr_versions(&server, "noVersion", json!([])).await;
+        Mock::given(method("GET"))
+            .and(path("/v2/project/gone/version"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        mr_titles(&server, &[("root", "Root Mod"), ("noVersion", "No Version Lib")]).await;
+
+        let d = tempfile::tempdir().unwrap();
+        let t = target(d.path());
+        lock_with(
+            d.path(),
+            &[("mods/p.jar", ContentSource::Modrinth { project_id: "byProject".into(), version_id: "v".into() }, "11")],
+        );
+        // `byHash` was copied in by hand: same bytes, not in the lock.
+        let mods = t.game_dir.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("by-hash-copy.jar"), jar("byHash")).unwrap();
+
+        let plan = resolve_with_dependencies(&modrinth(&server), "root", ContentKind::Mod, &t).await.unwrap();
+        assert_eq!(plan.versions.len(), 1, "nothing to download besides the root");
+        assert_eq!(plan.already_installed, ["byProject", "byHash"]);
+        assert_eq!(plan.unavailable, ["noVersion", "gone"]);
+        assert_eq!(plan.title("noVersion"), "No Version Lib");
+        assert_eq!(plan.title("gone"), "gone", "ids stand in for unknown titles");
+    }
+
+    #[tokio::test]
+    async fn modrinth_root_without_compatible_version_fails() {
+        let server = MockServer::start().await;
+        mr_versions(&server, "root", json!([])).await;
+        let d = tempfile::tempdir().unwrap();
+        let err = resolve_with_dependencies(&modrinth(&server), "root", ContentKind::Mod, &target(d.path()))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, InstallError::NoCompatibleVersion(ref p) if p == "root"), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn resource_packs_install_alone() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v2/project/pack/version"))
+            .and(query_param("game_versions", r#"["1.21.1"]"#))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([mr_version(
+                &server.uri(),
+                "p1",
+                "pack",
+                json!([dep(Some("someMod"), None, "required")])
+            )])))
+            .mount(&server)
+            .await;
+        mr_titles(&server, &[]).await;
+        let d = tempfile::tempdir().unwrap();
+        let plan = resolve_with_dependencies(&modrinth(&server), "pack", ContentKind::ResourcePack, &target(d.path()))
+            .await
+            .unwrap();
+        assert_eq!(plan.versions.len(), 1);
+    }
+
+    /// CurseForge file JSON (`relationType` 2 = optional, 3 = required).
+    fn cf_file(base: &str, file_id: u64, mod_id: u64, deps: &[(u64, u32)]) -> Value {
+        let data = jar(&mod_id.to_string());
+        let h = FileHashes::compute(&data);
+        json!({
+            "id": file_id,
+            "modId": mod_id,
+            "displayName": format!("mod {mod_id}"),
+            "fileName": format!("mod-{mod_id}.jar"),
+            "releaseType": 1,
+            "hashes": [{ "value": h.sha1, "algo": 1 }],
+            "fileDate": "2026-01-01T00:00:00Z",
+            "fileLength": data.len(),
+            "downloadUrl": format!("{base}/cdn/{mod_id}.jar"),
+            "gameVersions": ["1.21.1", "Fabric"],
+            "dependencies": deps.iter().map(|(m, r)| json!({ "modId": m, "relationType": r })).collect::<Vec<_>>(),
+        })
+    }
+
+    async fn cf_files(server: &MockServer, mod_id: u64, files: Vec<Value>) {
+        let n = files.len();
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/mods/{mod_id}/files")))
+            .and(query_param("gameVersion", "1.21.1"))
+            .and(query_param("modLoaderType", "4"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": files,
+                "pagination": { "index": 0, "pageSize": 50, "totalCount": n },
+            })))
+            .mount(server)
+            .await;
+    }
+
+    fn curseforge(server: &MockServer) -> CurseForgeClient {
+        CurseForgeClient::new(
+            http(),
+            CurseForgeConfig { base_url: server.uri(), ..CurseForgeConfig::with_key("test-key") },
+        )
+    }
+
+    #[tokio::test]
+    async fn curseforge_walks_required_dependencies() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        // 100 → 200 (required) → 300 (required) and → 100 (cycle); 100 → 400 optional, → 500
+        // required but installed, → 600 required without a compatible file, → 700 incompatible
+        // and installed.
+        cf_files(&server, 100, vec![cf_file(&base, 1000, 100, &[(200, 3), (400, 2), (500, 3), (600, 3), (700, 5)])])
+            .await;
+        cf_files(&server, 200, vec![cf_file(&base, 2000, 200, &[(300, 3), (100, 3)])]).await;
+        cf_files(&server, 300, vec![cf_file(&base, 3000, 300, &[(200, 3)])]).await;
+        cf_files(&server, 600, vec![]).await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/500/files"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let names = [(100, "Root"), (200, "Lib Two"), (300, "Lib Three"), (400, "Optional Four"), (600, "Six")];
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": names.iter().map(|(id, n)| json!({ "id": id, "name": n })).collect::<Vec<_>>(),
+            })))
+            .mount(&server)
+            .await;
+
+        let d = tempfile::tempdir().unwrap();
+        lock_with(
+            d.path(),
+            &[
+                ("mods/five.jar", ContentSource::Curseforge { project_id: 500, file_id: 5 }, "55"),
+                ("mods/seven.jar", ContentSource::Curseforge { project_id: 700, file_id: 7 }, "77"),
+            ],
+        );
+        let plan =
+            resolve_curseforge_with_dependencies(&curseforge(&server), "100", ContentKind::Mod, &target(d.path()))
+                .await
+                .unwrap();
+        let ids: Vec<&str> = plan.versions.iter().map(|v| v.project_id.as_str()).collect();
+        assert_eq!(ids, ["100", "200", "300"]);
+        assert_eq!(plan.dependency_titles(), ["Lib Two", "Lib Three"]);
+        assert_eq!(plan.already_installed, ["500"]);
+        assert_eq!(plan.unavailable, ["600"]);
+        assert_eq!(plan.optional, ["400"]);
+        assert_eq!(plan.incompatible, ["700"]);
+        assert_eq!(plan.title("400"), "Optional Four");
+    }
+
+    #[tokio::test]
+    async fn curseforge_rejects_non_numeric_ids() {
+        let server = MockServer::start().await;
+        let d = tempfile::tempdir().unwrap();
+        let err =
+            resolve_curseforge_with_dependencies(&curseforge(&server), "sodium", ContentKind::Mod, &target(d.path()))
+                .await
+                .unwrap_err();
+        assert!(matches!(err, InstallError::Platform(PlatformError::InvalidInput(_))), "{err:?}");
+    }
+
+    /// The whole flow on a fake server: resolve, download (hash-verified), record in hermes.lock,
+    /// and the Content tab's listing shows the mod and its dependency.
+    #[tokio::test]
+    async fn install_with_dependency_lands_in_the_content_list() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        mr_versions(
+            &server,
+            "root",
+            json!([mr_version(&base, "r1", "root", json!([dep(Some("api"), None, "required")]))]),
+        )
+        .await;
+        mr_versions(&server, "api", json!([mr_version(&base, "f1", "api", json!([]))])).await;
+        mr_titles(&server, &[("root", "Root Mod"), ("api", "Fabric API")]).await;
+        for p in ["root", "api"] {
+            Mock::given(method("GET"))
+                .and(path(format!("/cdn/{p}.jar")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(jar(p)))
+                .mount(&server)
+                .await;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let t = target(d.path());
+        std::fs::create_dir_all(&t.game_dir).unwrap();
+        let before = crate::services::content_watch::folder_signature(&t.game_dir);
+        let plan = resolve_with_dependencies(&modrinth(&server), "root", ContentKind::Mod, &t).await.unwrap();
+        let progress: Arc<dyn ProgressSink> = Arc::new(hermes_core::NullProgress);
+        let out = install_versions(
+            http(),
+            2,
+            &plan.versions,
+            ContentKind::Mod,
+            &t,
+            Vec::new(),
+            progress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.installed, ["mods/root-r1.jar", "mods/api-f1.jar"]);
+        assert_ne!(before, crate::services::content_watch::folder_signature(&t.game_dir), "the watcher sees it");
+        let listed = crate::services::content::load(d.path(), ContentKind::Mod).unwrap();
+        let mut names: Vec<&str> = listed.iter().map(|m| m.file_name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["api-f1.jar", "root-r1.jar"]);
+        assert!(listed.iter().all(|m| m.source == crate::model::ContentSource::Modrinth));
+        // A second install of the same mod finds the dependency installed.
+        let again = resolve_with_dependencies(&modrinth(&server), "root", ContentKind::Mod, &t).await.unwrap();
+        assert_eq!(again.versions.len(), 1);
+        assert_eq!(again.already_installed, ["api"]);
+    }
+}
+
+/// Real check against modrinth.com (network): Mod Menu into a Fabric 1.21.1 game dir pulls in
+/// Fabric API, and the Content tab's listing shows both. Gated: `#[ignore]` **and**
+/// `HERMES_E2E=1`; works in `HERMES_E2E_ROOT` or `%TEMP%\hermes-e2e-content` (never the user's
+/// data folder).
+///
+/// ```text
+/// $env:HERMES_E2E="1"; cargo test -p hermes-app --lib content_install::live -- --ignored --nocapture
+/// ```
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: modrinth.com"]
+    async fn mod_with_fabric_api_dependency() {
+        if std::env::var("HERMES_E2E").as_deref() != Ok("1") {
+            return;
+        }
+        let root = std::env::var_os("HERMES_E2E_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("hermes-e2e-content"));
+        let _ = std::fs::remove_dir_all(&root);
+        let instance_dir = root.join("instances/fabric-1.21.1");
+        let target = InstallTarget {
+            game_dir: instance_dir.join(hermes_instance::repo::GAME_DIR),
+            instance_dir: instance_dir.clone(),
+            game_version: "1.21.1".into(),
+            loader: LoaderKind::Fabric,
+        };
+        std::fs::create_dir_all(&target.game_dir).unwrap();
+        let http = HttpClient::new(hermes_net::HttpClientConfig::default()).unwrap();
+        let client = ModrinthClient::new(http.clone());
+        let before = crate::services::content_watch::folder_signature(&target.game_dir);
+        let plan = resolve_with_dependencies(&client, "modmenu", ContentKind::Mod, &target).await.unwrap();
+        println!("install: {:?}", plan.versions.iter().map(|v| (&v.project_id, &v.version_number)).collect::<Vec<_>>());
+        println!("dependencies: {:?}; optional: {:?}", plan.dependency_titles(), plan.optional);
+        assert!(plan.dependencies().iter().any(|v| v.project_id == "P7dR8mSH"), "Fabric API is pulled in");
+        let progress: Arc<dyn ProgressSink> = Arc::new(hermes_core::NullProgress);
+        let out = install_versions(
+            http,
+            4,
+            &plan.versions,
+            ContentKind::Mod,
+            &target,
+            Vec::new(),
+            progress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        println!("installed: {:?}", out.installed);
+        assert_ne!(before, crate::services::content_watch::folder_signature(&target.game_dir));
+        let listed = crate::services::content::load(&instance_dir, ContentKind::Mod).unwrap();
+        println!("content list: {:?}", listed.iter().map(|m| (&m.name, &m.version)).collect::<Vec<_>>());
+        assert_eq!(listed.len(), plan.versions.len());
     }
 }
