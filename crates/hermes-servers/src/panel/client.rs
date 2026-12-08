@@ -88,6 +88,20 @@ impl std::fmt::Debug for PanelClient {
 /// Validates and normalizes a panel URL typed by the user: adds `https://` when there is no
 /// scheme, rejects credentials/query/fragment, applies the TLS policy, drops a pasted
 /// `/api/client` suffix and ends the path with `/`.
+/// Largest `server-icon.png` accepted by [`PanelClient::server_icon`].
+pub const SERVER_ICON_MAX_BYTES: usize = 256 * 1024;
+
+/// `(width, height)` from a PNG's `IHDR` (signature checked); `None` for anything else.
+pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if bytes.len() < 24 || bytes[..8] != SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((w, h))
+}
+
 pub fn validate_panel_url(raw: &str, allow_insecure_localhost: bool) -> Result<Url, PanelError> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > 2048 {
@@ -374,6 +388,22 @@ impl PanelClient {
     pub async fn read_text_file(&self, id: &ServerId, file: &RemotePath) -> Result<String, PanelError> {
         let bytes = self.read_file(id, file).await?;
         Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    }
+
+    /// The server's list icon (`/server-icon.png`), when it has one. **Read-only**: Hermes
+    /// never uploads icons to remote servers. `Ok(None)` when the file is missing or is not a
+    /// sane PNG (signature, `IHDR` dimensions 1–512, at most [`SERVER_ICON_MAX_BYTES`]); the
+    /// bytes are still untrusted image data for the UI decoder.
+    pub async fn server_icon(&self, id: &ServerId) -> Result<Option<Vec<u8>>, PanelError> {
+        let path = RemotePath::parse("/server-icon.png")?;
+        let bytes = match self.read_file(id, &path).await {
+            Ok(b) => b,
+            Err(PanelError::NotFound) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(png_dimensions(&bytes)
+            .filter(|(w, h)| (1..=512).contains(w) && (1..=512).contains(h) && bytes.len() <= SERVER_ICON_MAX_BYTES)
+            .map(|_| bytes))
     }
 
     /// Creates or replaces a file.

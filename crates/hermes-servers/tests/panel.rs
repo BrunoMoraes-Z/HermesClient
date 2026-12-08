@@ -566,3 +566,46 @@ fn plain_http_panels_are_refused_unless_local_and_allowed() {
     let err = PanelClient::new(http, "https://panel.example.com", SecretString::new("ptla_app"), config()).unwrap_err();
     assert!(matches!(err, PanelError::ApplicationApiKey));
 }
+
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut v = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+    v.extend_from_slice(b"IHDR");
+    v.extend_from_slice(&w.to_be_bytes());
+    v.extend_from_slice(&h.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    v
+}
+
+#[tokio::test]
+async fn server_icon_is_read_only_and_validated() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/client/servers/1a7ce997/files/contents"))
+        .and(query_param("file", "/server-icon.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(png_header(64, 64)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let icon = client(&server).server_icon(&sid()).await.unwrap().unwrap();
+    assert_eq!(hermes_servers::panel::png_dimensions(&icon), Some((64, 64)));
+
+    let missing = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"errors": [{"code": "NotFoundHttpException"}]})))
+        .mount(&missing)
+        .await;
+    assert_eq!(client(&missing).server_icon(&sid()).await.unwrap(), None);
+
+    let junk = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"<html>".to_vec()))
+        .mount(&junk)
+        .await;
+    assert_eq!(client(&junk).server_icon(&sid()).await.unwrap(), None);
+    let huge = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(png_header(4096, 4096)))
+        .mount(&huge)
+        .await;
+    assert_eq!(client(&huge).server_icon(&sid()).await.unwrap(), None);
+}

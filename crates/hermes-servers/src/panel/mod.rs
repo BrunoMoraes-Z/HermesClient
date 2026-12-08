@@ -19,7 +19,9 @@ mod models;
 mod path;
 mod transport;
 
-pub use client::{PanelClient, PanelConfig, validate_api_key, validate_panel_url};
+pub use client::{
+    PanelClient, PanelConfig, SERVER_ICON_MAX_BYTES, png_dimensions, validate_api_key, validate_panel_url,
+};
 pub use console::{ConsoleConfig, ConsoleEvent, ConsoleHandle, ConsoleSender, ConsoleStats, NetworkStats};
 pub use error::PanelError;
 pub use models::{
