@@ -116,21 +116,34 @@ async fn fetch(url: &str, disk: Option<PathBuf>) -> Option<Vec<u8>> {
             return Some(b);
         }
     }
-    let resp = image_http().get(url).send().await.ok()?.error_for_status().ok()?;
-    if resp.content_length().is_some_and(|l| l as usize > MAX_IMAGE_BYTES) {
-        return None;
-    }
-    let bytes = resp.bytes().await.ok()?;
-    if bytes.len() > MAX_IMAGE_BYTES || sniff_format(&bytes).is_none() {
-        return None;
-    }
-    let bytes = bytes.to_vec();
+    let bytes = download_limited(url).await?;
     if let Some(dir) = disk {
         let p = disk_path(&dir, url);
         let b = bytes.clone();
         let _ = tokio::task::spawn_blocking(move || hermes_store::write_atomic(&p, &b)).await;
     }
     Some(bytes)
+}
+
+/// Downloads an `https://` image with the [`MAX_IMAGE_BYTES`] cap (declared and actual size) and
+/// a recognized format. No caching.
+pub(crate) async fn download_limited(url: &str) -> Option<Vec<u8>> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let mut resp = image_http().get(url).send().await.ok()?.error_for_status().ok()?;
+    if resp.content_length().is_some_and(|l| l as usize > MAX_IMAGE_BYTES) {
+        return None;
+    }
+    // Read in chunks so a body without (or lying about) its length cannot exceed the cap.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    sniff_format(&bytes).is_some().then_some(bytes)
 }
 
 fn image_http() -> &'static reqwest::Client {

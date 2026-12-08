@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use gpui_kit::assets::IconName;
 use hermes_core::LoaderKind;
 use hermes_core::jobs::UserFacingError;
-use hermes_instance::content::{self, ContentEntry, ContentKind, ContentLock, ContentSource as LockSource, LockEntry};
+use hermes_instance::content::{
+    self, ContentEntry, ContentKind, ContentLock, ContentSource as LockSource, LockEntry, ModFormat,
+};
 use hermes_instance::{InstanceError, Trash};
 use hermes_net::{DownloadSpec, Downloader, Hash};
 use hermes_platforms::modrinth::{HashAlgorithm, ModrinthClient};
@@ -18,7 +20,7 @@ use hermes_theme::Rgba;
 use tokio_util::sync::CancellationToken;
 
 use super::user_error;
-use crate::model::{ContentSource, ContentStatus, ModUpdate, ModVm};
+use crate::model::{ContentIconSource, ContentSource, ContentStatus, ModUpdate, ModVm};
 
 /// Content of one kind with the index refreshed.
 pub fn load(instance_dir: &Path, kind: ContentKind) -> Result<Vec<ModVm>, InstanceError> {
@@ -77,10 +79,22 @@ pub fn load(instance_dir: &Path, kind: ContentKind) -> Result<Vec<ModVm>, Instan
 }
 
 fn to_vm(e: &ContentEntry, lock: Option<&LockEntry>, kind: ContentKind) -> ModVm {
-    let meta = if kind == ContentKind::Mod && !e.is_dir {
-        content::read_mod_metadata(&e.path).ok().and_then(|v| v.into_iter().next())
+    let all_meta = if kind == ContentKind::Mod && !e.is_dir {
+        content::read_mod_metadata(&e.path).unwrap_or_default()
     } else {
-        None
+        Vec::new()
+    };
+    let mut formats: Vec<ModFormat> = Vec::new();
+    for f in all_meta.iter().filter_map(|m| m.format) {
+        if !formats.contains(&f) {
+            formats.push(f);
+        }
+    }
+    let meta = all_meta.into_iter().next();
+    let icon = match lock.map(|l| &l.source) {
+        Some(LockSource::Modrinth { project_id, .. }) => ContentIconSource::Modrinth(project_id.clone()),
+        Some(LockSource::Curseforge { project_id, .. }) => ContentIconSource::CurseForge(*project_id),
+        _ => ContentIconSource::File,
     };
     let source = match lock.map(|l| &l.source) {
         Some(LockSource::Modrinth { .. }) => ContentSource::Modrinth,
@@ -102,6 +116,9 @@ fn to_vm(e: &ContentEntry, lock: Option<&LockEntry>, kind: ContentKind) -> ModVm
         enabled: e.enabled,
         glyph,
         color,
+        icon,
+        kind,
+        formats,
         path: Some(e.path.clone()),
         file_name: e.file_name.clone(),
         sha1: lock.map(|l| l.sha1.clone()),

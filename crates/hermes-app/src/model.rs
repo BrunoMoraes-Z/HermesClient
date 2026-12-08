@@ -92,6 +92,17 @@ pub enum ContentSource {
     Local,
 }
 
+/// Where the content list can get a row's real icon (`crate::services::content_icons`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ContentIconSource {
+    /// Modrinth project id (`icon_url`).
+    Modrinth(String),
+    /// CurseForge mod id (`logo.thumbnailUrl`).
+    CurseForge(u64),
+    /// Only the file's own icon (jar metadata icon, `pack.png`).
+    File,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContentStatus {
     /// Hash matched a platform file.
@@ -113,6 +124,12 @@ pub struct ModVm {
     pub enabled: bool,
     pub glyph: IconName,
     pub color: Rgba,
+    /// Real icon source; the glyph above is the placeholder/fallback.
+    pub icon: ContentIconSource,
+    /// Folder kind (mods, resource packs, shader packs), for the file's own icon.
+    pub kind: hermes_instance::content::ContentKind,
+    /// Mod loaders the file declares (from its metadata; empty = unknown or not a mod).
+    pub formats: Vec<hermes_instance::content::ModFormat>,
     /// Current path on disk (`None` in mock mode).
     pub path: Option<PathBuf>,
     /// File name without `.disabled`.

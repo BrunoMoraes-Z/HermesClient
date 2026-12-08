@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
@@ -12,9 +13,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, Image, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, StyledImage as _,
+    Subscription, Task, Window, div, img, px,
 };
 use hermes_core::jobs::JobKind;
 use hermes_core::{LoaderKind, Message};
@@ -22,8 +23,9 @@ use hermes_instance::content::ContentKind as DiskKind;
 
 use crate::app::{ContentKind, HermesApp, InstanceTab, ModFilter, Route, click};
 use crate::i18n::{I18n, t, ta};
-use crate::model::{ContentSource, ContentStatus, InstanceVm, ModUpdate, ModVm};
+use crate::model::{ContentIconSource, ContentSource, ContentStatus, InstanceVm, ModUpdate, ModVm};
 use crate::services::content::{self as svc, UpdateReport};
+use crate::services::content_icons::ContentIcons;
 use crate::services::toasts::{ToastAction, ToastKind};
 use crate::services::{AppModels, JobRequest, Services, user_error};
 use crate::theme::{colors, hsla};
@@ -55,6 +57,8 @@ pub struct ContentState {
     /// Update check results: sha1 → update; sha1s known on Modrinth.
     pub updates: HashMap<String, ModUpdate>,
     pub known: HashSet<String>,
+    /// sha1 → Modrinth project id found by the hash lookup (icons of local files).
+    pub projects: HashMap<String, String>,
     pub checked: bool,
     pub filter: Entity<InputState>,
     /// `MissingFiles::placed_revision` last seen (a placed manual download reloads the list).
@@ -77,6 +81,7 @@ impl ContentState {
             loading: false,
             updates: HashMap::new(),
             known: HashSet::new(),
+            projects: HashMap::new(),
             checked: false,
             filter,
             missing_rev: 0,
@@ -99,6 +104,7 @@ impl ContentState {
         self.items.clear();
         self.updates.clear();
         self.known.clear();
+        self.projects.clear();
         self.checked = false;
         self.reload(inst.dir.clone(), cx);
     }
@@ -152,6 +158,11 @@ impl ContentState {
 
     fn apply_check(&self, m: &mut ModVm) {
         let Some(sha) = m.sha1.as_deref() else { return };
+        if m.icon == ContentIconSource::File
+            && let Some(project) = self.projects.get(sha)
+        {
+            m.icon = ContentIconSource::Modrinth(project.clone());
+        }
         if let Some(u) = self.updates.get(sha) {
             m.update = Some(u.clone());
             m.status = ContentStatus::UpdateAvailable;
@@ -168,6 +179,7 @@ impl ContentState {
     fn apply_report(&mut self, report: UpdateReport, cx: &mut Context<Self>) {
         self.checked = true;
         self.known = report.known.into_iter().collect();
+        self.projects = report.sources.into_iter().map(|(sha, (project, _))| (sha, project)).collect();
         self.updates = report.updates;
         let mut items = std::mem::take(&mut self.items);
         for list in items.values_mut() {
@@ -269,6 +281,7 @@ impl HermesApp {
         if self.content_kind == ContentKind::JarMods {
             return self.render_jar_mods(inst, kind_tabs, locked, window, cx);
         }
+        let icons = self.screen::<ContentIcons>(cx, |cx| cx.new(ContentIcons::new));
 
         let filter_chip = |i: usize,
                            f: ModFilter,
@@ -304,7 +317,11 @@ impl HermesApp {
             .iter()
             .enumerate()
             .filter(|(_, m)| mod_matches(self.mod_filter, m, &query))
-            .map(|(i, m)| self.render_mod_row(i, m, locked, cx))
+            .map(|(i, m)| {
+                // Only rows that render ask for their icon (lazy, batched).
+                let image = icons.update(cx, |s, cx| s.icon(m, cx));
+                self.render_mod_row(i, m, image, locked, cx)
+            })
             .collect();
         let empty = rows.is_empty();
         let empty_text = if loading {
@@ -486,7 +503,14 @@ impl HermesApp {
         }
     }
 
-    fn render_mod_row(&self, index: usize, m: &ModVm, locked: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_mod_row(
+        &self,
+        index: usize,
+        m: &ModVm,
+        image: Option<Arc<Image>>,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let selected = self.selected_mods.contains(&index);
         let entity = cx.entity();
@@ -568,42 +592,24 @@ impl HermesApp {
                 }),
             ))
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.))
-                            .rounded(px(8.))
-                            .bg(hsla(m.color))
-                            .when(dim, |d| d.opacity(0.5))
-                            .child(icon(m.glyph, 16., gpui_kit::white())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if dim { c.subtle } else { c.text })
-                                    .child(m.name.clone()),
-                            )
-                            .child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(match &m.author {
-                                Some(a) => SharedString::from(a.clone()),
-                                None if m.path.is_some() => SharedString::from(m.file_name.clone()),
-                                None => t(cx, "content-local-file"),
-                            })),
-                    ),
+                div().flex().flex_1().min_w_0().items_center().gap(px(10.)).child(content_icon(m, image, dim)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if dim { c.subtle } else { c.text })
+                                .child(m.name.clone()),
+                        )
+                        .child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(match &m.author {
+                            Some(a) => SharedString::from(a.clone()),
+                            None if m.path.is_some() => SharedString::from(m.file_name.clone()),
+                            None => t(cx, "content-local-file"),
+                        })),
+                ),
             )
             .child(
                 div()
@@ -959,6 +965,23 @@ impl HermesApp {
 }
 
 /// Localized size (MB) of a content file.
+/// Row icon: the real project/file icon when loaded, else the colored glyph placeholder.
+fn content_icon(m: &ModVm, image: Option<Arc<Image>>, dim: bool) -> AnyElement {
+    let frame = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(32.))
+        .rounded(px(8.))
+        .overflow_hidden()
+        .when(dim, |d| d.opacity(0.5));
+    match image {
+        Some(image) => frame.child(img(image).size(px(32.)).object_fit(ObjectFit::Cover)).into_any_element(),
+        None => frame.bg(hsla(m.color)).child(icon(m.glyph, 16., gpui_kit::white())).into_any_element(),
+    }
+}
+
 pub fn size_text(bytes: u64, cx: &App) -> String {
     format!("{} MB", cx.global::<I18n>().number(bytes as f64 / 1_048_576.0, 1))
 }
