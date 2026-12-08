@@ -10,6 +10,7 @@
 //! (sizes declared in the zip can lie).
 
 pub mod curseforge;
+pub mod manual;
 pub mod mrpack;
 
 use std::collections::HashMap;
@@ -24,6 +25,7 @@ use crate::hashes::FileHashes;
 use crate::model::{ManualDownload, Platform};
 
 pub use curseforge::{CurseForgeManifest, CurseForgePack, parse_curseforge_pack, resolve_curseforge_pack};
+pub use manual::{FoundManual, find_manual_downloads, place_manual_download};
 pub use mrpack::{ALLOWED_DOWNLOAD_DOMAINS, MrpackOptions, is_allowed_download_url, parse_mrpack};
 
 #[derive(Debug, thiserror::Error)]
