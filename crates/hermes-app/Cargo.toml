@@ -14,7 +14,6 @@ name = "hermes"
 path = "src/main.rs"
 
 [dependencies]
-dotenvy = "0.15"
 hermes-core.workspace = true
 hermes-store.workspace = true
 hermes-theme.workspace = true
@@ -25,6 +24,7 @@ hermes-meta.workspace = true
 hermes-net.workspace = true
 hermes-platforms.workspace = true
 hermes-launch.workspace = true
+hermes-update.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 tokio-util.workspace = true
 anyhow.workspace = true
@@ -56,6 +56,10 @@ rfd = "0.15"
 [target.'cfg(windows)'.dependencies]
 # Only for restoring a maximized window from our caption button (GPUI's `zoom_window` only maximizes on Windows).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+# MIT. Embeds the app icon and version info in hermes.exe (Windows targets only; see build.rs).
+winresource = "0.1"
 
 [dev-dependencies]
 tempfile.workspace = true

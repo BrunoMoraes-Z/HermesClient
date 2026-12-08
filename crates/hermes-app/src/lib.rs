@@ -61,6 +61,7 @@ pub fn run() -> anyhow::Result<()> {
         settings::apply_theme(cx);
         app::bind_keys(cx);
         services::AppModels::init(cx);
+        services::updates::init(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -94,12 +95,74 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 /// Loads local configuration from a `.env` file (e.g. `HERMES_MSA_CLIENT_ID`), looking next to
-/// the executable first and then in the current directory. Variables already set in the process
-/// environment win. A missing file is not an error.
+/// the executable first and then in the current directory and its parents. Variables already set
+/// in the process environment win. A missing file is not an error.
 fn load_dotenv() {
     let exe_dir_env = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(".env")));
     if let Some(path) = exe_dir_env.filter(|p| p.is_file()) {
-        let _ = dotenvy::from_path(path);
+        load_env_file(&path);
     }
-    let _ = dotenvy::dotenv();
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(path) = cwd.ancestors().map(|d| d.join(".env")).find(|p| p.is_file())
+    {
+        load_env_file(&path);
+    }
+}
+
+/// Sets the variables of a `.env` file that are not set yet (see [`parse_env`]).
+pub fn load_env_file(path: &std::path::Path) {
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    for (key, value) in parse_env(&text) {
+        if std::env::var_os(&key).is_none() {
+            // SAFETY: called at startup (and in tests) before any other thread reads or writes
+            // the environment: the tokio runtime and the GPUI app are not running yet.
+            unsafe { std::env::set_var(&key, value) };
+        }
+    }
+}
+
+/// Parses `.env` text **literally**: `KEY=VALUE` lines, `#` comment lines, an optional `export `
+/// prefix and one pair of matching quotes around the value. There is no `$VAR` substitution:
+/// secrets such as CurseForge API keys contain `$` (a `dotenv` loader with substitution silently
+/// corrupted them, and every CurseForge request failed with 403).
+pub fn parse_env(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let (key, value) = line.split_once('=')?;
+            let key = key.trim();
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return None;
+            }
+            let value = value.trim();
+            let unquoted = [('"', '"'), ('\'', '\'')]
+                .iter()
+                .find_map(|(a, b)| value.strip_prefix(*a).and_then(|v| v.strip_suffix(*b)))
+                .unwrap_or(value);
+            Some((key.to_owned(), unquoted.to_owned()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_env;
+
+    #[test]
+    fn env_values_are_literal() {
+        let text = "# comment\nHERMES_CURSEFORGE_API_KEY=$2a$10$abc$def\nexport A = \"x y\" \nB='$HOME'\nbad line\n=x\nC=\n";
+        assert_eq!(
+            parse_env(text),
+            vec![
+                ("HERMES_CURSEFORGE_API_KEY".to_owned(), "$2a$10$abc$def".to_owned()),
+                ("A".to_owned(), "x y".to_owned()),
+                ("B".to_owned(), "$HOME".to_owned()),
+                ("C".to_owned(), String::new()),
+            ]
+        );
+    }
 }

@@ -18,9 +18,10 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 |---|---|
 | `--mock` or `HERMES_MOCK=1` | Mock data (no disk/network access, settings kept in memory) |
 | `HERMES_DATA_DIR=<dir>` | Everything under `<dir>` (tests, screenshots); otherwise `portable.txt` next to the exe, else the OS folders. Its vault master key uses a separate keyring entry |
-| `HERMES_START_ROUTE=<route>` | Opens a route at startup: `library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`, `instance/<id>/settings/<general\|java\|sandbox>` |
+| `HERMES_START_ROUTE=<route>` | Opens a route at startup: `library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`, `instance/<id>/settings/<general\|java\|sandbox>`, `instance/<id>/content/jarmods` |
 | `HERMES_START_TASKS=1` | Opens the tasks popover at startup (screenshots) |
 | `HERMES_START_DISCOVER=<technic\|ftb>[/<slug\|id>]` | Discover opens on that source (modpacks) and, with a slug/id, on that pack's details (screenshots) |
+| `HERMES_MOCK_JARMODS=mismatch` | Mock mode: the 1.2.5 instance's ModLoader is a 1.2.4 build (version mismatch warning, screenshots) |
 | `HERMES_MOCK_LOGIN=not-approved` | Mock mode: the Microsoft login modal shows the "client ID not approved by Mojang" error (screenshots) |
 
 ## UI stack: GPUI Kit 0.13 (gpui-component 0.13 + gpui-pre 0.3.16)

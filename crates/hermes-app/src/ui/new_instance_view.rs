@@ -1087,8 +1087,19 @@ impl NewInstanceView {
                     None,
                     &c,
                 ))
-                .children(p.manual.iter().take(6).map(|m| {
-                    div().flex().gap(px(8.)).text_size(px(12.)).text_color(c.muted).child(icon(IconName::ExternalLink, 13., c.muted)).child(m.clone())
+                .children(p.manual.iter().take(6).enumerate().map(|(i, m)| {
+                    let url = m.page_url.clone();
+                    div()
+                        .id(("newinst-manual", i))
+                        .flex()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .text_color(c.accent)
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child(icon(IconName::ExternalLink, 13., c.accent))
+                        .child(m.file_name.clone())
+                        .on_click(move |_, _, cx| cx.open_url(&url))
                 }))
             })
             .children(warnings.into_iter().map(|w| banner(Tone::Info, w, None, &c)))

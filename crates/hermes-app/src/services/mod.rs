@@ -18,6 +18,8 @@
 //!   - [`Settings`]: the global `config.toml` (`GlobalConfig`) with persistence;
 //!   - [`Toasts`]: transient notifications (errors, "Undo").
 //!
+//! Launcher self-update state lives in its own global ([`updates::UpdatesModel`]).
+//!
 //! Mock mode (`--mock` or `HERMES_MOCK=1`) fills the models with [`crate::mock`] data and never
 //! touches the domain services (screenshots, UI work).
 
@@ -30,6 +32,7 @@ pub mod content;
 pub mod controls;
 pub mod errors;
 pub mod instances;
+pub mod jarmods;
 pub mod java;
 pub mod jobs;
 pub mod launch;
@@ -39,6 +42,7 @@ pub mod sessions;
 pub mod settings;
 pub mod toasts;
 pub mod tokens;
+pub mod updates;
 
 use std::path::PathBuf;
 use std::sync::Arc;

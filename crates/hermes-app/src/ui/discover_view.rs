@@ -2,8 +2,10 @@
 //! FTB), project type tabs, debounced search, sort, filters sidebar (game version, loader,
 //! categories, environment, hide installed), result list with remote icons, install button states
 //! (Install / Downloading x% / Installed) and an "Installing into <instance>" context card that
-//! locks the version and loader filters. Mods install with their required Modrinth dependencies
-//! (hash verified, `hermes.lock` updated); modpacks are downloaded and handed to the new-instance
+//! locks the version and loader filters. Mods install with their required Modrinth/CurseForge
+//! dependencies (hash verified, `hermes.lock` updated; CurseForge files with third-party downloads
+//! disabled are picked up from the Downloads folder or reported with a link to their page);
+//! modpacks are downloaded and handed to the new-instance
 //! import flow. A detail panel shows the project description and its versions.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -266,7 +268,7 @@ impl DiscoverState {
                 self.ptype = ProjectType::Mod;
             }
             if let Some(dir) = c.dir.clone() {
-                let task = crate::rt::spawn_blocking(cx, move || content_install::installed_modrinth_projects(&dir));
+                let task = crate::rt::spawn_blocking(cx, move || content_install::installed_projects(&dir));
                 cx.spawn(async move |this, cx| {
                     if let Ok(set) = task.await {
                         let _ = this.update(cx, |this, cx| {
@@ -445,8 +447,12 @@ impl DiscoverState {
     }
 
     fn provider(&self, cx: &App) -> Option<Arc<dyn ContentProvider>> {
+        self.provider_for(self.platform, cx)
+    }
+
+    fn provider_for(&self, platform: Platform, cx: &App) -> Option<Arc<dyn ContentProvider>> {
         let s = Services::get(cx);
-        match self.platform {
+        match platform {
             Platform::Modrinth => Some(s.modrinth.clone() as Arc<dyn ContentProvider>),
             Platform::CurseForge if curseforge_enabled() => {
                 Some(Arc::new(CurseForgeClient::new(s.http.clone(), CurseForgeConfig::from_env())))
@@ -559,18 +565,23 @@ impl DiscoverState {
             self.install_technic(row, cx);
             return;
         }
-        if row.platform != Platform::Modrinth {
+        let provider = match row.platform {
+            Platform::Modrinth | Platform::CurseForge => self.provider_for(row.platform, cx),
+            _ => None,
+        };
+        let Some(provider) = provider else {
             self.failed.insert(row.id.clone(), t(cx, "discover-install-unsupported"));
             cx.notify();
             return;
-        }
+        };
         let services = Services::get(cx);
         let client = services.modrinth.clone();
         let http = services.http.clone();
+        let platform = row.platform;
         let parallel = cx.global::<crate::settings::AppSettings>().config.downloads.max_parallel;
         let title = Message::new("discover-job-install").arg("name", row.title.clone());
         if self.ptype == ProjectType::Modpack {
-            // Download the .mrpack, then hand it to the new-instance import flow.
+            // Download the .mrpack / CurseForge zip, then hand it to the new-instance import flow.
             let cache = services.dirs.cache.join("packs");
             let project = row.id.clone();
             let app = self.app.clone();
@@ -578,9 +589,10 @@ impl DiscoverState {
                 jobs.submit(
                     JobRequest::new(JobKind::ImportPack, title),
                     move |ctx| {
-                        let (client, http, cache, project) = (client.clone(), http.clone(), cache.clone(), project.clone());
+                        let (provider, http, cache, project) = (provider.clone(), http.clone(), cache.clone(), project.clone());
                         async move {
-                            let versions = client.versions(&project, &VersionFilter::default()).await.map_err(|e| user_error(&e))?;
+                            let versions =
+                                provider.versions(&project, &VersionFilter::default()).await.map_err(|e| e.to_user_error())?;
                             let v = content_install::pick_version(&versions).cloned().ok_or_else(|| {
                                 user_error_from(
                                     Message::new("discover-install-failed"),
@@ -591,7 +603,7 @@ impl DiscoverState {
                             let file = v.primary_file().cloned().ok_or_else(|| {
                                 user_error_from(Message::new("discover-install-failed"), Message::new("discover-error-no-hash").arg("project", project.as_str()), "no file")
                             })?;
-                            let url = file.download_url().map_err(|e| user_error(&e))?.to_owned();
+                            let url = file.download_url().map_err(|e| e.to_user_error())?.to_owned();
                             let name = hermes_platforms::pack::sanitize_file_name(&file.filename).map_err(|e| {
                                 user_error_from(Message::new("discover-install-failed"), Message::new("discover-error-bad-file").arg("file", file.filename.as_str()), e.to_string())
                             })?;
@@ -627,22 +639,27 @@ impl DiscoverState {
             loader: ctx.loader,
         };
         let project = row.id.clone();
+        let curseforge = (platform == Platform::CurseForge).then(|| CurseForgeClient::new(http.clone(), CurseForgeConfig::from_env()));
         let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
             jobs.submit(
                 JobRequest::new(JobKind::UpdateContent, title).instance(ctx.id.clone()),
                 move |jctx| {
-                    let (client, http, target, project) = (client.clone(), http.clone(), target.clone(), project.clone());
+                    let (client, curseforge, http, target, project) =
+                        (client.clone(), curseforge.clone(), http.clone(), target.clone(), project.clone());
                     async move {
-                        let versions = content_install::resolve_with_dependencies(&client, &project, kind, &target)
-                            .await
-                            .map_err(|e| user_error(&e))?;
+                        let versions = match &curseforge {
+                            Some(cf) => content_install::resolve_curseforge_with_dependencies(cf, &project, kind, &target).await,
+                            None => content_install::resolve_with_dependencies(&client, &project, kind, &target).await,
+                        }
+                        .map_err(|e| install_error(&e))?;
                         jctx.detail(Message::new("discover-job-files").arg("count", versions.len() as i64));
-                        content_install::install_versions(http, parallel, &versions, kind, &target, jctx.sink(), &jctx.cancel)
+                        let dirs = content_install::manual_search_dirs();
+                        content_install::install_versions(http, parallel, &versions, kind, &target, dirs, jctx.sink(), &jctx.cancel)
                             .await
-                            .map_err(|e| user_error(&e))
+                            .map_err(|e| install_error(&e))
                     }
                 },
-                |_rels: Vec<String>, _| {},
+                |outcome: content_install::InstallOutcome, cx| notify_manual(&outcome.manual, cx),
                 cx,
             )
         });
@@ -769,6 +786,29 @@ impl DiscoverState {
         self.placeholder = Some(key);
         let p = ta(cx, "discover-search-placeholder", crate::args![("platform", self.platform.display_name())]);
         self.query.update(cx, |s, cx| s.set_placeholder(p, window, cx));
+    }
+}
+
+/// Job error for a content install: blocked downloads keep their "download manually" action.
+fn install_error(e: &content_install::InstallError) -> hermes_core::jobs::UserFacingError {
+    match e {
+        content_install::InstallError::Platform(p @ hermes_platforms::PlatformError::ManualDownload(_)) => p.to_user_error(),
+        other => user_error(other),
+    }
+}
+
+/// One toast per dependency the user has to download by hand, with a button to its file page.
+fn notify_manual(manual: &[hermes_platforms::ManualDownload], cx: &mut App) {
+    for m in manual.iter().take(4) {
+        let url = m.page_url.clone();
+        let action = crate::services::toasts::ToastAction {
+            label: Message::new("discover-manual-open-page"),
+            run: std::rc::Rc::new(move |cx: &mut App| cx.open_url(&url)),
+        };
+        let message = Message::new("platforms-manual-download").arg("file", m.file_name.as_str()).arg("url", m.page_url.as_str());
+        AppModels::get(cx).toasts.update(cx, |t, cx| {
+            t.push(crate::services::ToastKind::Info, message, Some(action), cx);
+        });
     }
 }
 
@@ -1233,7 +1273,8 @@ impl DiscoverState {
                 ));
             }
         }
-        if matches!(self.platform, Platform::Modrinth | Platform::CurseForge) {
+        // Environment filter: CurseForge search has no client/server facet.
+        if self.platform == Platform::Modrinth {
             col = col
                 .child(section_label(t(cx, "discover-filter-environment"), &c).pt(px(10.)))
                 .child(checkbox("discover-env-client", t(cx, "discover-env-client"), self.client_only, None, cx, |this, v, _, cx| {
@@ -1316,7 +1357,7 @@ impl DiscoverState {
                 .into_any_element()
             }
             InstallState::Idle | InstallState::Failed(_) => {
-                let supported = (matches!(row.platform, Platform::Modrinth) && self.ptype != ProjectType::DataPack)
+                let supported = (matches!(row.platform, Platform::Modrinth | Platform::CurseForge) && self.ptype != ProjectType::DataPack)
                     || (row.platform == Platform::Technic && self.ptype == ProjectType::Modpack);
                 let needs_target = self.ptype != ProjectType::Modpack && self.context.is_none();
                 let failed = if let InstallState::Failed(e) = &state { Some(e.clone()) } else { None };

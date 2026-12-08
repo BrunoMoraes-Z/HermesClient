@@ -1,0 +1,34 @@
+# Configurações → Sobre: atualizações do launcher.
+
+settings-updates = Atualizações
+settings-updates-desc = Você está usando o Hermes Client { $version }. As atualizações são assinadas e verificadas antes de serem instaladas.
+settings-updates-idle = Verifique se há uma nova versão disponível
+settings-updates-check = Verificar agora
+settings-updates-retry = Tentar novamente
+settings-updates-checking = Procurando atualizações…
+settings-updates-checking-short = Verificando…
+settings-updates-up-to-date = O Hermes Client está atualizado
+settings-updates-latest = Última versão publicada: { $version }
+settings-updates-last-checked = Última verificação em { $date } às { $time }
+settings-updates-failed = Não foi possível procurar atualizações
+settings-updates-available = A versão { $version } está disponível
+settings-updates-download = Baixar atualização
+settings-updates-download-manually = Página de download
+settings-updates-manual-desc = Esta cópia não foi instalada pelo instalador nem pelo pacote portátil, então não pode se atualizar sozinha.
+settings-updates-downloading = Baixando a versão { $version }…
+settings-updates-progress = { $done } de { $total }
+settings-updates-cancel = Cancelar
+settings-updates-ready = A versão { $version } está pronta para instalar
+settings-updates-ready-desc = O Hermes Client será fechado, instalará a atualização e abrirá novamente.
+settings-updates-close-game = Feche o jogo em execução para instalar a atualização.
+settings-updates-restart = Reiniciar para atualizar
+settings-updates-applying = Instalando a atualização…
+settings-updates-applying-short = Reiniciando…
+settings-updates-notes = Novidades
+settings-updates-notes-link = Notas completas da versão
+settings-updates-auto = Procurar atualizações automaticamente
+settings-updates-auto-desc = Verifica ao iniciar e uma vez por dia. As atualizações só são instaladas quando você escolhe reiniciar.
+settings-updates-channel = Canal de atualização
+settings-updates-channel-desc = As pré-versões recebem novidades antes, mas podem ser menos estáveis.
+settings-updates-channel-stable = Estável
+settings-updates-channel-prerelease = Pré-versão

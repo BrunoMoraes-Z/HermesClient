@@ -1,0 +1,34 @@
+# Settings → About: launcher updates.
+
+settings-updates = Updates
+settings-updates-desc = You are running Hermes Client { $version }. Updates are signed and verified before they are installed.
+settings-updates-idle = Check whether a new version is available
+settings-updates-check = Check now
+settings-updates-retry = Try again
+settings-updates-checking = Checking for updates…
+settings-updates-checking-short = Checking…
+settings-updates-up-to-date = Hermes Client is up to date
+settings-updates-latest = Latest published version: { $version }
+settings-updates-last-checked = Last checked on { $date } at { $time }
+settings-updates-failed = Could not check for updates
+settings-updates-available = Version { $version } is available
+settings-updates-download = Download update
+settings-updates-download-manually = Download page
+settings-updates-manual-desc = This copy was not installed with the installer or the portable package, so it cannot update itself.
+settings-updates-downloading = Downloading version { $version }…
+settings-updates-progress = { $done } of { $total }
+settings-updates-cancel = Cancel
+settings-updates-ready = Version { $version } is ready to install
+settings-updates-ready-desc = Hermes Client will close, install the update and open again.
+settings-updates-close-game = Close the running game to install the update.
+settings-updates-restart = Restart to update
+settings-updates-applying = Installing the update…
+settings-updates-applying-short = Restarting…
+settings-updates-notes = What's new
+settings-updates-notes-link = Full release notes
+settings-updates-auto = Check for updates automatically
+settings-updates-auto-desc = Checks at startup and once a day. Updates are only installed when you choose to restart.
+settings-updates-channel = Update channel
+settings-updates-channel-desc = Pre-releases get new features earlier but may be less stable.
+settings-updates-channel-stable = Stable
+settings-updates-channel-prerelease = Pre-release

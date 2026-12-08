@@ -64,8 +64,8 @@ newinst-plan-overrides = Bundled files
 newinst-plan-manual = Manual downloads
 newinst-plan-size = Download size
 newinst-plan-manual-note = { $count ->
-    [one] 1 file must be downloaded manually (blocked by its author for third-party launchers).
-   *[other] { $count } files must be downloaded manually (blocked by their authors for third-party launchers).
+    [one] 1 file must be downloaded manually (blocked by its author for third-party launchers). Click it to open its page and save it to your Downloads folder before creating the instance: Hermes picks it up automatically.
+   *[other] { $count } files must be downloaded manually (blocked by their authors for third-party launchers). Click each one to open its page and save them to your Downloads folder before creating the instance: Hermes picks them up automatically.
 }
 
 ## Discover
@@ -393,3 +393,6 @@ settings-about-link-gpui = GPUI Kit
 settings-about-trademark = Trademarks
 settings-about-trademark-body = NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. Minecraft is a trademark of Mojang AB.
 settings-about-name-notice = The "Hermes Client" name and logo are not covered by the software license.
+
+# CurseForge: files whose authors blocked third-party downloads
+discover-manual-open-page = Open download page

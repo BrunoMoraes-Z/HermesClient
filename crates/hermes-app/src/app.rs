@@ -149,6 +149,8 @@ pub enum ContentKind {
     Mods,
     ResourcePacks,
     Shaders,
+    /// Legacy jar mods merged into `minecraft.jar` (versions ≤ 1.5.2, alpha/beta).
+    JarMods,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,7 +325,12 @@ impl HermesApp {
             list_view: false,
             selected_mods: BTreeSet::new(),
             mod_filter: ModFilter::All,
-            content_kind: ContentKind::Mods,
+            // `HERMES_START_ROUTE=instance/<id>/content/jarmods` opens the Jar mods list (screenshots).
+            content_kind: if std::env::var("HERMES_START_ROUTE").is_ok_and(|r| r.ends_with("/content/jarmods")) {
+                ContentKind::JarMods
+            } else {
+                ContentKind::Mods
+            },
             mod_filter_input,
             palette_input,
             compact_density: false,
@@ -540,7 +547,7 @@ impl Render for HermesApp {
 
 /// Development/screenshot helper: `HERMES_START_ROUTE` opens a route at startup
 /// (`library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`,
-/// `instance/<id>/settings/<general|java|sandbox>`).
+/// `instance/<id>/settings/<general|java|sandbox>`, `instance/<id>/content/jarmods`).
 fn start_route() -> (Route, crate::ui::instance_settings::SettingsSubPage) {
     use crate::ui::instance_settings::SettingsSubPage;
     let raw = std::env::var("HERMES_START_ROUTE").unwrap_or_default();

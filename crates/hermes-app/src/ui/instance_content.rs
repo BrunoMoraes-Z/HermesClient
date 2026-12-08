@@ -36,11 +36,13 @@ const COL_SOURCE: f32 = 122.;
 const COL_STATUS: f32 = 160.;
 const COL_ACTIONS: f32 = 70.;
 
-fn disk_kind(k: ContentKind) -> DiskKind {
+/// Folder kind of a tab (`None` for jar mods, which live in `instance.toml`).
+fn disk_kind(k: ContentKind) -> Option<DiskKind> {
     match k {
-        ContentKind::Mods => DiskKind::Mod,
-        ContentKind::ResourcePacks => DiskKind::ResourcePack,
-        ContentKind::Shaders => DiskKind::ShaderPack,
+        ContentKind::Mods => Some(DiskKind::Mod),
+        ContentKind::ResourcePacks => Some(DiskKind::ResourcePack),
+        ContentKind::Shaders => Some(DiskKind::ShaderPack),
+        ContentKind::JarMods => None,
     }
 }
 
@@ -169,7 +171,7 @@ impl ContentState {
     }
 
     pub fn list(&self, kind: ContentKind) -> &[ModVm] {
-        self.items.get(&disk_kind(kind)).map(Vec::as_slice).unwrap_or(&[])
+        disk_kind(kind).and_then(|k| self.items.get(&k)).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
@@ -194,6 +196,10 @@ fn mod_matches(filter: ModFilter, m: &ModVm, query: &str) -> bool {
 impl HermesApp {
     pub fn render_content_tab(&mut self, inst: &InstanceVm, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
+        let jar_mods = crate::services::jarmods::applicable(&inst.mc_version, inst.config.as_deref());
+        if self.content_kind == ContentKind::JarMods && !jar_mods {
+            self.content_kind = ContentKind::Mods;
+        }
         let st = state(self, window, cx);
         st.update(cx, |s, cx| s.ensure(inst, cx));
         let (mods, counts, loading, query) = {
@@ -212,11 +218,15 @@ impl HermesApp {
         let alerts = mods.iter().filter(|m| m.status == ContentStatus::Unverified).count();
         let locked = AppModels::get(cx).sessions.read(cx).is_running(&inst.id) || inst.read_only;
 
-        let kinds = [
+        let mut kinds = vec![
             (ContentKind::Mods, t(cx, "content-kind-mods"), counts[0]),
             (ContentKind::ResourcePacks, t(cx, "content-kind-resource-packs"), counts[1]),
             (ContentKind::Shaders, t(cx, "content-kind-shaders"), counts[2]),
         ];
+        if jar_mods {
+            let n = self.jar_mod_count(inst, cx);
+            kinds.push((ContentKind::JarMods, t(cx, "content-kind-jar-mods"), n));
+        }
         let kind_tabs = kinds
             .into_iter()
             .enumerate()
@@ -246,6 +256,9 @@ impl HermesApp {
                     }))
             })
             .collect::<Vec<_>>();
+        if self.content_kind == ContentKind::JarMods {
+            return self.render_jar_mods(inst, kind_tabs, locked, window, cx);
+        }
 
         let filter_chip =
             |i: usize, f: ModFilter, label: SharedString, glyph: Option<IconName>, fg: Hsla, bg: Hsla, cx: &mut Context<Self>| {
@@ -653,7 +666,7 @@ impl HermesApp {
         let Some(dir) = inst.dir.clone() else {
             // Mock: flip in memory.
             if let Some(st) = self.content_state(cx) {
-                let kind = disk_kind(self.content_kind);
+                let Some(kind) = disk_kind(self.content_kind) else { return };
                 st.update(cx, |s, cx| {
                     if let Some(list) = s.items.get_mut(&kind) {
                         for i in indexes {
@@ -831,7 +844,8 @@ impl HermesApp {
     fn add_content_files(&mut self, instance_id: &str, cx: &mut Context<Self>) {
         let Some(inst) = AppModels::get(cx).instances.read(cx).get(instance_id).cloned() else { return };
         let Some(game) = inst.game_dir() else { return };
-        let folder = game.join(disk_kind(self.content_kind).folder());
+        let Some(kind) = disk_kind(self.content_kind) else { return };
+        let folder = game.join(kind.folder());
         let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };

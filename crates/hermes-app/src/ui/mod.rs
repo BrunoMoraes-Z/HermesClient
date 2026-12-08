@@ -9,6 +9,7 @@ pub mod icon_picker;
 pub mod instance;
 pub mod instance_content;
 pub mod instance_controls;
+pub mod instance_jarmods;
 pub mod instance_logs;
 pub mod instance_servers;
 pub mod instance_settings;

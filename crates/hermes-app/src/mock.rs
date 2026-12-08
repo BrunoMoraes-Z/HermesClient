@@ -155,6 +155,7 @@ pub fn instances() -> Vec<InstanceVm> {
         inst("pixelmon", "Pixelmon Reforged", "archive", Forge, "1.16.5", IconName::Egg, (0xE0559F, 0xA8306E), Idle, Some(1_420), Some(300)),
         inst("enigmatica", "Enigmatica 6", "archive", Forge, "1.16.5", IconName::FlaskConical, (0x4FB0A8, 0x2B7A74), Idle, Some(3_200), Some(200)),
         inst("beta", "Beta 1.7.3", "archive", Vanilla, "b1.7.3", IconName::Pickaxe, (0x8C7355, 0x5E4A33), Idle, Some(1_356), Some(600)),
+        inst("classic125", "Old School 1.2.5", "archive", Vanilla, "1.2.5", IconName::Hammer, (0xA0784C, 0x6B4E2E), Idle, Some(212), Some(45)),
     ]
 }
 
@@ -213,6 +214,40 @@ pub fn mods() -> Vec<ModVm> {
     ]
 }
 
+/// Jar mods of the mock legacy instances (Content → Jar mods). `HERMES_MOCK_JARMODS=mismatch`
+/// swaps the 1.2.5 instance's ModLoader for a 1.2.4 build (screenshots of the warning).
+pub fn jar_mods(instance_id: &str) -> Vec<crate::services::jarmods::JarModVm> {
+    use crate::services::jarmods::{JarModOrigin, JarModStatus, JarModVm};
+    use hermes_launch::legacy::modloader::JarModKind;
+    if instance_id != "classic125" {
+        return Vec::new();
+    }
+    let mismatch = std::env::var("HERMES_MOCK_JARMODS").is_ok_and(|v| v == "mismatch");
+    let row = |file: &str, kind: JarModKind, version: Option<&str>, status: JarModStatus, origin: JarModOrigin, enabled: bool, before: bool, size: u64| JarModVm {
+        path: format!("jarmods/{file}"),
+        file_name: file.into(),
+        enabled,
+        before_loader: before,
+        origin,
+        kind: Some(kind),
+        version: version.map(Into::into),
+        status,
+        size,
+        abs: None,
+    };
+    let modloader = if mismatch {
+        row("ModLoader 1.2.4.zip", JarModKind::ModLoader, Some("1.2.4"), JarModStatus::Mismatch { built_for: "1.2.4".into() }, JarModOrigin::User, true, true, 77_412)
+    } else {
+        row("ModLoader 1.2.5.zip", JarModKind::ModLoader, Some("1.2.5"), JarModStatus::Verified, JarModOrigin::User, true, true, 78_015)
+    };
+    vec![
+        modloader,
+        row("Rei's Minimap v3.2_05.zip", JarModKind::Other, None, JarModStatus::Ok, JarModOrigin::User, true, false, 221_304),
+        row("TooManyItems 2012-04-07.zip", JarModKind::Other, None, JarModStatus::Ok, JarModOrigin::User, false, false, 96_880),
+        row("OptiFine_1.2.5_HD_C7.zip", JarModKind::Other, None, JarModStatus::Ok, JarModOrigin::Imported, true, false, 652_118),
+    ]
+}
+
 /// Log lines of the mock running session (Logs tab).
 pub fn log_lines() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
     vec![
@@ -241,6 +276,6 @@ mod tests {
             assert!(groups.iter().any(|g| g.id == i.group), "{}", i.id);
             assert!(i.dir.is_none());
         }
-        assert_eq!(instances().len(), 14);
+        assert_eq!(instances().len(), 15);
     }
 }

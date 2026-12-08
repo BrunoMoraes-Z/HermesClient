@@ -64,8 +64,8 @@ newinst-plan-overrides = Arquivos incluídos
 newinst-plan-manual = Downloads manuais
 newinst-plan-size = Tamanho do download
 newinst-plan-manual-note = { $count ->
-    [one] 1 arquivo precisa ser baixado manualmente (bloqueado pelo autor para launchers de terceiros).
-   *[other] { $count } arquivos precisam ser baixados manualmente (bloqueados pelos autores para launchers de terceiros).
+    [one] 1 arquivo precisa ser baixado manualmente (bloqueado pelo autor para launchers de terceiros). Clique nele para abrir a página e salve-o na pasta Downloads antes de criar a instância: o Hermes o encontra automaticamente.
+   *[other] { $count } arquivos precisam ser baixados manualmente (bloqueados pelos autores para launchers de terceiros). Clique em cada um para abrir a página e salve-os na pasta Downloads antes de criar a instância: o Hermes os encontra automaticamente.
 }
 
 ## Descobrir
@@ -393,3 +393,6 @@ settings-about-link-gpui = GPUI Kit
 settings-about-trademark = Marcas registradas
 settings-about-trademark-body = NÃO É UM PRODUTO OFICIAL DO MINECRAFT. NÃO É APROVADO NEM ASSOCIADO À MOJANG OU À MICROSOFT. Minecraft é uma marca registrada da Mojang AB.
 settings-about-name-notice = O nome e o logotipo "Hermes Client" não são cobertos pela licença do software.
+
+# CurseForge: arquivos cujos autores bloquearam downloads por terceiros
+discover-manual-open-page = Abrir página de download

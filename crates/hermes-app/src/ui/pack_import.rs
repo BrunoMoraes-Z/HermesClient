@@ -17,7 +17,7 @@ use hermes_platforms::pack::{
     MrpackOptions, OpenedPack, PackError, PackFormat, PackLimits, PackPlan, SafeArchive, open_pack,
     resolve_curseforge_pack,
 };
-use hermes_platforms::{Platform, PlatformError};
+use hermes_platforms::{ManualDownload, Platform, PlatformError};
 
 use crate::services::JobCtx;
 
@@ -31,8 +31,8 @@ pub struct ImportPreview {
     pub loader_version: Option<String>,
     pub downloads: usize,
     pub overrides: usize,
-    /// File names that must be downloaded manually (CurseForge "blocked" mods).
-    pub manual: Vec<String>,
+    /// Files that must be downloaded manually (CurseForge "blocked" mods): name and file page.
+    pub manual: Vec<ManualDownload>,
     pub bytes: u64,
     pub warnings: Vec<Message>,
     pub supported: bool,
@@ -68,7 +68,7 @@ impl ImportPreview {
             loader_version: plan.loader_version.clone(),
             downloads: plan.downloads.iter().filter(|d| !d.optional || d.enabled_by_default).count(),
             overrides: plan.overrides.len(),
-            manual: plan.manual.iter().map(|m| m.file_name.clone()).collect(),
+            manual: plan.manual.clone(),
             bytes: plan.download_bytes(),
             warnings: plan.warnings.clone(),
             supported: true,
@@ -230,11 +230,26 @@ pub async fn install(
 
     ctx.stage(Stage::Custom("overrides".into()));
     let (plan2, game2, dir) = (plan.clone(), game_dir.clone(), loaded.dir.clone());
+    // "Blocked mods": files the user downloaded by hand into Downloads (or next to the pack zip).
+    let mut manual_dirs = crate::ui::content_install::manual_search_dirs();
+    if let Some(parent) = path.parent().filter(|p| !manual_dirs.iter().any(|d| d == p)) {
+        manual_dirs.push(parent.to_path_buf());
+    }
     tokio::task::spawn_blocking(move || -> Result<(), ImportError> {
+        let placed = place_manual_files(&plan2.manual, &manual_dirs, &game2);
+        if placed < plan2.manual.len() {
+            tracing::warn!(missing = plan2.manual.len() - placed, "modpack files blocked by their authors were not found and are missing");
+        }
         let mut archive = SafeArchive::open(open(&path)?, PackLimits::default())?;
         archive.extract_overrides(&plan2.overrides, &game2)?;
         let mut lock = ContentLock::rebuild(&game2, &ContentLock::default())?;
         for e in &mut lock.entries {
+            if let Some(m) = plan2.manual.iter().find(|m| m.dest_rel.as_deref() == Some(e.path.as_str()))
+                && let (Ok(project_id), Ok(file_id)) = (m.project_id.parse(), m.file_id.parse())
+            {
+                e.source = ContentSource::Curseforge { project_id, file_id };
+                continue;
+            }
             let Some(src) = plan2.downloads.iter().find(|d| d.dest_rel == e.path).and_then(|d| d.source.as_ref()) else {
                 continue;
             };
@@ -255,6 +270,24 @@ pub async fn install(
     .await
     .map_err(|_| ImportError::Task)??;
     Ok(loaded.id.as_str().to_owned())
+}
+
+/// Copies the manually downloaded files found in `dirs` (matched by hash) to their place in the
+/// game dir. Returns how many were placed.
+pub fn place_manual_files(manual: &[ManualDownload], dirs: &[PathBuf], game_dir: &std::path::Path) -> usize {
+    if manual.is_empty() {
+        return 0;
+    }
+    hermes_platforms::pack::find_manual_downloads(dirs, manual)
+        .into_iter()
+        .filter(|f| match hermes_platforms::pack::place_manual_download(game_dir, &manual[f.index], &f.path) {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::warn!("could not copy a manually downloaded file: {e}");
+                false
+            }
+        })
+        .count()
 }
 
 #[cfg(test)]
@@ -304,6 +337,88 @@ mod tests {
         let p = preview(http(), f.path().to_path_buf()).await.unwrap();
         assert!(p.supported);
         assert_eq!((p.name.as_str(), p.game_version.as_str(), p.loader), ("Old", "1.2.5", LoaderKind::Forge));
+    }
+
+    #[test]
+    fn places_manual_files_found_by_hash() {
+        let d = tempfile::tempdir().unwrap();
+        let downloads = d.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::write(downloads.join("blocked-mod-1.0 (1).jar"), b"blocked bytes").unwrap();
+        let h = hermes_platforms::FileHashes::compute(b"blocked bytes");
+        let m = ManualDownload {
+            platform: Platform::CurseForge,
+            page_url: "https://www.curseforge.com/minecraft/mc-mods/blocked/download/2".into(),
+            file_name: "blocked-mod-1.0.jar".into(),
+            project_id: "1".into(),
+            file_id: "2".into(),
+            size: Some(13),
+            hashes: hermes_platforms::FileHashes { sha1: h.sha1, murmur2: h.murmur2, ..Default::default() },
+            dest_rel: Some("mods/blocked-mod-1.0.jar".into()),
+        };
+        let game = d.path().join("game");
+        assert_eq!(place_manual_files(std::slice::from_ref(&m), std::slice::from_ref(&downloads), &game), 1);
+        assert_eq!(std::fs::read(game.join("mods/blocked-mod-1.0.jar")).unwrap(), b"blocked bytes");
+        assert_eq!(place_manual_files(&[m], &[d.path().join("nowhere")], &d.path().join("game2")), 0);
+    }
+
+    /// Real CurseForge pack install through this module (network + API key). Run explicitly:
+    /// `HERMES_LIVE_DIR=<scratch> cargo test -p hermes-app --lib live_curseforge_pack -- --ignored --nocapture`.
+    /// Optional: `HERMES_LIVE_CF_PACK_FILE=<pack file id>` (default: Fabulously Optimized 6.5.0, 1.21.1).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "downloads a modpack through the CurseForge API (needs HERMES_CURSEFORGE_API_KEY)"]
+    async fn live_curseforge_pack_install() {
+        let root = std::env::var_os("HERMES_LIVE_DIR").map(PathBuf::from).expect("HERMES_LIVE_DIR");
+        crate::load_env_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env"));
+        let cfg = CurseForgeConfig::from_env();
+        assert!(cfg.api_key.is_some(), "no HERMES_CURSEFORGE_API_KEY");
+        let file_id: u64 = std::env::var("HERMES_LIVE_CF_PACK_FILE").ok().and_then(|v| v.parse().ok()).unwrap_or(8_217_274);
+        let dirs = hermes_store::DataDirs::at(root.clone());
+        dirs.ensure().unwrap();
+        let cf = CurseForgeClient::new(http(), cfg);
+        let v = cf.files_by_id(&[file_id]).await.unwrap().remove(0);
+        let file = v.primary_file().unwrap().clone();
+        let zip_path = dirs.cache.join("packs").join(&file.filename);
+        let spec = hermes_net::DownloadSpec {
+            url: file.download_url().unwrap().to_owned(),
+            dest: zip_path.clone(),
+            hash: file.hashes.best_download_hash(),
+            size: file.size,
+        };
+        let ctx = crate::services::JobCtx::detached();
+        crate::ui::content_install::download_all(http(), 4, vec![spec], ctx.sink(), ctx.cancel.clone()).await.unwrap();
+
+        let p = preview(http(), zip_path.clone()).await.unwrap();
+        println!(
+            "preview: {} mc {} {:?} {:?}: {} downloads, {} overrides, manual {:?}, {} bytes",
+            p.name,
+            p.game_version,
+            p.loader,
+            p.loader_version,
+            p.downloads,
+            p.overrides,
+            p.manual.iter().map(|m| (&m.file_name, &m.page_url)).collect::<Vec<_>>(),
+            p.bytes
+        );
+        assert_eq!(p.kind, ImportKind::CurseForge);
+        let repo = Arc::new(InstanceRepo::new(dirs.clone()));
+        let name = format!("{} (live)", p.name);
+        let id = install(repo.clone(), http(), 6, zip_path, Arc::new(p.clone()), name, None, None, SandboxProfile::Balanced, ctx)
+            .await
+            .unwrap();
+        let li = repo.load(&hermes_core::InstanceId::parse(&id).unwrap()).unwrap();
+        let mods: Vec<_> = std::fs::read_dir(li.game_dir().join("mods")).unwrap().flatten().collect();
+        let lock = ContentLock::load(&li.dir).unwrap();
+        let cf_entries = lock.entries.iter().filter(|e| matches!(e.source, ContentSource::Curseforge { .. })).count();
+        println!("instance {id} at {}: game {} {:?} {:?}; {} files in mods/, {} lock entries ({cf_entries} from CurseForge)", li.dir.display(), li.config.game.version, li.config.loader.kind, li.config.loader.version, mods.len(), lock.entries.len());
+        assert_eq!(li.config.game.version, p.game_version);
+        assert_eq!(li.config.loader.kind, p.loader);
+        assert!(mods.len() >= p.downloads.min(1));
+        assert!(cf_entries > 0);
+        for m in &p.manual {
+            let placed = li.game_dir().join(m.dest_rel.as_deref().unwrap()).is_file();
+            println!("manual {}: {}", m.file_name, if placed { "picked up from Downloads" } else { "missing (download it manually)" });
+        }
     }
 
     #[tokio::test]

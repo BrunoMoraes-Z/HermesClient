@@ -10,8 +10,9 @@ use std::sync::Arc;
 use hermes_core::{LoaderKind, ProgressSink, Stage};
 use hermes_instance::content::{ContentKind, ContentLock, ContentSource, LockEntry, hash_file};
 use hermes_net::{DownloadSpec, Downloader, HttpClient};
+use hermes_platforms::curseforge::CurseForgeClient;
 use hermes_platforms::modrinth::ModrinthClient;
-use hermes_platforms::{DependencyKind, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter};
+use hermes_platforms::{DependencyKind, ManualDownload, Platform, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter};
 use tokio_util::sync::CancellationToken;
 
 /// Hard cap on the dependency walk (a malicious or broken graph must not loop forever).
@@ -84,6 +85,38 @@ fn filter_for(kind: ContentKind, target: &InstallTarget) -> VersionFilter {
     }
 }
 
+/// Project ids of every platform recorded in the instance's `hermes.lock` (Modrinth ids and
+/// numeric CurseForge ids), for the "Installed" badge in Discover.
+pub fn installed_projects(instance_dir: &Path) -> HashSet<String> {
+    ContentLock::load(instance_dir)
+        .map(|l| {
+            l.entries
+                .into_iter()
+                .filter_map(|e| match e.source {
+                    ContentSource::Modrinth { project_id, .. } => Some(project_id),
+                    ContentSource::Curseforge { project_id, .. } => Some(project_id.to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// CurseForge project ids already recorded in the instance's `hermes.lock`.
+pub fn installed_curseforge_projects(instance_dir: &Path) -> HashSet<u64> {
+    ContentLock::load(instance_dir)
+        .map(|l| {
+            l.entries
+                .into_iter()
+                .filter_map(|e| match e.source {
+                    ContentSource::Curseforge { project_id, .. } => Some(project_id),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Modrinth project ids already recorded in the instance's `hermes.lock`.
 pub fn installed_modrinth_projects(instance_dir: &Path) -> HashSet<String> {
     ContentLock::load(instance_dir)
@@ -148,6 +181,55 @@ pub async fn resolve_with_dependencies(
     Ok(out)
 }
 
+/// CurseForge counterpart of [`resolve_with_dependencies`]: the newest compatible file of the
+/// project plus every transitive required dependency (CurseForge dependencies name projects, not
+/// files) that is not installed yet. The root comes first.
+pub async fn resolve_curseforge_with_dependencies(
+    client: &CurseForgeClient,
+    project_id: &str,
+    kind: ContentKind,
+    target: &InstallTarget,
+) -> Result<Vec<ProjectVersion>, InstallError> {
+    let root_id: u64 = project_id
+        .parse()
+        .map_err(|_| InstallError::Platform(PlatformError::InvalidInput(format!("CurseForge ids are numeric: {project_id:?}"))))?;
+    let installed = installed_curseforge_projects(&target.instance_dir);
+    let filter = filter_for(kind, target);
+    let mut out: Vec<ProjectVersion> = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut queue: VecDeque<u64> = VecDeque::from([root_id]);
+    while let Some(pid) = queue.pop_front() {
+        if out.len() >= MAX_DEPENDENCIES {
+            break;
+        }
+        if !seen.insert(pid) {
+            continue;
+        }
+        let root = pid == root_id;
+        if !root && installed.contains(&pid) {
+            continue;
+        }
+        let versions = client.files(pid, &filter).await?;
+        let Some(version) = pick_version(&versions).cloned() else {
+            if root {
+                return Err(InstallError::NoCompatibleVersion(project_id.to_owned()));
+            }
+            tracing::warn!(project = pid, "required CurseForge dependency has no compatible file; skipped");
+            continue;
+        };
+        for dep in version.dependencies.iter().filter(|d| d.kind == DependencyKind::Required) {
+            if let Some(id) = dep.project_id.as_deref().and_then(|p| p.parse::<u64>().ok())
+                && !seen.contains(&id)
+                && !installed.contains(&id)
+            {
+                queue.push_back(id);
+            }
+        }
+        out.push(version);
+    }
+    Ok(out)
+}
+
 /// Downloads every spec (hash verified, bounded parallelism) reporting bytes/items to `progress`.
 ///
 /// Same contract as `Downloader::download_all`, built on `download_one` with owned specs: the
@@ -203,30 +285,106 @@ pub async fn download_all(
     Ok(())
 }
 
+/// What [`install_versions`] did.
+#[derive(Debug, Clone, Default)]
+pub struct InstallOutcome {
+    /// Installed paths relative to the game dir.
+    pub installed: Vec<String>,
+    /// Dependencies whose author disabled third-party downloads (CurseForge): the user has to
+    /// download them from the file page ("Blocked mods" flow).
+    pub manual: Vec<ManualDownload>,
+}
+
+/// Lock source of a downloaded platform file.
+fn lock_source(platform: Platform, project_id: &str, version_id: &str) -> ContentSource {
+    match (platform, project_id.parse::<u64>(), version_id.parse::<u64>()) {
+        (Platform::CurseForge, Ok(project_id), Ok(file_id)) => ContentSource::Curseforge { project_id, file_id },
+        _ => ContentSource::Modrinth { project_id: project_id.to_owned(), version_id: version_id.to_owned() },
+    }
+}
+
+/// Folders searched for files the user downloaded by hand ("Blocked mods" flow): the user's
+/// `Downloads` folder (`%USERPROFILE%\Downloads` / `$HOME/Downloads`).
+pub fn manual_search_dirs() -> Vec<PathBuf> {
+    ["USERPROFILE", "HOME"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|home| PathBuf::from(home).join("Downloads"))
+        .filter(|p| p.is_dir())
+        .take(1)
+        .collect()
+}
+
 /// Downloads the versions (hash verified) into the instance and updates `hermes.lock`.
-/// Returns the installed relative paths.
+///
+/// Files whose author blocked third-party downloads (CurseForge) are taken from `manual_dirs`
+/// when the user already downloaded them there (matched by hash). Otherwise a blocked first
+/// version (the project the user picked) fails the install with the file page, and blocked
+/// dependencies are skipped and returned in [`InstallOutcome::manual`].
+#[allow(clippy::too_many_arguments)]
 pub async fn install_versions(
     http: HttpClient,
     max_parallel: usize,
     versions: &[ProjectVersion],
     kind: ContentKind,
     target: &InstallTarget,
+    manual_dirs: Vec<PathBuf>,
     progress: Arc<dyn ProgressSink>,
     cancel: &CancellationToken,
-) -> Result<Vec<String>, InstallError> {
+) -> Result<InstallOutcome, InstallError> {
     hermes_instance::lock::ensure_not_running(&target.instance_dir)?;
     let mut specs = Vec::new();
     let mut planned = Vec::new();
-    for v in versions {
+    // (is the root version, manual download, lock source)
+    let mut blocked: Vec<(bool, ManualDownload, ContentSource)> = Vec::new();
+    for (i, v) in versions.iter().enumerate() {
         let file = v.primary_file().ok_or_else(|| InstallError::NoHash(v.name.clone()))?;
-        let url = file.download_url()?.to_owned();
-        let hash = file.hashes.best_download_hash().ok_or_else(|| InstallError::NoHash(v.name.clone()))?;
         let name = hermes_platforms::pack::sanitize_file_name(&file.filename)
             .map_err(|_| InstallError::BadFileName(file.filename.clone()))?;
         let rel = format!("{}/{name}", kind.folder());
+        let source = lock_source(v.platform, &v.project_id, &v.id);
+        let url = match file.download_url() {
+            Ok(u) => u.to_owned(),
+            Err(PlatformError::ManualDownload(m)) => {
+                let mut m = *m;
+                m.dest_rel = Some(rel);
+                blocked.push((i == 0, m, source));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let hash = file.hashes.best_download_hash().ok_or_else(|| InstallError::NoHash(v.name.clone()))?;
         let dest = target.game_dir.join(kind.folder()).join(&name);
         specs.push(DownloadSpec { url, dest: dest.clone(), hash: Some(hash), size: file.size });
-        planned.push((rel, dest, v.project_id.clone(), v.id.clone()));
+        planned.push((rel, dest, source));
+    }
+
+    // Blocked files the user already downloaded by hand.
+    let mut manual = Vec::new();
+    if !blocked.is_empty() {
+        let game_dir = target.game_dir.clone();
+        let pending: Vec<ManualDownload> = blocked.iter().map(|(_, m, _)| m.clone()).collect();
+        let placed = tokio::task::spawn_blocking(move || {
+            hermes_platforms::pack::find_manual_downloads(&manual_dirs, &pending)
+                .into_iter()
+                .filter_map(|f| match hermes_platforms::pack::place_manual_download(&game_dir, &pending[f.index], &f.path) {
+                    Ok(dest) => Some((f.index, dest)),
+                    Err(e) => {
+                        tracing::warn!("could not copy a manually downloaded file: {e}");
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|_| InstallError::Unsupported)?;
+        for (i, (root, m, source)) in blocked.into_iter().enumerate() {
+            match placed.iter().find(|(idx, _)| *idx == i) {
+                Some((_, dest)) => planned.push((m.dest_rel.clone().unwrap_or_default(), dest.clone(), source)),
+                None if root => return Err(PlatformError::ManualDownload(Box::new(m)).into()),
+                None => manual.push(m),
+            }
+        }
     }
     progress.stage(Stage::DownloadingContent);
     download_all(http, max_parallel, specs, progress.clone(), cancel.clone()).await?;
@@ -236,7 +394,7 @@ pub async fn install_versions(
     let rels = tokio::task::spawn_blocking(move || -> Result<Vec<String>, InstallError> {
         let mut lock = ContentLock::load(&instance_dir)?;
         let mut rels = Vec::new();
-        for (rel, dest, project_id, version_id) in planned {
+        for (rel, dest, source) in planned {
             let h = hash_file(&dest)?;
             lock.upsert(LockEntry {
                 kind,
@@ -244,7 +402,7 @@ pub async fn install_versions(
                 sha1: h.sha1,
                 sha512: h.sha512,
                 size: h.size,
-                source: ContentSource::Modrinth { project_id, version_id },
+                source,
                 enabled: true,
                 env: None,
             });
@@ -255,7 +413,7 @@ pub async fn install_versions(
     })
     .await
     .map_err(|_| InstallError::Unsupported)??;
-    Ok(rels)
+    Ok(InstallOutcome { installed: rels, manual })
 }
 
 #[cfg(test)]
@@ -299,6 +457,101 @@ mod tests {
         assert_eq!(filter_for(ContentKind::Mod, &t).loader, Some(LoaderKind::Fabric));
         assert_eq!(filter_for(ContentKind::ResourcePack, &t).loader, None);
         assert_eq!(content_kind(ProjectType::Modpack), None);
+    }
+
+    fn blocked_cf(project: &str, file: &str, name: &str, data: &[u8]) -> ProjectVersion {
+        let h = hermes_platforms::FileHashes::compute(data);
+        let hashes = hermes_platforms::FileHashes { sha1: h.sha1, murmur2: h.murmur2, ..Default::default() };
+        let manual = ManualDownload {
+            platform: Platform::CurseForge,
+            page_url: format!("https://www.curseforge.com/minecraft/mc-mods/x/download/{file}"),
+            file_name: name.into(),
+            project_id: project.into(),
+            file_id: file.into(),
+            size: Some(data.len() as u64),
+            hashes: hashes.clone(),
+            dest_rel: None,
+        };
+        ProjectVersion {
+            platform: Platform::CurseForge,
+            id: file.into(),
+            project_id: project.into(),
+            files: vec![hermes_platforms::VersionFile {
+                url: None,
+                filename: name.into(),
+                size: Some(data.len() as u64),
+                hashes,
+                primary: true,
+                manual: Some(manual),
+            }],
+            ..v(file, ReleaseChannel::Release)
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_files_are_picked_up_from_downloads() {
+        let d = tempfile::tempdir().unwrap();
+        let downloads = d.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::write(downloads.join("root-1.0.jar"), b"root jar").unwrap();
+        let target = InstallTarget {
+            instance_dir: d.path().join("inst"),
+            game_dir: d.path().join("inst").join(".minecraft"),
+            game_version: "1.20.1".into(),
+            loader: LoaderKind::Fabric,
+        };
+        std::fs::create_dir_all(&target.game_dir).unwrap();
+        let root = blocked_cf("10", "100", "root-1.0.jar", b"root jar");
+        let dep = blocked_cf("20", "200", "dep-2.0.jar", b"dependency jar");
+        let http = HttpClient::new(hermes_net::HttpClientConfig::default()).unwrap();
+        let progress: Arc<dyn ProgressSink> = Arc::new(hermes_core::NullProgress);
+        let out = install_versions(http.clone(), 2, &[root.clone(), dep], ContentKind::Mod, &target, vec![downloads.clone()], progress.clone(), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(out.installed, vec!["mods/root-1.0.jar".to_owned()]);
+        assert_eq!(out.manual.len(), 1);
+        assert_eq!(out.manual[0].dest_rel.as_deref(), Some("mods/dep-2.0.jar"));
+        assert!(target.game_dir.join("mods/root-1.0.jar").is_file());
+        assert!(installed_curseforge_projects(&target.instance_dir).contains(&10));
+
+        // The picked project itself not downloaded yet: the error carries the file page.
+        std::fs::remove_file(downloads.join("root-1.0.jar")).unwrap();
+        let err = install_versions(http, 2, &[root], ContentKind::Mod, &target, vec![downloads], progress, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, InstallError::Platform(PlatformError::ManualDownload(_))), "{err:?}");
+    }
+
+    #[test]
+    fn lock_source_follows_the_platform() {
+        assert_eq!(
+            lock_source(Platform::CurseForge, "238222", "9205046"),
+            ContentSource::Curseforge { project_id: 238_222, file_id: 9_205_046 }
+        );
+        assert_eq!(
+            lock_source(Platform::Modrinth, "AANobbMI", "abc"),
+            ContentSource::Modrinth { project_id: "AANobbMI".into(), version_id: "abc".into() }
+        );
+    }
+
+    #[test]
+    fn installed_projects_include_curseforge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lock = ContentLock::default();
+        lock.upsert(LockEntry {
+            kind: ContentKind::Mod,
+            path: "mods/jei.jar".into(),
+            sha1: "x".into(),
+            sha512: "y".into(),
+            size: 1,
+            source: ContentSource::Curseforge { project_id: 238_222, file_id: 1 },
+            enabled: true,
+            env: None,
+        });
+        lock.save(dir.path()).unwrap();
+        assert!(installed_projects(dir.path()).contains("238222"));
+        assert!(installed_curseforge_projects(dir.path()).contains(&238_222));
+        assert!(installed_modrinth_projects(dir.path()).is_empty());
     }
 
     #[test]
