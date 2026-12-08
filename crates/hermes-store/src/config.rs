@@ -24,6 +24,66 @@ pub struct GlobalConfig {
     pub sandbox: SandboxDefaults,
     pub downloads: DownloadConfig,
     pub updates: UpdatesConfig,
+    pub library: LibraryConfig,
+}
+
+/// How the library groups its instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LibraryGroupBy {
+    /// The user's groups (collapsible, drag and drop between them).
+    #[default]
+    Group,
+    Loader,
+    GameVersion,
+    None,
+}
+
+/// Order of the instances inside each library section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LibrarySort {
+    Name,
+    #[default]
+    LastPlayed,
+    PlayTime,
+    /// Creation (or import) date.
+    Created,
+    GameVersion,
+}
+
+impl LibrarySort {
+    /// The natural direction of each sort: A→Z for names, newest/most first for the others.
+    pub fn default_descending(self) -> bool {
+        !matches!(self, Self::Name)
+    }
+}
+
+/// Library view preferences. Unknown values (a newer launcher) fall back to the defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryConfig {
+    #[serde(deserialize_with = "lenient")]
+    pub group_by: LibraryGroupBy,
+    #[serde(deserialize_with = "lenient")]
+    pub sort: LibrarySort,
+    pub descending: bool,
+}
+
+impl Default for LibraryConfig {
+    fn default() -> Self {
+        Self { group_by: LibraryGroupBy::default(), sort: LibrarySort::default(), descending: true }
+    }
+}
+
+/// Deserializes a value, using its default when it is not understood.
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let v = toml::Value::deserialize(d)?;
+    Ok(T::deserialize(v).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +149,7 @@ impl Default for GlobalConfig {
             sandbox: SandboxDefaults::default(),
             downloads: DownloadConfig::default(),
             updates: UpdatesConfig::default(),
+            library: LibraryConfig::default(),
         }
     }
 }
@@ -188,6 +249,34 @@ fn is_hex_color(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_prefs_roundtrip_and_tolerate_unknown_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::at(dir.path());
+        let cfg = GlobalConfig {
+            library: LibraryConfig { group_by: LibraryGroupBy::Loader, sort: LibrarySort::Name, descending: false },
+            ..GlobalConfig::default()
+        };
+        cfg.save(&dirs).unwrap();
+        assert_eq!(GlobalConfig::load(&dirs).unwrap().value.library, cfg.library);
+
+        let path = GlobalConfig::path(&dirs);
+        std::fs::write(
+            &path,
+            "[library]
+group_by = \"color\"
+sort = \"game-version\"
+descending = true
+",
+        )
+        .unwrap();
+        let lib = GlobalConfig::load(&dirs).unwrap().value.library;
+        assert_eq!(lib.group_by, LibraryGroupBy::Group, "unknown value: default");
+        assert_eq!(lib.sort, LibrarySort::GameVersion);
+        assert!(LibrarySort::LastPlayed.default_descending());
+        assert!(!LibrarySort::Name.default_descending());
+    }
 
     #[test]
     fn default_roundtrip() {

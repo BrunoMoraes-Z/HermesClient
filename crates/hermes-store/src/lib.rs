@@ -8,15 +8,19 @@
 //! - [`secrets`]: [`SecretStore`] (OS keyring, encrypted vault, in-memory);
 //! - [`cas`]: SHA-256 content-addressed store with reflink/hardlink/copy materialization;
 //! - [`migrate`]: versioned TOML migrations (`schema_version`);
-//! - [`config`]: [`GlobalConfig`] (`config.toml`).
+//! - [`config`]: [`GlobalConfig`] (`config.toml`);
+//! - [`location`]: where the data lives (next to the executable by default), the `hermes.toml`
+//!   bootstrap file and moving the data to another location.
 
 pub mod cas;
 pub mod config;
+pub mod location;
 pub mod migrate;
 pub mod secrets;
 
 pub use cas::{Cas, CasError, MaterializeMethod};
-pub use config::{GlobalConfig, UpdatesConfig};
+pub use config::{GlobalConfig, LibraryConfig, LibraryGroupBy, LibrarySort, UpdatesConfig};
+pub use location::{Bootstrap, Location, Resolved};
 pub use migrate::{Migrated, MigrationError, MigrationFn};
 pub use secrets::{KeyringStore, MemorySecretStore, SecretError, SecretStore, VaultStore};
 
@@ -68,23 +72,25 @@ fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
 /// Hermes directory layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataDirs {
-    /// Heavy data (instances, libraries, assets, java). Windows: `%LOCALAPPDATA%\HermesClient`.
+    /// Heavy data (instances, libraries, assets, java). Default: `<exe dir>/data`.
     pub root: PathBuf,
-    /// Lightweight configuration. Windows: `%APPDATA%\HermesClient`.
+    /// Lightweight configuration. Default: `<exe dir>/config`.
     pub config: PathBuf,
+    /// Default: `<exe dir>/cache`.
     pub cache: PathBuf,
 }
 
 impl DataDirs {
-    /// Resolves the OS default directories. If `portable.txt` exists next to the executable,
-    /// everything is relative to it (portable mode).
+    /// Folders of this process: `HERMES_DATA_DIR`, the `hermes.toml` bootstrap file, next to the
+    /// executable, or the OS folders (see [`location::resolve`], which also reports fallbacks and
+    /// migration offers).
     pub fn discover() -> Result<Self> {
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-            && dir.join("portable.txt").is_file()
-        {
-            return Ok(Self::at(dir.join("data")));
-        }
+        location::resolve(&location::Environment::current()).map(|r| r.dirs)
+    }
+
+    /// OS folders (`directories` crate). Windows: `%LOCALAPPDATA%\HermesClient\data`,
+    /// `%APPDATA%\HermesClient\config`, `%LOCALAPPDATA%\HermesClient\cache`.
+    pub fn system() -> Result<Self> {
         let pd = directories::ProjectDirs::from("", "", "HermesClient").ok_or(StoreError::NoHomeDir)?;
         Ok(Self {
             root: pd.data_local_dir().to_owned(),
@@ -93,7 +99,13 @@ impl DataDirs {
         })
     }
 
-    /// Everything under a single root (tests, portable mode).
+    /// `<base>/data`, `<base>/config` and `<base>/cache` (next to the executable, custom location).
+    pub fn beside(base: impl AsRef<Path>) -> Self {
+        let base = base.as_ref();
+        Self { root: base.join("data"), config: base.join("config"), cache: base.join("cache") }
+    }
+
+    /// Everything under a single root (`HERMES_DATA_DIR`, tests, legacy portable copies).
     pub fn at(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         Self { config: root.join("config"), cache: root.join("cache"), root }
@@ -254,5 +266,10 @@ mod locale_tests {
         "store-secret-internal",
         "store-cas-integrity",
         "store-cas-missing",
+        "store-move-same-location",
+        "store-move-nested",
+        "store-move-not-empty",
+        "store-move-not-writable",
+        "store-move-cancelled",
     ];
 }
