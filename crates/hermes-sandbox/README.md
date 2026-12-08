@@ -75,6 +75,14 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
   (an abandoned mutex is taken over). The game needs no lease of its own: it lives in the
   launcher's kill-on-close Job Object. If the lock cannot be taken on release, the mapping is
   left in place (the safe side) for the next `cleanup_stale`/`acquire`.
+- **DOS device link query.** `GetVolumeInformationW("Z:\")` on such a drive needs to query
+  the `\??\Z:` symbolic link object, which its default DACL denies to AppContainers; inside the
+  container it failed with `ERROR_DIR_NOT_ROOT` ("The directory is not a subdirectory of the root
+  directory"), which broke every `java.io.File.createTempFile` on the drive on JDK 21.0.2+ (JNA
+  native extraction). `spawn` grants the container SID `SYMBOLIC_LINK_QUERY` on the link of every
+  drive in `SpawnOptions::drives()` (`windows::vdrive::allow_query`, idempotent, not fatal, gone
+  with the mapping; it only reveals the drive's target path). Test:
+  `appcontainer_gets_volume_information_of_the_drive`.
 - `SpawnOptions::virtual_drive`: grants are translated back to **host** paths (the ACL ledger
   stays valid after the drive is gone), and the container SID gets `GrantAccess::ListOnly`
   (read+execute on *this folder only*, never inherited) on the root and every folder between it

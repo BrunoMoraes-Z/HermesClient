@@ -161,7 +161,7 @@ fn sid_eq(a: PSID, b: PSID) -> bool {
 
 /// Does the DACL grant `wanted` to one of `sids`, on the object itself and
 /// (for directories) inheritably to children?
-fn dacl_covers(dacl: *const ACL, sids: &[PSID], wanted: u32, is_dir: bool) -> bool {
+pub(crate) fn dacl_covers(dacl: *const ACL, sids: &[PSID], wanted: u32, is_dir: bool) -> bool {
     let matches = |sid: PSID| sids.iter().any(|s| sid_eq(*s, sid));
     let effective = for_each_ace(dacl, |ty, flags, mask, sid| {
         u32::from(ty) == ACCESS_ALLOWED_ACE_TYPE

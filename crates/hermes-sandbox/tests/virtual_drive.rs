@@ -207,6 +207,39 @@ async fn appcontainer_lists_drive_root_but_not_siblings() {
     hermes_sandbox::revoke_ledger(&ledger).unwrap();
 }
 
+/// `GetVolumeInformationW` on the drive root works inside the AppContainer (it needs to query
+/// the DOS device link, which spawning allows). Without it, JDK 21.0.2+'s
+/// `File.createTempFile` fails there with `ERROR_DIR_NOT_ROOT` (JNA/SDL native extraction).
+#[tokio::test]
+async fn appcontainer_gets_volume_information_of_the_drive() {
+    let root = tempfile::tempdir().unwrap();
+    let inst = root.path().join("instances").join("vd-vol-1");
+    let game = inst.join(".minecraft");
+    let home = inst.join("home");
+    for d in [&game, &home] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let g = VirtualDrive::acquire(root.path()).unwrap();
+    let l = g.letter().unwrap();
+    let plan = LaunchPlan {
+        instance: InstanceId::parse("hermes-test-vdrive-vol").unwrap(),
+        java: PathBuf::from(system_root()).join("System32").join("cmd.exe"),
+        jvm_args: vec![],
+        main_class: "/c".into(),
+        // `vol` prints the label/serial from GetVolumeInformationW, or an error.
+        game_args: vec![Arg::Plain(format!(r"vol {l}: && echo VOL-OK"))],
+        cwd: g.map(&game),
+        env: env_for(&g.map(&home)),
+        fs: FsGrants { read_only: vec![], read_write: vec![g.map(&game), g.map(&home)] },
+        network: NetworkIntent::default(),
+        log_format: LogFormat::PlainText,
+    };
+    let opts = SpawnOptions { grant_java_home: false, virtual_drive: g.mapping().cloned(), ..SpawnOptions::default() };
+    let (code, out, err) = run(&plan, &opts).await;
+    eprintln!("code {code}\n{out}\n{err}");
+    assert!(out.contains("VOL-OK"), "vol {l}: failed inside the AppContainer: {out}{err}");
+}
+
 fn strip(p: PathBuf) -> PathBuf {
     PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"))
 }

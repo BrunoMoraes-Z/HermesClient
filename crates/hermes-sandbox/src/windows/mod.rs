@@ -336,6 +336,15 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
             ledger.merge(&report.acl_grants);
             ledger.save(ledger_path)?;
         }
+        // Let the container resolve its drives (`GetVolumeInformationW`, hence JDK 21.0.2+'s
+        // `File.createTempFile`); see `vdrive::allow_query`. Not fatal: only temp-file
+        // creation through `java.io.File` depends on it.
+        for d in opts.drives() {
+            match vdrive::allow_query(d.letter, sid.0) {
+                Ok(changed) => tracing::debug!(letter = %d.letter, changed, "drive link queryable by the AppContainer"),
+                Err(e) => tracing::warn!(letter = %d.letter, error = %e, "could not let the AppContainer query the drive link"),
+            }
+        }
 
         let mut wanted_caps = Vec::new();
         match policy.network {

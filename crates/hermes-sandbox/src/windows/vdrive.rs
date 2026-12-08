@@ -24,14 +24,36 @@
 //! mutex, left by a crashed holder, is simply taken over). The game process
 //! itself needs no lease: it is in a kill-on-close Job Object owned by the
 //! launcher, so it never outlives the launcher's lease.
+//!
+//! ## Letting the AppContainer resolve the drive ([`allow_query`])
+//!
+//! `GetVolumeInformationW("Z:\\")` on a drive defined this way only succeeds
+//! when the caller may query the DOS device symbolic link (`QueryDosDeviceW`),
+//! which the link's default DACL denies to AppContainers: inside the sandbox it
+//! failed with `ERROR_DIR_NOT_ROOT` ("The directory is not a subdirectory of the
+//! root directory"). Since JDK 21.0.2/22, `java.io.File.createTempFile` calls it
+//! for the target folder's root (`WinNTFileSystem.getNameMax`), so every
+//! `File.createTempFile` on the drive failed, e.g. JNA's native extraction
+//! (SDL, hidapi). Spawning grants the container SID `SYMBOLIC_LINK_QUERY` on the
+//! link object; it reveals only the drive's target path.
 
 use std::os::windows::io::OwnedHandle;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE, LUID, WAIT_ABANDONED, WAIT_OBJECT_0};
-use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE, LUID, NTSTATUS, UNICODE_STRING, WAIT_ABANDONED, WAIT_OBJECT_0,
+};
+use windows::Win32::Security::Authorization::{
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, NO_MULTIPLE_TRUSTEE, SE_KERNEL_OBJECT, SetEntriesInAclW,
+    SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+};
+use windows::Win32::Security::{
+    ACL, DACL_SECURITY_INFORMATION, GetTokenInformation, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY,
+    TOKEN_STATISTICS, TokenStatistics,
+};
+use windows::core::PWSTR;
 use windows::Win32::Storage::FileSystem::{
     DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DefineDosDeviceW,
     GetLogicalDrives, QueryDosDeviceW,
@@ -42,7 +64,7 @@ use windows::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
-use super::util::{os_err, owned, pcwstr, raw, wide};
+use super::util::{LocalMem, os_err, owned, pcwstr, raw, wide};
 use crate::SandboxError;
 use crate::cmdline::fnv1a64;
 use crate::vdrive::{CANDIDATE_LETTERS, DriveMapping, nt_target_for};
@@ -201,6 +223,94 @@ fn is_persistent_network_drive(letter: char) -> bool {
     } else {
         false
     }
+}
+
+/// `SYMBOLIC_LINK_QUERY` (winnt.h).
+const SYMBOLIC_LINK_QUERY: u32 = 0x0001;
+const READ_CONTROL: u32 = 0x0002_0000;
+const WRITE_DAC: u32 = 0x0004_0000;
+const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
+
+/// `OBJECT_ATTRIBUTES` (ntdef.h), declared here to avoid pulling in the WDK bindings for one call.
+#[repr(C)]
+struct ObjectAttributes {
+    length: u32,
+    root_directory: HANDLE,
+    object_name: *const UNICODE_STRING,
+    attributes: u32,
+    security_descriptor: *const core::ffi::c_void,
+    security_quality_of_service: *const core::ffi::c_void,
+}
+
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NtOpenSymbolicLinkObject(link: *mut HANDLE, desired_access: u32, attributes: *const ObjectAttributes) -> NTSTATUS;
+}
+
+/// Opens the DOS device link `\??\X:` of this logon session.
+fn open_link(letter: char, access: u32) -> Result<std::os::windows::io::OwnedHandle, SandboxError> {
+    let mut name: Vec<u16> = format!(r"\??\{}:", letter.to_ascii_uppercase()).encode_utf16().collect();
+    let bytes = u16::try_from(name.len() * 2).map_err(|_| SandboxError::InvalidPlan("device name too long".into()))?;
+    let us = UNICODE_STRING { Length: bytes, MaximumLength: bytes, Buffer: PWSTR(name.as_mut_ptr()) };
+    let oa = ObjectAttributes {
+        length: std::mem::size_of::<ObjectAttributes>() as u32,
+        root_directory: HANDLE::default(),
+        object_name: &us,
+        attributes: OBJ_CASE_INSENSITIVE,
+        security_descriptor: std::ptr::null(),
+        security_quality_of_service: std::ptr::null(),
+    };
+    let mut h = HANDLE::default();
+    // SAFETY: `oa` and the name it points to outlive the call; out pointer.
+    let st = unsafe { NtOpenSymbolicLinkObject(&mut h, access, &oa) };
+    if st.is_err() {
+        return Err(SandboxError::Os { op: "NtOpenSymbolicLinkObject", code: st.0 as u32, message: format!("{letter}:") });
+    }
+    // SAFETY: fresh handle.
+    Ok(unsafe { owned(h) })
+}
+
+fn win32(op: &'static str, e: windows::Win32::Foundation::WIN32_ERROR) -> Result<(), SandboxError> {
+    if e == ERROR_SUCCESS { Ok(()) } else { Err(os_err(op, windows::core::Error::from(e.to_hresult()))) }
+}
+
+/// Grants `sid` `SYMBOLIC_LINK_QUERY` on the DOS device link of `letter` (see the module docs),
+/// so the AppContainer can resolve the drive (`GetVolumeInformationW`). Idempotent; returns
+/// whether the DACL was changed. The grant disappears with the mapping.
+pub fn allow_query(letter: char, sid: PSID) -> Result<bool, SandboxError> {
+    let link = open_link(letter, READ_CONTROL | WRITE_DAC)?;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: valid handle; `sd` freed by LocalMem, `dacl` points into it.
+    let r = unsafe {
+        GetSecurityInfo(raw(&link), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut dacl), None, Some(&mut sd))
+    };
+    let _sd = LocalMem(sd.0);
+    win32("GetSecurityInfo(DOS device link)", r)?;
+    if dacl.is_null() || super::acl::dacl_covers(dacl, &[sid], SYMBOLIC_LINK_QUERY, false) {
+        return Ok(false);
+    }
+    let ea = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: SYMBOLIC_LINK_QUERY,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: NO_INHERITANCE,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: std::ptr::null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_UNKNOWN,
+            ptstrName: PWSTR(sid.0.cast()),
+        },
+    };
+    let mut new_acl: *mut ACL = std::ptr::null_mut();
+    // SAFETY: `dacl` is valid while `_sd` lives; `new_acl` freed by LocalMem.
+    let r = unsafe { SetEntriesInAclW(Some(&[ea]), Some(dacl), &mut new_acl) };
+    let _new = LocalMem(new_acl.cast());
+    win32("SetEntriesInAclW(DOS device link)", r)?;
+    // SAFETY: valid handle opened with WRITE_DAC; valid ACL.
+    let r = unsafe { SetSecurityInfo(raw(&link), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new_acl), None) };
+    win32("SetSecurityInfo(DOS device link)", r)?;
+    Ok(true)
 }
 
 fn letter_in_use(letter: char, logical: u32) -> bool {
