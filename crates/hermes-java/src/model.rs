@@ -155,10 +155,19 @@ pub struct JavaInstall {
     pub arch: Arch,
     #[serde(default)]
     pub vm: VmKind,
+    /// Where this installation was found (the most specific source when several found it).
     pub source: JavaSource,
+    /// Other sources that found the same installation (merged by [`crate::dedupe_installs`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_sources: Vec<JavaSource>,
 }
 
 impl JavaInstall {
+    /// Every source that found this installation, `source` first.
+    pub fn sources(&self) -> impl Iterator<Item = JavaSource> + '_ {
+        std::iter::once(self.source).chain(self.other_sources.iter().copied())
+    }
+
     /// Binary used for validation (`java.exe`, whose output can be captured).
     pub fn probe_binary(&self) -> PathBuf {
         probe_binary_for(&self.path)

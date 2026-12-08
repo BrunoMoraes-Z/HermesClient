@@ -237,6 +237,7 @@ fn install(major: u32, version: &str, vendor: &str, arch: Arch, source: JavaSour
         arch,
         vm: VmKind::HotSpot,
         source,
+        other_sources: Vec::new(),
     }
 }
 

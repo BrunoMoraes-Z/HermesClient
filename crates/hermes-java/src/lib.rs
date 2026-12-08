@@ -38,7 +38,7 @@ pub use args::{
     gc_flags_for, memory_flags, recommend_memory, system_ram_mb, validate_memory,
 };
 pub use cache::{CacheEntry, DetectCache, Fingerprint};
-pub use discover::{Candidate, DiscoverOptions, detect_installs, discover_candidates, parse_java_home_v};
+pub use discover::{Candidate, DiscoverOptions, dedupe_installs, detect_installs, discover_candidates, parse_java_home_v};
 pub use extract::{ExtractLimits, ExtractStats, extract_tar_gz, extract_zip, safe_relative_path};
 pub use flags::{
     ConflictKind, FlagConflict, FlagProblem, InvalidFlag, RemovalReason, RemovedArg, SanitizeReport, find_conflicts,

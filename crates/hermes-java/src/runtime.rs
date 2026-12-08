@@ -526,8 +526,11 @@ impl RuntimeInstaller {
         let done_items = AtomicU32::new(0);
         let done_bytes = AtomicU64::new(0);
         progress.items(0, total_items);
-        let results: Vec<Result<()>> = futures::stream::iter(plan.files.iter())
-            .map(|f| {
+        // Indices, not `plan.files.iter()`: a closure taking `&RuntimeFile` makes callers'
+        // futures fail `tokio::spawn` ("`FnOnce` is not general enough").
+        let results: Vec<Result<()>> = futures::stream::iter(0..plan.files.len())
+            .map(|i| {
+                let f = &plan.files[i];
                 let spec = DownloadSpec {
                     url: f.url.clone(),
                     dest: staging.join(&f.rel),

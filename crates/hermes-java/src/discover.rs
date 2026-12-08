@@ -385,12 +385,67 @@ pub async fn detect_installs(opts: &DiscoverOptions, cache_path: &Path) -> Vec<J
         }
     }
 
-    let mut installs: Vec<JavaInstall> = resolved
+    let installs: Vec<JavaInstall> = resolved
         .into_iter()
         .filter_map(|(cand, outcome)| outcome.ok().map(|p| p.into_install(&cand.probe_bin, cand.source)))
         .collect();
-    installs.sort_by(|a, b| b.major.cmp(&a.major).then(a.source.cmp(&b.source)).then(a.path.cmp(&b.path)));
-    installs
+    dedupe_installs(installs)
+}
+
+/// Identity of an installation: the `java.home` the JVM reported (canonical; case-insensitive on
+/// Windows), its exact version and architecture. Different binaries of one JVM (`bin/java` and
+/// `jre/bin/java` of a JDK 8, the Oracle `javapath` copies on `PATH`, a symlink in `/usr/bin`)
+/// report the same home.
+fn identity(j: &JavaInstall) -> (String, String, crate::Arch) {
+    let home = canonical(&j.home);
+    let mut key = home.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+    while key.len() > 1 && key.ends_with('/') {
+        key.pop();
+    }
+    if cfg!(windows) {
+        key = key.to_lowercase();
+    }
+    (key, j.version.clone(), j.arch)
+}
+
+/// How informative an entry is (lower is better): a launch binary inside the reported home (not
+/// a stub or a copy elsewhere), then a GUI launcher (`javaw`) next to it, then the source order
+/// (managed, registry, `JAVA_HOME`, common, user, `PATH`).
+fn rank(j: &JavaInstall) -> (bool, bool, JavaSource, usize) {
+    let home = canonical(&j.home);
+    let inside = canonical(&j.path).starts_with(&home);
+    let javaw = j.path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("javaw"));
+    (!inside, !(javaw || !cfg!(windows)), j.source, j.path.as_os_str().len())
+}
+
+/// Merges installations found more than once (same home, version and architecture): the most
+/// informative entry is kept and the other sources are recorded in
+/// [`JavaInstall::other_sources`]. The result is sorted by major (newest first), then source.
+pub fn dedupe_installs(installs: Vec<JavaInstall>) -> Vec<JavaInstall> {
+    let mut groups: Vec<((String, String, crate::Arch), Vec<JavaInstall>)> = Vec::new();
+    for j in installs {
+        let id = identity(&j);
+        match groups.iter_mut().find(|(k, _)| *k == id) {
+            Some((_, v)) => v.push(j),
+            None => groups.push((id, vec![j])),
+        }
+    }
+    let mut out: Vec<JavaInstall> = groups
+        .into_iter()
+        .map(|(_, mut v)| {
+            v.sort_by_key(rank);
+            let mut best = v.remove(0);
+            let mut others: Vec<JavaSource> =
+                v.iter().flat_map(|j| j.sources().collect::<Vec<_>>()).chain(best.other_sources.drain(..)).collect();
+            others.sort();
+            others.dedup();
+            others.retain(|s| *s != best.source);
+            best.other_sources = others;
+            best
+        })
+        .collect();
+    out.sort_by(|a, b| b.major.cmp(&a.major).then(a.source.cmp(&b.source)).then(a.path.cmp(&b.path)));
+    out
 }
 
 #[cfg(test)]
@@ -429,6 +484,68 @@ mod tests {
         let c = discover_candidates(&opts);
         let sources: Vec<_> = c.iter().map(|c| c.source).collect();
         assert_eq!(sources, vec![JavaSource::Managed, JavaSource::JavaHome, JavaSource::Common], "{c:?}");
+    }
+
+    fn install(home: &Path, bin: &Path, version: &str, source: JavaSource) -> JavaInstall {
+        JavaInstall {
+            path: bin.to_owned(),
+            home: home.to_owned(),
+            major: crate::parse_major(version).unwrap(),
+            version: version.into(),
+            vendor: "Vendor".into(),
+            arch: crate::Arch::X64,
+            vm: crate::VmKind::HotSpot,
+            source,
+            other_sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn merges_the_same_jvm_found_by_several_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let jdk = tmp.path().join("jdk8");
+        let jre = jdk.join("jre");
+        let jdk_bin = fake_java(&jdk);
+        let jre_bin = fake_java(&jre);
+        // A copy of java.exe outside the home (Oracle `javapath`-style stub on PATH).
+        let stub_dir = tmp.path().join("javapath");
+        let stub = fake_java(&stub_dir);
+        let other = tmp.path().join("jdk21");
+        let other_bin = fake_java(&other);
+        let installs = vec![
+            install(&jre, &stub, "1.8.0_431", JavaSource::Path),
+            install(&jre, &jdk_bin, "1.8.0_431", JavaSource::JavaHome),
+            install(&jre, &jre_bin, "1.8.0_431", JavaSource::Registry),
+            install(&other, &other_bin, "21.0.5", JavaSource::Common),
+            // Same home but another version (upgraded in place): a different installation.
+            install(&other, &other_bin, "21.0.4", JavaSource::User),
+        ];
+        let out = dedupe_installs(installs);
+        assert_eq!(out.len(), 3, "{out:#?}");
+        let j8 = out.iter().find(|j| j.major == 8).unwrap();
+        // The binary inside the reported home wins; Registry outranks JAVA_HOME among those.
+        assert_eq!(j8.path, jre_bin);
+        assert_eq!(j8.source, JavaSource::Registry);
+        assert_eq!(j8.other_sources, vec![JavaSource::JavaHome, JavaSource::Path]);
+        assert_eq!(j8.sources().count(), 3);
+        assert_eq!(out[0].major, 21);
+        // Idempotent.
+        assert_eq!(dedupe_installs(out.clone()), out);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn home_comparison_ignores_case_and_trailing_separators_on_windows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("Jdk17");
+        let bin = fake_java(&home);
+        let upper = PathBuf::from(home.to_string_lossy().to_uppercase() + "\\");
+        let out = dedupe_installs(vec![
+            install(&home, &bin, "17.0.2", JavaSource::Common),
+            install(&upper, &bin, "17.0.2", JavaSource::Path),
+        ]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].other_sources, vec![JavaSource::Path]);
     }
 
     #[test]

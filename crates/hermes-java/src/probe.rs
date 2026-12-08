@@ -56,6 +56,7 @@ impl ProbeResult {
             version: self.version,
             vendor: self.vendor,
             source,
+            other_sources: Vec::new(),
         }
     }
 }
