@@ -78,6 +78,31 @@ pub async fn ping_address(address: String) -> PingState {
     }
 }
 
+/// Maximum MOTD lines shown on a server row (the game shows two).
+pub const MOTD_MAX_LINES: usize = 2;
+
+/// Display lines of a MOTD: leftover `§` formatting codes removed, each line trimmed (servers pad
+/// lines with spaces to center them in the game's list), runs of inner whitespace collapsed, blank
+/// lines dropped, at most [`MOTD_MAX_LINES`] lines.
+pub fn motd_lines(motd: &str) -> Vec<String> {
+    motd.lines()
+        .map(|line| {
+            let mut plain = String::with_capacity(line.len());
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                if c == '§' {
+                    chars.next();
+                } else if !c.is_control() {
+                    plain.push(c);
+                }
+            }
+            plain.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .filter(|l| !l.is_empty())
+        .take(MOTD_MAX_LINES)
+        .collect()
+}
+
 /// Validates a server address as typed (`host[:port]`).
 pub fn validate_address(raw: &str) -> Result<(), hermes_core::Message> {
     use hermes_core::Localize as _;
@@ -118,6 +143,15 @@ pub fn mock() -> Vec<(ServerVm, PingState)> {
     vec![
         (s("Hypixel", "mc.hypixel.net"), on((42_318, 200_000), 38, "Hypixel Network [1.8-1.21]")),
         (s("Cobble Brasil", "play.cobblebr.com.br"), on((412, 500), 12, "Season 4 has started! Cobblemon 1.6")),
+        // Two-line MOTD padded with spaces for centering and leftover `§` codes, like real servers.
+        (
+            s("Aurora Network", "play.auroranetwork.example"),
+            on(
+                (0, 20),
+                11,
+                "§6§l              AURORA NETWORK §r§7[1.20-1.21]\n§c§l          UNDER MAINTENANCE   §8-   §7back soon",
+            ),
+        ),
         (s("Lucas's server", "192.168.0.24:25565"), on((3, 10), 2, "A Minecraft Server")),
         (s("Old SMP", "smp.example.net"), PingState::Offline),
     ]
@@ -126,6 +160,17 @@ pub fn mock() -> Vec<(ServerVm, PingState)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motd_lines_trim_centering_and_codes() {
+        let raw = "§6§l     AURORA  NETWORK §r§7[1.20]\n\n§c   UNDER MAINTENANCE  \nthird line";
+        assert_eq!(motd_lines(raw), vec!["AURORA NETWORK [1.20]", "UNDER MAINTENANCE"]);
+        assert_eq!(motd_lines("A Minecraft Server"), vec!["A Minecraft Server"]);
+        assert!(motd_lines("   \n §r ").is_empty());
+        assert!(motd_lines("").is_empty());
+        // A trailing `§` with no code is dropped without panicking.
+        assert_eq!(motd_lines("Hi§"), vec!["Hi"]);
+    }
 
     #[test]
     fn roundtrip_servers_dat() {

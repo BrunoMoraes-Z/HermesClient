@@ -21,8 +21,11 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 | `HERMES_START_ROUTE=<route>` | Opens a route at startup: `library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`, `instance/<id>/settings/<general\|java\|sandbox>`, `instance/<id>/content/jarmods` |
 | `HERMES_START_TASKS=1` | Opens the tasks popover at startup (screenshots) |
 | `HERMES_START_DISCOVER=<technic\|ftb>[/<slug\|id>]` | Discover opens on that source (modpacks) and, with a slug/id, on that pack's details (screenshots) |
+| `HERMES_LANGUAGE=<en-US\|pt-BR>` | Mock mode: UI language (screenshots; otherwise the OS locale is followed) |
 | `HERMES_MOCK_JARMODS=mismatch` | Mock mode: the 1.2.5 instance's ModLoader is a 1.2.4 build (version mismatch warning, screenshots) |
+| `HERMES_SKIN_VIEW=<yaw°>[,<pitch°>]` | Opens the 3D skin preview at that angle (screenshots; 0 = front, 180 = back) |
 | `HERMES_MOCK_LOGIN=not-approved` | Mock mode: the Microsoft login modal shows the "client ID not approved by Mojang" error (screenshots) |
+| `HERMES_MOCK_LOGS=long` | Mock mode: the running session's log is 40× longer (console scrolling, follow/jump to latest, screenshots) |
 | `HERMES_MOCK_MANUAL=job` | Mock mode: adds a content install that failed on a file its author only allows to download manually (tasks panel / toast action buttons, screenshots) |
 | `HERMES_DOWNLOADS_DIR=<dir>` | Folder watched for manual downloads instead of the user's Downloads folder (end-to-end checks, screenshots) |
 
@@ -83,6 +86,7 @@ emit `gpui::` paths — this is the alias GPUI Kit documents.
 | `ui::missing_files` | Content tab "Missing files" section ("Open download page", "Locate file…" with hash check, "Check Downloads again", "Open all pages", remove), files dropped onto the window (instance page: pending files first, then content; elsewhere modpacks open the import), `ErrorAction` buttons of failed jobs in the tasks panel |
 | `ui::{discover, new_instance, icon_picker, accounts, settings_pages::*}` | Routed screens (entry points `render(app, window, cx)`) |
 | `ui::settings_view` | Settings: Appearance (6 themes live, accent, language, follow system, density, reduce motion) |
+| `ui::{skin_view, skin_store, skin_art}` | 3D skin preview (`hermes-skin-render` frame per animation tick, drag/inertia/double-click reset, idle arm bob + cape sway, reduce motion), static 3D library thumbnails, heads (rail, account rows), cape thumbnails; shared texture store (`hermes_auth::TextureCache`, `<cache>/textures`); procedural default/test skins and capes (mock mode) |
 | `ui::widgets` | Buttons, chips, tags, keycaps, art, progress bar, "under construction" placeholder |
 
 ## Internationalization

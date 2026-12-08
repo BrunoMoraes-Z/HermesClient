@@ -54,7 +54,11 @@ pub fn run() -> anyhow::Result<()> {
         // Mock mode keeps settings in memory (screenshots never touch the user's config).
         let settings_dirs = (!services.mock).then(|| services.dirs.clone());
         cx.set_global(services);
-        let settings = AppSettings::load(fonts, settings_dirs);
+        let mut settings = AppSettings::load(fonts, settings_dirs);
+        // Mock mode only: `HERMES_LANGUAGE=pt-BR` picks the UI language (screenshots).
+        if mock && let Ok(tag) = std::env::var("HERMES_LANGUAGE") {
+            settings.config.language = Some(hermes_core::Locale::negotiate(&tag));
+        }
         let locale = settings.language().resolve();
         cx.set_global(settings);
         cx.set_global(I18n::new(locale));

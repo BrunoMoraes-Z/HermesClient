@@ -109,14 +109,22 @@ impl HermesApp {
             InstanceTab::Settings => self.render_instance_settings(&inst, window, cx),
             InstanceTab::Worlds => self.render_worlds_tab(&inst, window, cx),
         };
+        // The Logs console fills the page and scrolls by itself (the page does not scroll).
+        let fill = tab == InstanceTab::Logs;
         div()
             .flex()
             .flex_col()
+            .when(fill, |d| d.size_full())
             .child(self.render_instance_header(&inst, cx))
-            .child(div().flex().gap(px(28.)).px(px(28.)).border_b_1().border_color(c.border).children(tabs))
-            .child(body)
-            // Room for the floating batch bar.
-            .child(div().h(px(80.)))
+            .child(div().flex().flex_none().gap(px(28.)).px(px(28.)).border_b_1().border_color(c.border).children(tabs))
+            .map(|d| {
+                if fill {
+                    d.child(div().flex().flex_col().flex_1().min_h_0().child(body))
+                } else {
+                    // Room for the floating batch bar.
+                    d.child(body).child(div().h(px(80.)))
+                }
+            })
             .into_any_element()
     }
 
@@ -289,11 +297,12 @@ impl HermesApp {
                 }),
             ))
             .child(
+                // Split button: GPUI does not clip children to the parent's rounded corners, so each
+                // half rounds its own outer side (radius 8, design system: buttons).
                 div()
                     .flex()
                     .flex_none()
-                    .rounded(px(8.))
-                    .overflow_hidden()
+                    .items_center()
                     .child(
                         div()
                             .id("instance-play")
@@ -302,6 +311,7 @@ impl HermesApp {
                             .gap(px(8.))
                             .h(px(38.))
                             .px(px(18.))
+                            .rounded_l(px(8.))
                             .cursor_pointer()
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -341,17 +351,25 @@ impl HermesApp {
                             .justify_center()
                             .w(px(34.))
                             .h(px(38.))
-                            .ml(px(1.))
+                            .rounded_r(px(8.))
+                            // Subtle divider between the halves, drawn in the label color.
+                            .border_l_1()
+                            .border_color(if busy && !running { c.border_strong } else { c.accent_fg.opacity(0.28) })
                             .cursor_pointer()
-                            .bg(if running {
-                                c.danger
-                            } else if busy {
-                                c.surface3
-                            } else {
-                                c.accent
+                            .map(|d| {
+                                if running {
+                                    d.bg(c.danger)
+                                } else if busy {
+                                    d.bg(c.surface3).hover(move |s| s.bg(c.border_strong))
+                                } else {
+                                    d.bg(c.accent).hover(move |s| s.bg(c.accent_hover))
+                                }
                             })
-                            .hover(move |s| s.bg(c.accent_hover))
-                            .child(icon(IconName::ChevronDown, 15., c.accent_fg))
+                            .child(icon(
+                                IconName::ChevronDown,
+                                15.,
+                                if busy && !running { c.muted } else { c.accent_fg },
+                            ))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -376,9 +394,8 @@ impl HermesApp {
         let mut entries = Vec::new();
         let i1 = id.to_owned();
         entries.push(
-            MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |_, _, cx| {
-                let opts = LaunchOptions { offline: true, ..Default::default() };
-                AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&i1, opts, cx));
+            MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |this, w, cx| {
+                this.play_offline(&i1, w, cx)
             })
             .disabled(busy),
         );

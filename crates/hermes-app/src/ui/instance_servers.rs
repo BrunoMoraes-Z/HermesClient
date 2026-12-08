@@ -27,7 +27,9 @@ use crate::ui::instance::running_lock_banner;
 use crate::ui::instance_settings::SettingsSubPage;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button};
 
-const ROW_HEIGHT: f32 = 60.;
+/// Fixed row height (level list, design system §1.5); every cell is vertically centered.
+const ROW_HEIGHT: f32 = 64.;
+const ICON_SIZE: f32 = 40.;
 
 /// Editor of the selected (or new) server.
 pub struct ServerEditor {
@@ -332,11 +334,12 @@ impl HermesApp {
                     .rounded(px(10.))
                     .bg(c.success_soft)
                     .child(icon(IconName::ShieldCheck, 15., c.success))
-                    .child(div().flex_1().text_size(px(12.)).child(policy_text))
+                    .child(div().flex_1().min_w_0().text_size(px(12.)).child(policy_text))
                     .child(
                         div()
                             .id("servers-policy-change")
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap(px(6.))
                             .px(px(8.))
@@ -383,10 +386,10 @@ impl HermesApp {
             Some(PingState::Online { players, latency_ms, motd, favicon, .. }) => (
                 Some(format!("{}/{}", i18n.number(players.0 as f64, 0), i18n.number(players.1 as f64, 0))),
                 latency_ms.map(|ms| format!("{ms} ms")),
-                motd.clone(),
+                svc::motd_lines(motd),
                 favicon.clone(),
             ),
-            _ => (None, None, String::new(), None),
+            _ => (None, None, Vec::new(), None),
         };
         let offline = matches!(ping, Some(PingState::Offline));
         let pending = matches!(ping, Some(PingState::Pending) | None);
@@ -436,13 +439,16 @@ impl HermesApp {
                     })
                 },
             ))
-            .child(server_icon(icon_src.as_ref(), 36., cx))
+            .child(server_icon(icon_src.as_ref(), ICON_SIZE, cx))
+            // Identity: name (+ auto-join pill) over the address, centered as a block.
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .justify_center()
                     .flex_1()
                     .min_w_0()
+                    .max_w(px(260.))
                     .gap(px(2.))
                     .child(
                         div()
@@ -450,57 +456,88 @@ impl HermesApp {
                             .items_center()
                             .gap(px(8.))
                             .min_w_0()
-                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(s.name.clone()))
-                            .child(div().truncate().text_size(px(12.)).text_color(c.subtle).child(s.address.clone()))
+                            .h(px(20.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(s.name.clone()),
+                            )
                             .when(is_auto, |d| {
-                                d.child(crate::ui::widgets::tag(
-                                    t(cx, "servers-auto-join-tag"),
-                                    Some(IconName::LogIn),
-                                    c.accent,
-                                    c.accent_soft,
-                                ))
+                                d.child(crate::ui::kit::pill(t(cx, "servers-auto-join-tag"), c.accent, c.accent_soft))
                             }),
                     )
-                    .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(if motd.is_empty() {
-                        "—".to_string()
-                    } else {
-                        motd
-                    })),
-            )
-            .child(div().flex().flex_col().items_end().gap(px(2.)).w(px(120.)).text_size(px(12.)).map(|d| {
-                if offline {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_color(c.danger)
-                            .child(icon(IconName::WifiOff, 13., c.danger))
-                            .child(t(cx, "servers-offline")),
-                    )
-                } else if pending {
-                    d.child(div().text_color(c.subtle).child(t(cx, "servers-pinging")))
-                } else {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_color(c.muted)
-                            .child(icon(IconName::Users, 13., c.muted))
-                            .child(players.unwrap_or_default()),
-                    )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_color(c.subtle)
-                            .child(icon(IconName::SignalHigh, 12., c.subtle))
-                            .child(latency.unwrap_or_default()),
-                    )
-                }
-            }))
+                        crate::ui::kit::mono(s.address.clone(), cx)
+                            .min_w_0()
+                            .truncate()
+                            .line_height(px(16.))
+                            .text_color(c.subtle),
+                    ),
+            )
+            // MOTD: its own column, centering padding removed, up to two lines.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(40.))
+                    .pl(px(12.))
+                    .border_l_1()
+                    .border_color(c.border)
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .map(|d| {
+                        if motd.is_empty() {
+                            d.child(div().line_height(px(16.)).text_color(c.subtle).child("—"))
+                        } else {
+                            d.children(
+                                motd.into_iter().map(|l| div().min_w_0().truncate().line_height(px(16.)).child(l)),
+                            )
+                        }
+                    }),
+            )
+            .child(div().flex().flex_col().justify_center().items_end().gap(px(2.)).w(px(96.)).text_size(px(12.)).map(
+                |d| {
+                    if offline {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_color(c.danger)
+                                .child(icon(IconName::WifiOff, 13., c.danger))
+                                .child(t(cx, "servers-offline")),
+                        )
+                    } else if pending {
+                        d.child(div().text_color(c.subtle).child(t(cx, "servers-pinging")))
+                    } else {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_color(c.muted)
+                                .child(icon(IconName::Users, 13., c.muted))
+                                .child(players.unwrap_or_default()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_color(c.subtle)
+                                .child(icon(IconName::SignalHigh, 12., c.subtle))
+                                .child(latency.unwrap_or_default()),
+                        )
+                    }
+                },
+            ))
             .child(
                 button(
                     ("server-join", i),
@@ -662,6 +699,8 @@ impl HermesApp {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w_0()
                             .child(div().font_weight(FontWeight::MEDIUM).child(t(cx, "servers-auto-join")))
                             .child(
                                 div().text_size(px(12.)).text_color(c.subtle).child(t(cx, "servers-auto-join-desc")),
