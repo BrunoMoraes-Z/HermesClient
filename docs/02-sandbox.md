@@ -184,7 +184,8 @@ Proposed on-disk layout (Hermes root under `%LOCALAPPDATA%\Hermes`, never under 
 | Mitigation | Use? | Reason |
 |---|---|---|
 | DEP, high-entropy/forced ASLR, SEHOP, *strict handle checks* | Yes | No cost for the JVM. (DEP/SEHOP are implicit on x64.) |
-| *Image load*: no remote images and no Low-labeled images | Yes | Prevents loading a DLL from a network share or from a writable Low folder. **Note:** if `natives/` and `tmp/` were Low-labeled to make them writable by the sandbox, DLLs there **would not load**. The prototype showed the Low label is unnecessary for writes (§2.7), so it is off by default; the launcher still extracts natives into an RO folder and points `org.lwjgl.librarypath`/`java.library.path`/`jna.boot.library.path` at it. **[to be validated]**: mods that extract natives into `tmp` at runtime (voice, Discord RPC, accelerators). |
+| *Image load*: no remote images | Yes (every profile) | Prevents loading a DLL from a network share. |
+| *Image load*: no Low-labeled images (`IMAGE_LOAD_NO_LOW_LABEL`) | **Strict only** (decided, §2.9) | Every file the AppContainer process writes carries the Low label, so this refuses any DLL the game or a mod extracted itself. Balanced turns it off so mods that extract natives at runtime (voice chat codecs, sqlite-jdbc, Discord RPC) work; the process stays in the AppContainer either way. In both profiles the launcher extracts natives into an RO folder and points `org.lwjgl.librarypath`/`java.library.path`/`jna.boot.library.path` at it. `hermes_sandbox::SpawnOptions::block_low_label_images` overrides the profile default. |
 | *Extension point disable* (AppInit DLLs, legacy hooks) | Yes, with testing | **[to be validated]**: legacy CJK IMEs. |
 | ACG (*dynamic code prohibited*) | **No** | The JVM's JIT generates code. |
 | CIG (only Microsoft-signed binaries) | **No** | `jvm.dll`, LWJGL and third-party GPU ICDs. |
@@ -375,6 +376,32 @@ The `toRealPath` problem (§2.7) had three candidate fixes. **Decision (user): o
 **C — Restricted-token level (alternative).** Run such workloads at N1 (restricted token + Low IL, §2.1.3), which canonicalizes like a normal desktop process. Weaker isolation and no native network control.
 
 Until option A is implemented in `hermes-launch`, Balanced works for vanilla-style launches on JDK ≤ 23 but should be considered **not production-ready**.
+
+### 2.9 Decisions: writability shim (Fabric/Quilt) and Low-label images per profile
+
+**Writability shim (decision 1).** Inside any AppContainer the JDK's `checkAccess(WRITE)` (hence
+`Files.isWritable()`) answers `false` for folders and files the game can write: its `AccessCheck`
+evaluates a security descriptor read without the mandatory label, Windows assumes Medium, and the
+Low-IL token fails no-write-up. `jdk.zipfs` then opens new jars read-only and Fabric/Quilt fail to
+remap the game jar (`client-intermediary.jar.tmp can't be written`). Fix: a launcher-owned
+default `FileSystemProvider` (`crates/hermes-launch/java-shim/`, our own Apache-2.0 code, 11 small
+classes compiled for Java 8) that delegates everything and, only when the platform denies
+`WRITE`, tests a real open (existing file, no truncation) or create+delete (directory). Installed
+only for sandboxed launches with `-Xbootclasspath/a:<jar>` +
+`-Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider` (the
+property exists since Java 7; validated on 8u51, 17, 21, 25). The jar is committed with its
+source and a reproducible `build.ps1` (JDK 17 javac, fixed entry order and timestamps); its
+SHA-256 is pinned in `hermes_launch::shim` and checked for the embedded bytes and the copy under
+`<data>/libraries/hermesclient/` before every launch. Java 8u51 also fails to *evaluate* the check
+on the virtual drive (`FileSystemException: The directory is not a subdirectory of the root
+directory`); the shim then answers READ and WRITE by real opens. Results: Fabric 1.21.1 + Fabric
+API, Quilt 1.21.1 and Fabric 26.3 reach the main menu in Balanced (see the hermes-launch README).
+
+**Low-label images (decision 2).** `IMAGE_LOAD_NO_LOW_LABEL` is on for Strict and off for
+Balanced (§2.1.6). Validated by `hermes-sandbox/tests/windows_sandbox.rs`
+(`low_label_dll_loads_in_balanced_and_is_refused_in_strict`): a DLL copied by the container
+itself (Low label confirmed with `icacls`) loads under Balanced and is refused by `LoadLibrary`
+under Strict, while a launcher-written copy loads under both.
 
 ---
 

@@ -730,7 +730,8 @@ API (not officially documented; the old Apiary covered `api.modpacks.ch`):
 | Search/listing (`/modpack/all`, `/modpack/search/{limit}?term=…`, `/modpack/popular/installs/{limit}`) | **[to be confirmed on the new domain]** |
 
 - Files without a `url` and with a CurseForge reference are resolved through the CF API and may fall into the blocked-file flow (5.2.3), as Prism does.
-- **v1 recommendation (implemented as policy D11 in `hermes_platforms::ftb`):** implement only **importing FTB App instances** (instance folder with `instance.json` **[to be confirmed: format]**), no direct download. Reassess with formal authorization.
+- **v1 recommendation (implemented as policy D11 in `hermes_platforms::ftb`):** no direct download. Discover lists FTB packs read-only with a localized notice and an **"FTB website"** action (`FtbModpack::website_url`, `https://www.feed-the-beast.com/modpacks/<id>-<slug>`), so users install them with the official FTB App. Reassess with formal authorization.
+- **Importing FTB App instances / exports: not supported.** Researched in December 2026: the FTB App's instance folder (`instance.json` + `version.json`) and its export format have **no public specification**. The only descriptions are the FTB App's own source (LGPL-2.1) and GPL launchers' importers, neither of which we may copy or derive from (`CLAUDE.md`). Revisit if FTB publishes the format.
 
 **FTB Legacy** (old packs, from the FTB 1.x launcher era), via the `https://dist.creeper.host/FTB2/` CDN:
 
