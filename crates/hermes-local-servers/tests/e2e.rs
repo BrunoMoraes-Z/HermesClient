@@ -273,3 +273,59 @@ async fn forge_server_install_and_start() {
     eprintln!("exit {report:?}");
     assert!(!report.killed && !report.crashed);
 }
+
+/// Installs a Modrinth plugin with a required dependency (ViaBackwards → ViaVersion) into a
+/// temporary server folder, as the Plugins tab does: resolve, download hash verified, move in.
+#[tokio::test(flavor = "multi_thread")]
+async fn live_modrinth_plugin_with_dependency() {
+    use hermes_local_servers::content::{self, ContentFolder};
+    use hermes_local_servers::deps::{self, InstalledServerContent, ServerTarget};
+    use hermes_local_servers::sources::Source;
+    if !enabled() {
+        eprintln!("skipped (HERMES_E2E=1 to run)");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let srv = tmp.path().join("srv");
+    std::fs::create_dir_all(srv.join("plugins")).unwrap();
+    let http = HttpClient::new(HttpClientConfig::default()).unwrap();
+    let src = ContentSources::new(http.clone());
+    let target = ServerTarget { kind: ServerKind::Paper, game: "1.21.4".into(), ty: ContentType::Plugin };
+    let installed = InstalledServerContent::scan(&srv, ContentFolder::Plugins, []).unwrap();
+    let plan = deps::resolve(
+        &src,
+        Source::Modrinth,
+        &target,
+        &[hermes_core::deps::DepRef::project("viabackwards")],
+        true,
+        &installed,
+    )
+    .await
+    .unwrap();
+    eprintln!("plan: {:?} + {:?}", plan.title(&plan.versions[0].project_id), plan.dependency_titles());
+    assert!(!plan.dependencies().is_empty(), "ViaBackwards requires ViaVersion");
+    let staging = srv.join(".hermes").join("downloads");
+    let dl = Downloader::new(http, 4);
+    let done = deps::download_plan(&src, &dl, &plan.versions, &staging, &CancellationToken::new()).await.unwrap();
+    for (_, path) in &done.files {
+        content::add_jar(&srv, ContentFolder::Plugins, path, false).unwrap();
+    }
+    let jars = content::list(&srv, ContentFolder::Plugins).unwrap();
+    let names: Vec<String> = jars.iter().map(|j| j.display_name()).collect();
+    eprintln!("plugins/: {names:?}");
+    assert!(names.iter().any(|n| n == "ViaVersion"));
+    assert!(content::missing_dependencies(&jars).is_empty());
+    // Resolving again skips both: the target is reinstalled, its dependency is not.
+    let again = InstalledServerContent::scan(&srv, ContentFolder::Plugins, []).unwrap();
+    let plan2 = deps::resolve(
+        &src,
+        Source::Modrinth,
+        &target,
+        &[hermes_core::deps::DepRef::project("viabackwards")],
+        true,
+        &again,
+    )
+    .await
+    .unwrap();
+    assert!(plan2.dependencies().is_empty(), "{:?}", plan2.dependency_titles());
+}

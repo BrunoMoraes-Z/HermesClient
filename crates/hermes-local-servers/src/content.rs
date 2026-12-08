@@ -48,6 +48,8 @@ pub struct PluginMeta {
     pub website: Option<String>,
     pub depend: Vec<String>,
     pub softdepend: Vec<String>,
+    /// `provides`: other plugin names this plugin answers to.
+    pub provides: Vec<String>,
     /// `folia-supported: true`.
     pub folia_supported: bool,
     /// Read from `paper-plugin.yml`.
@@ -65,6 +67,10 @@ pub struct ContentJar {
     pub mods: Vec<ModMetadata>,
     /// The jar could not be read as a zip.
     pub damaged: bool,
+    /// Mod ids this mod requires (`fabric.mod.json` / `quilt.mod.json` `depends`, mandatory
+    /// `mods.toml` dependencies), loaders, Minecraft, Java and bundled (jar-in-jar) ones
+    /// excluded. Empty for plugins (see [`PluginMeta::depend`]).
+    pub mod_depends: Vec<String>,
 }
 
 impl ContentJar {
@@ -189,6 +195,7 @@ pub fn parse_plugin_yml(text: &str, paper_plugin: bool) -> Option<PluginMeta> {
             "authors" => m.authors.extend(list(v)),
             "depend" => m.depend = list(v),
             "softdepend" => m.softdepend = list(v),
+            "provides" => m.provides = list(v),
             "folia-supported" => m.folia_supported = scalar(&v).is_some_and(|s| s == "true"),
             _ => {}
         }
@@ -250,6 +257,11 @@ pub fn list(server_dir: &Path, folder: ContentFolder) -> Result<Vec<ContentJar>>
             } else {
                 Vec::new()
             };
+            let mod_depends = if !damaged && plugin.is_none() {
+                read_mod_dependencies(&path).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             Some(ContentJar {
                 size: e.metadata().map(|m| m.len()).unwrap_or(0),
                 file_name: name,
@@ -258,6 +270,7 @@ pub fn list(server_dir: &Path, folder: ContentFolder) -> Result<Vec<ContentJar>>
                 plugin,
                 mods,
                 damaged,
+                mod_depends,
             })
         })
         .collect();
@@ -339,6 +352,187 @@ pub fn add_jar(server_dir: &Path, folder: ContentFolder, source: &Path, running:
     std::fs::create_dir_all(server_dir.join(folder.dir_name())).map_err(io_err(server_dir))?;
     std::fs::copy(source, &dest).map_err(io_err(&dest))?;
     Ok(name)
+}
+
+// ----------------------------------------------------------------------- mod dependencies
+
+/// Dependency ids that are never content: the game, Java and the loaders themselves.
+fn platform_mod_id(id: &str) -> bool {
+    matches!(
+        id,
+        "minecraft"
+            | "java"
+            | "fabricloader"
+            | "fabric-loader"
+            | "quilt_loader"
+            | "quilt_base"
+            | "forge"
+            | "neoforge"
+            | "fml"
+            | "javafml"
+            | "lowcodefml"
+            | "mixinextras"
+    )
+}
+
+/// Fabric API module ids (`fabric-networking-api-v1`, legacy `fabric`) all come from the
+/// `fabric-api` jar.
+fn canonical_mod_id(id: &str) -> String {
+    let id = id.trim().to_ascii_lowercase();
+    if id == "fabric"
+        || (id.starts_with("fabric-") && id != "fabric-api" && id != "fabric-language-kotlin" && !platform_mod_id(&id))
+    {
+        return "fabric-api".into();
+    }
+    id
+}
+
+fn fabric_depends(text: &str, quilt: bool) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
+    // Bundled jars (`jars: [{file: "META-INF/jars/x-1.0.jar"}]`) satisfy their own dependency.
+    let root = if quilt { v.get("quilt_loader").unwrap_or(&serde_json::Value::Null) } else { &v };
+    let nested: Vec<String> = root
+        .get("jars")
+        .and_then(|j| j.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|j| j.get("file").and_then(|f| f.as_str()).or_else(|| j.as_str()))
+                .map(|f| f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase().replace('_', "-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ids: Vec<String> = match root.get("depends") {
+        Some(serde_json::Value::Object(m)) => m.keys().cloned().collect(),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter(|d| d.get("optional").and_then(|o| o.as_bool()) != Some(true))
+            .filter_map(|d| d.as_str().or_else(|| d.get("id").and_then(|i| i.as_str())))
+            .map(|s| s.split(':').next_back().unwrap_or(s).to_owned())
+            .collect(),
+        _ => Vec::new(),
+    };
+    ids.into_iter()
+        .filter(|id| !platform_mod_id(id))
+        .filter(|id| {
+            let norm = id.to_ascii_lowercase().replace('_', "-");
+            !nested.iter().any(|n| n.starts_with(&format!("{norm}-")) || n.starts_with(&format!("{norm}.")))
+        })
+        .collect()
+}
+
+/// `[[dependencies.<modid>]]` entries that are mandatory (`mandatory = true` or
+/// `type = "required"`) and needed on the server (`side` not `CLIENT`).
+fn toml_depends(text: &str) -> Vec<String> {
+    let Ok(v) = toml::from_str::<toml::Value>(text) else { return Vec::new() };
+    let Some(deps) = v.get("dependencies").and_then(|d| d.as_table()) else { return Vec::new() };
+    let mut out = Vec::new();
+    for list in deps.values().filter_map(|l| l.as_array()) {
+        for d in list {
+            let Some(id) = d.get("modId").and_then(|i| i.as_str()) else { continue };
+            let required = d.get("mandatory").and_then(|m| m.as_bool()) == Some(true)
+                || d.get("type").and_then(|t| t.as_str()).is_some_and(|t| t.eq_ignore_ascii_case("required"));
+            let client_only = d.get("side").and_then(|s| s.as_str()).is_some_and(|s| s.eq_ignore_ascii_case("CLIENT"));
+            if required && !client_only && !platform_mod_id(id) {
+                out.push(id.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Mod ids a mod jar requires (see [`ContentJar::mod_depends`]). Reads only small metadata
+/// files; executes nothing.
+pub fn read_mod_dependencies(jar: &Path) -> Result<Vec<String>> {
+    let file = std::fs::File::open(jar).map_err(io_err(jar))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| LocalServerError::invalid("jar", e.to_string()))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(LocalServerError::LimitExceeded(format!("{} entries", zip.len())));
+    }
+    let mut ids = Vec::new();
+    if let Some(t) = read_zip_text(&mut zip, "fabric.mod.json") {
+        ids.extend(fabric_depends(&t, false));
+    } else if let Some(t) = read_zip_text(&mut zip, "quilt.mod.json") {
+        ids.extend(fabric_depends(&t, true));
+    } else {
+        for name in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+            if let Some(t) = read_zip_text(&mut zip, name) {
+                ids.extend(toml_depends(&t));
+                break;
+            }
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let c = canonical_mod_id(&id);
+        if !c.is_empty() && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// Lowercase letters and digits only: `Essentials X` ≈ `essentialsx`, `fabric-api` ≈ `Fabric API`.
+pub fn normalize_name(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A dependency declared by installed jars that no installed jar provides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingDependency {
+    /// Plugin name (`depend`) or mod id.
+    pub name: String,
+    /// Display names of the jars that need it.
+    pub needed_by: Vec<String>,
+}
+
+/// Names (normalized) every installed jar answers to: plugin names and `provides`, mod ids and
+/// mod names (`fabric-api` also answers for its modules).
+pub fn provided_names(jars: &[ContentJar]) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    for j in jars {
+        if let Some(p) = &j.plugin {
+            names.insert(normalize_name(&p.name));
+            names.extend(p.provides.iter().map(|n| normalize_name(n)));
+        }
+        for m in &j.mods {
+            names.insert(normalize_name(&canonical_mod_id(&m.id)));
+            names.insert(normalize_name(&m.id));
+            if let Some(n) = &m.name {
+                names.insert(normalize_name(n));
+            }
+        }
+    }
+    names
+}
+
+/// Required dependencies of the enabled jars that nothing installed provides: plugin.yml /
+/// paper-plugin.yml `depend` and mod metadata `depends`. In first-seen order.
+pub fn missing_dependencies(jars: &[ContentJar]) -> Vec<MissingDependency> {
+    let provided = provided_names(jars);
+    let mut out: Vec<MissingDependency> = Vec::new();
+    for j in jars.iter().filter(|j| j.enabled && !j.damaged) {
+        let needs: Vec<&String> = match &j.plugin {
+            Some(p) => p.depend.iter().collect(),
+            None => j.mod_depends.iter().collect(),
+        };
+        for n in needs {
+            let key = normalize_name(n);
+            if key.is_empty() || provided.contains(&key) {
+                continue;
+            }
+            let by = j.display_name();
+            match out.iter_mut().find(|m| normalize_name(&m.name) == key) {
+                Some(m) => {
+                    if !m.needed_by.contains(&by) {
+                        m.needed_by.push(by);
+                    }
+                }
+                None => out.push(MissingDependency { name: n.clone(), needed_by: vec![by] }),
+            }
+        }
+    }
+    out
 }
 
 // ------------------------------------------------------------------------------- mod side

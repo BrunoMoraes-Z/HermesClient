@@ -25,6 +25,7 @@
 
 pub mod catalog;
 pub mod content;
+pub mod deps;
 pub mod error;
 pub mod eula;
 pub mod icon;
