@@ -34,6 +34,7 @@ use crate::i18n::{I18n, t, ta};
 use crate::services::{AppModels, JobRequest, Services, user_error, user_error_from};
 use crate::theme::colors;
 use crate::ui::content_install::{self, InstallTarget};
+use crate::ui::technic_install::{self, TechnicDetails, TechnicDeps, TechnicRequest};
 use crate::ui::kit::{
     Tone, activatable, banner, checkbox, float, dropdown_menu, dropdown_trigger, format_count, pill, segmented, tab_strip,
 };
@@ -87,6 +88,10 @@ struct Detail {
     row: Row,
     project: Load<Arc<ProjectDetails>>,
     versions: Load<Arc<Vec<ProjectVersion>>>,
+    /// Technic: platform details + Solder builds.
+    technic: Load<Arc<TechnicDetails>>,
+    /// Technic: Solder build picked in the version list (`None` = recommended).
+    build: Option<String>,
 }
 
 pub struct DiscoverState {
@@ -208,8 +213,43 @@ impl DiscoverState {
             _subs: subs,
         };
         this.load_releases(cx);
+        this.apply_start_env();
         this.search(false, cx);
+        if let Some(row) = this.start_detail_row() {
+            this.open_detail(row, cx);
+        }
         this
+    }
+
+    /// Screenshot helper: `HERMES_START_DISCOVER=<technic|ftb>[/<slug or id>]` picks the source (and
+    /// opens a pack's details).
+    fn apply_start_env(&mut self) {
+        let raw = std::env::var("HERMES_START_DISCOVER").unwrap_or_default();
+        let platform = match raw.split('/').next().unwrap_or("") {
+            "technic" => Platform::Technic,
+            "ftb" => Platform::Ftb,
+            "curseforge" => Platform::CurseForge,
+            _ => return,
+        };
+        self.platform = platform;
+        self.ptype = ProjectType::Modpack;
+    }
+
+    fn start_detail_row(&self) -> Option<Row> {
+        let raw = std::env::var("HERMES_START_DISCOVER").ok()?;
+        let (_, id) = raw.split_once('/')?;
+        Some(Row {
+            platform: self.platform,
+            id: id.to_owned(),
+            title: humanize_slug(id),
+            author: String::new(),
+            description: String::new(),
+            icon_url: None,
+            downloads: None,
+            updated: None,
+            categories: Vec::new(),
+            page_url: (self.platform == Platform::Ftb).then(|| id.parse().ok().map(|n| hermes_platforms::ftb::website_url(n, None))).flatten(),
+        })
     }
 
     fn mock(cx: &App) -> bool {
@@ -416,13 +456,20 @@ impl DiscoverState {
     }
 
     fn open_detail(&mut self, row: Row, cx: &mut Context<Self>) {
-        let mut d = Detail { row: row.clone(), project: Load::Loading, versions: Load::Loading };
+        let mut d = Detail { row: row.clone(), project: Load::Loading, versions: Load::Loading, technic: Load::Idle, build: None };
         if Self::mock(cx) {
             let (p, v) = mock_detail(&row);
             d.project = Load::Ready(Arc::new(p));
             d.versions = Load::Ready(Arc::new(v));
+            if row.platform == Platform::Technic {
+                d.technic = Load::Ready(Arc::new(mock_technic(&row)));
+            }
             self.detail = Some(d);
             cx.notify();
+            return;
+        }
+        if matches!(row.platform, Platform::Technic | Platform::Ftb) {
+            self.open_pack_detail(d, cx);
             return;
         }
         let provider = if Self::mock(cx) { None } else { self.provider(cx) };
@@ -500,6 +547,16 @@ impl DiscoverState {
         if Self::mock(cx) {
             self.installed.insert(row.id.clone());
             cx.notify();
+            return;
+        }
+        if row.platform == Platform::Ftb {
+            if let Some(u) = &row.page_url {
+                cx.open_url(u);
+            }
+            return;
+        }
+        if row.platform == Platform::Technic {
+            self.install_technic(row, cx);
             return;
         }
         if row.platform != Platform::Modrinth {
@@ -593,6 +650,117 @@ impl DiscoverState {
         cx.notify();
     }
 
+    /// Technic (Platform API + Solder) and FTB (read-only) details.
+    fn open_pack_detail(&mut self, mut d: Detail, cx: &mut Context<Self>) {
+        let row = d.row.clone();
+        let http = Services::get(cx).http.clone();
+        d.versions = Load::Ready(Arc::new(Vec::new()));
+        if row.platform == Platform::Technic {
+            d.project = Load::Idle;
+            d.technic = Load::Loading;
+            self.detail = Some(d);
+            let slug = row.id.clone();
+            let task = crate::rt::spawn(cx, async move { technic_install::load_details(http, &slug).await });
+            cx.spawn(async move |this, cx| {
+                let r = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    let Some(d) = this.detail.as_mut().filter(|d| d.row.id == row.id) else { return };
+                    d.technic = match r {
+                        Ok(Ok(t)) => {
+                            if !t.pack.display_name.trim().is_empty() {
+                                d.row.title = t.pack.display_name.clone();
+                            }
+                            if d.row.icon_url.is_none() {
+                                d.row.icon_url = t.pack.icon_url().map(str::to_owned);
+                            }
+                            Load::Ready(Arc::new(t))
+                        }
+                        Ok(Err(e)) => Load::Failed(cx.global::<I18n>().message(&e.message()).into()),
+                        Err(e) => Load::Failed(e.to_string().into()),
+                    };
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            // FTB: the search already returned the pack; versions come from the same endpoint.
+            d.project = Load::Idle;
+            d.versions = Load::Loading;
+            self.detail = Some(d);
+            let Ok(id) = row.id.parse::<i64>() else { return };
+            let task = crate::rt::spawn(cx, async move { FtbClient::new(http).modpack(id).await });
+            cx.spawn(async move |this, cx| {
+                let r = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    let Some(d) = this.detail.as_mut().filter(|d| d.row.id == row.id) else { return };
+                    d.versions = match r {
+                        Ok(Ok(p)) => {
+                            d.row.title = p.name.clone();
+                            d.row.page_url = Some(p.website_url());
+                            if d.row.icon_url.is_none() {
+                                d.row.icon_url = p.icon_url().map(str::to_owned);
+                            }
+                            if d.row.description.is_empty() {
+                                d.row.description = p.synopsis.clone().unwrap_or_default();
+                            }
+                            if d.row.author.is_empty() {
+                                d.row.author = p.authors.first().map(|a| a.name.clone()).unwrap_or_default();
+                            }
+                            Load::Ready(Arc::new(ftb_versions(&p)))
+                        }
+                        Ok(Err(e)) => Load::Failed(cx.global::<I18n>().message(&e.message()).into()),
+                        Err(e) => Load::Failed(e.to_string().into()),
+                    };
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Technic pack → new instance (job with progress).
+    fn install_technic(&mut self, row: Row, cx: &mut Context<Self>) {
+        if self.ptype != ProjectType::Modpack {
+            return;
+        }
+        let build = self.detail.as_ref().filter(|d| d.row.id == row.id).and_then(|d| d.build.clone());
+        let services = Services::get(cx);
+        let settings = &cx.global::<crate::settings::AppSettings>().config;
+        let deps = TechnicDeps {
+            repo: services.repo.clone(),
+            icons: services.icons.clone(),
+            http: services.http.clone(),
+            cache: services.dirs.cache.clone(),
+            parallel: settings.downloads.max_parallel,
+        };
+        let req = TechnicRequest { slug: row.id.clone(), build, name: row.title.clone(), sandbox: settings.sandbox.profile };
+        let title = Message::new("discover-job-install").arg("name", row.title.clone());
+        let app = self.app.clone();
+        let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+            jobs.submit(
+                JobRequest::new(JobKind::ImportPack, title),
+                move |ctx| {
+                    let (deps, req) = (deps.clone(), req.clone());
+                    async move {
+                        technic_install::install(deps, req, ctx).await.map_err(|e| {
+                            user_error_from(Message::new("discover-install-failed"), e.message(), e.to_string())
+                        })
+                    }
+                },
+                move |id: String, cx| {
+                    AppModels::get(cx).instances.update(cx, |l, cx| l.refresh(cx));
+                    let _ = app.update(cx, |app, cx| {
+                        app.navigate(crate::app::Route::Instance { id, tab: crate::app::InstanceTab::Content }, cx)
+                    });
+                },
+                cx,
+            )
+        });
+        self.installs.insert(row.id.clone(), job);
+        cx.notify();
+    }
+
     fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = (cx.global::<I18n>().locale(), self.platform);
         if self.placeholder == Some(key) {
@@ -671,6 +839,7 @@ async fn run_search(
             let mut rows = Vec::new();
             for id in ids.into_iter().take(PAGE as usize) {
                 if let Ok(p) = client.modpack(id).await {
+                    let page_url = Some(p.website_url());
                     rows.push(Row {
                         platform: Platform::Ftb,
                         id: p.id.to_string(),
@@ -681,7 +850,7 @@ async fn run_search(
                         downloads: Some(p.installs),
                         updated: None,
                         categories: p.tags.into_iter().take(3).map(|t| t.name).collect(),
-                        page_url: None,
+                        page_url,
                     });
                 }
             }
@@ -778,6 +947,89 @@ Mock data: the real description comes from the platform API.", row.description))
     (p, vec![v("0.6.5", Ch::Release, "1.21.1"), v("0.6.4", Ch::Release, "1.21.1"), v("0.6.0-beta.3", Ch::Beta, "1.21.1"), v("0.5.11", Ch::Release, "1.20.1")])
 }
 
+/// FTB versions as rows of the version list (read-only: nothing is downloaded from FTB).
+fn ftb_versions(p: &hermes_platforms::ftb::FtbModpack) -> Vec<ProjectVersion> {
+    use hermes_platforms::ReleaseChannel as Ch;
+    let mut v: Vec<&hermes_platforms::ftb::FtbVersion> = p.versions.iter().collect();
+    v.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
+    v.into_iter()
+        .map(|ver| ProjectVersion {
+            platform: Platform::Ftb,
+            id: ver.id.to_string(),
+            project_id: p.id.to_string(),
+            name: ver.name.clone(),
+            version_number: ver.name.clone(),
+            channel: match ver.kind.to_ascii_lowercase().as_str() {
+                "beta" => Ch::Beta,
+                "alpha" => Ch::Alpha,
+                _ => Ch::Release,
+            },
+            game_versions: ver.targets.iter().filter(|t| t.kind == "game").map(|t| t.version.clone()).collect(),
+            loaders: ver.targets.iter().filter(|t| t.kind == "modloader").map(|t| t.name.clone()).collect(),
+            date: String::new(),
+            files: Vec::new(),
+            dependencies: Vec::new(),
+            changelog: None,
+        })
+        .collect()
+}
+
+/// Technic details for mock mode (screenshots).
+fn mock_technic(row: &Row) -> TechnicDetails {
+    let pack = hermes_platforms::technic::TechnicModpack {
+        id: "552547".into(),
+        name: row.id.clone(),
+        display_name: row.title.clone(),
+        user: Some(row.author.clone()),
+        url: None,
+        platform_url: Some("https://www.technicpack.net/modpack/tekkitmain.552547".into()),
+        minecraft: Some("1.12.2".into()),
+        description: Some(row.description.clone()),
+        version: Some("1.2.9".into()),
+        solder: Some("https://solder.technicpack.net/api/".into()),
+        icon: None,
+        logo: None,
+        background: None,
+        is_official: true,
+        installs: row.downloads.unwrap_or(0),
+    };
+    let solder = hermes_platforms::technic::SolderModpack {
+        name: row.id.clone(),
+        display_name: Some(row.title.clone()),
+        recommended: Some("1.2.9".into()),
+        latest: Some("1.2.10".into()),
+        builds: ["1.2.10", "1.2.9", "1.2.8", "1.1.0", "1.0.4"].map(String::from).to_vec(),
+    };
+    TechnicDetails { pack, solder: Some(solder), solder_error: None }
+}
+
+/// Read-only notice of the FTB source (decision D11): no downloads without FTB's authorization.
+fn ftb_notice(cx: &mut Context<DiscoverState>) -> AnyElement {
+    let c = colors(cx);
+    div()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
+        .bg(c.accent_soft)
+        .border_1()
+        .border_color(c.accent)
+        .child(icon(IconName::Info, 15., c.accent))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "discover-ftb-notice-title")))
+                .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "discover-ftb-notice"))),
+        )
+        .into_any_element()
+}
+
 /// Gradient placeholder for rows without an icon (art is exempt from theme tokens).
 fn placeholder_icon(id: &str, size: f32) -> AnyElement {
     let a = crate::services::instances::art_for(id, None, None);
@@ -851,6 +1103,20 @@ impl DiscoverState {
                         |this, _, cx| this.set_context(None, cx),
                     )),
             );
+        }
+        if matches!(self.platform, Platform::Technic | Platform::Ftb) {
+            // The Technic and FTB searches have no filters.
+            return div()
+                .id("discover-sidebar")
+                .flex_none()
+                .w(px(250.))
+                .h_full()
+                .px(px(20.))
+                .py(px(20.))
+                .border_r_1()
+                .border_color(c.border)
+                .child(col.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "discover-no-filters"))))
+                .into_any_element();
         }
         // Game version.
         let locked = self.context.is_some();
@@ -1033,8 +1299,25 @@ impl DiscoverState {
                 )
                 .child(progress_bar(f.unwrap_or(0.), 130., &c))
                 .into_any_element(),
+            InstallState::Idle | InstallState::Failed(_) if row.platform == Platform::Ftb => {
+                let url = row.page_url.clone();
+                let btn = button(("discover-ftb-open", i), ButtonKind::Secondary, Some(IconName::ExternalLink), t(cx, "discover-ftb-open"), false, cx)
+                    .w(px(130.))
+                    .justify_center()
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black());
+                let tip = t(cx, "discover-ftb-open-tip");
+                activatable(btn, cx, move |_, _, cx| {
+                    if let Some(u) = &url {
+                        cx.open_url(u);
+                    }
+                })
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                .into_any_element()
+            }
             InstallState::Idle | InstallState::Failed(_) => {
-                let supported = matches!(row.platform, Platform::Modrinth) && self.ptype != ProjectType::DataPack;
+                let supported = (matches!(row.platform, Platform::Modrinth) && self.ptype != ProjectType::DataPack)
+                    || (row.platform == Platform::Technic && self.ptype == ProjectType::Modpack);
                 let needs_target = self.ptype != ProjectType::Modpack && self.context.is_none();
                 let failed = if let InstallState::Failed(e) = &state { Some(e.clone()) } else { None };
                 let btn = button(
@@ -1189,6 +1472,13 @@ impl DiscoverState {
         if self.platform == Platform::CurseForge && !curseforge_enabled() && !Self::mock(cx) {
             return banner(Tone::Warning, t(cx, "discover-curseforge-disabled"), None, &c).into_any_element();
         }
+        let ftb_notice = (self.platform == Platform::Ftb).then(|| ftb_notice(cx));
+        let list = self.render_result_list(cx);
+        div().flex().flex_col().gap(px(10.)).when_some(ftb_notice, |d, n| d.child(n)).child(list).into_any_element()
+    }
+
+    fn render_result_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
         match &self.results {
             Load::Ready(rows) => {
                 let rows: Vec<Row> = rows
@@ -1249,7 +1539,28 @@ impl DiscoverState {
         let c = colors(cx);
         let row = d.row.clone();
         let icon_el = row_icon(&row, 64., cx);
+        let technic_body = (row.platform == Platform::Technic).then(|| self.render_technic_detail(d, cx));
+        let ftb_body = (row.platform == Platform::Ftb).then(|| {
+            let url = row.page_url.clone();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(ftb_notice(cx))
+                .when(!row.description.is_empty(), |d| d.child(div().text_color(c.text).child(row.description.clone())))
+                .when_some(url, |d, u| {
+                    d.child(div().flex().child(activatable(
+                        button("discover-ftb-detail-open", ButtonKind::Primary, Some(IconName::ExternalLink), t(cx, "discover-ftb-open"), false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        move |_, _, cx| cx.open_url(&u),
+                    )))
+                })
+                .into_any_element()
+        });
         let body: AnyElement = match &d.project {
+            _ if technic_body.is_some() || ftb_body.is_some() => technic_body.or(ftb_body).unwrap_or_else(|| div().into_any_element()),
             Load::Ready(p) => {
                 let links: Vec<(SharedString, String)> = [
                     (t(cx, "discover-link-page"), Some(p.page_url.clone())),
@@ -1300,7 +1611,9 @@ impl DiscoverState {
             Load::Failed(m) => banner(Tone::Warning, m.clone(), None, &c).into_any_element(),
             _ => div().text_color(c.muted).child(t(cx, "discover-loading")).into_any_element(),
         };
+        let technic_builds = (row.platform == Platform::Technic).then(|| self.render_technic_builds(d, cx));
         let versions: AnyElement = match &d.versions {
+            _ if technic_builds.is_some() => technic_builds.unwrap_or_else(|| div().into_any_element()),
             Load::Ready(vs) if vs.is_empty() => div().text_color(c.muted).child(t(cx, "discover-versions-empty")).into_any_element(),
             Load::Ready(vs) => div()
                 .flex()
@@ -1386,6 +1699,141 @@ impl DiscoverState {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+impl DiscoverState {
+    fn render_technic_detail(&self, d: &Detail, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        match &d.technic {
+            Load::Ready(tp) => {
+                let p = &tp.pack;
+                let mut facts: Vec<String> = Vec::new();
+                if let Some(mc) = &p.minecraft {
+                    facts.push(format!("Minecraft {mc}"));
+                }
+                if p.installs > 0 {
+                    facts.push(format!("{} · {}", format_count(p.installs, cx), t(cx, "discover-technic-installs")));
+                }
+                let kind = if tp.solder.is_some() {
+                    t(cx, "discover-technic-solder")
+                } else if tp.solder_error.is_some() {
+                    t(cx, "discover-technic-solder-down")
+                } else {
+                    t(cx, "discover-technic-zip")
+                };
+                let page = p.platform_url.clone().filter(|u| u.starts_with("https://"));
+                let installable = tp.installable();
+                let state = self.install_state(&d.row, cx);
+                let busy = matches!(state, InstallState::Downloading(_));
+                let row = d.row.clone();
+                let build_label: SharedString = match (&d.build, tp.solder.as_ref()) {
+                    (Some(b), _) => ta(cx, "discover-technic-install-build", crate::args![("build", b.clone())]),
+                    (None, Some(s)) => match technic_install::pick_build(s, None) {
+                        Some(b) => ta(cx, "discover-technic-install-build", crate::args![("build", b)]),
+                        None => t(cx, "discover-install"),
+                    },
+                    _ => t(cx, "discover-install"),
+                };
+                let install_btn = button("discover-technic-install", ButtonKind::Primary, Some(IconName::Download), build_label, false, cx)
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black());
+                let install_el: AnyElement = if installable && !busy {
+                    activatable(install_btn, cx, move |this, _, cx| this.install(row.clone(), None, cx)).into_any_element()
+                } else {
+                    install_btn.opacity(0.5).cursor_default().into_any_element()
+                };
+                let err = tp.solder_error.as_ref().map(|m| SharedString::from(cx.global::<I18n>().message(m)));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().flex().flex_wrap().gap(px(8.)).children(facts.into_iter().map(|f| pill(f, c.muted, c.surface2))).child(pill(kind, c.accent, c.accent_soft)))
+                    .when_some(page, |el, u| {
+                        el.child(activatable(
+                            div()
+                                .id("discover-technic-page")
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(12.))
+                                .text_color(c.accent)
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black())
+                                .child(icon(IconName::ExternalLink, 12., c.accent))
+                                .child(t(cx, "discover-link-page")),
+                            cx,
+                            move |_, _, cx| cx.open_url(&u),
+                        ))
+                    })
+                    .when_some(p.description.clone().filter(|s| !s.is_empty()), |el, text| {
+                        el.child(div().text_color(c.text).child(text.chars().take(2500).collect::<String>()))
+                    })
+                    .when_some(err, |el, e| el.child(banner(Tone::Warning, e, None, &c)))
+                    .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "discover-technic-install-note")))
+                    .child(div().flex().child(install_el))
+                    .into_any_element()
+            }
+            Load::Failed(m) => banner(Tone::Warning, m.clone(), None, &c).into_any_element(),
+            _ => div().text_color(c.muted).child(t(cx, "discover-loading")).into_any_element(),
+        }
+    }
+
+    /// Solder builds (click to choose the one to install).
+    fn render_technic_builds(&self, d: &Detail, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let Load::Ready(tp) = &d.technic else {
+            return div().text_color(c.muted).child(t(cx, "discover-loading")).into_any_element();
+        };
+        let Some(s) = tp.solder.as_ref() else {
+            let v = tp.pack.version.clone().unwrap_or_default();
+            return div().text_color(c.muted).child(ta(cx, "discover-technic-zip-version", crate::args![("version", v)])).into_any_element();
+        };
+        if s.builds.is_empty() {
+            return div().text_color(c.muted).child(t(cx, "discover-versions-empty")).into_any_element();
+        }
+        let chosen = d.build.clone().or_else(|| technic_install::pick_build(s, None));
+        let rows: Vec<AnyElement> = s
+            .builds
+            .iter()
+            .take(60)
+            .enumerate()
+            .map(|(i, b)| {
+                let selected = chosen.as_deref() == Some(b.as_str());
+                let rec = s.recommended.as_deref() == Some(b.as_str());
+                let latest = s.latest.as_deref() == Some(b.as_str());
+                let b2 = b.clone();
+                activatable(
+                    div()
+                        .id(("technic-build", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .h(px(40.))
+                        .px(px(8.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .border_1()
+                        .border_color(if selected { c.accent } else { gpui_kit::transparent_black() })
+                        .when(selected, |d| d.bg(c.accent_soft))
+                        .hover(move |s| s.bg(c.surface2))
+                        .child(icon(if selected { IconName::CircleCheck } else { IconName::Circle }, 14., if selected { c.accent } else { c.subtle }))
+                        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(b.clone()))
+                        .when(rec, |d| d.child(pill(t(cx, "discover-technic-recommended"), c.success, c.success_soft)))
+                        .when(latest, |d| d.child(pill(t(cx, "discover-technic-latest"), c.warning, c.warning_soft))),
+                    cx,
+                    move |this, _, cx| {
+                        if let Some(d) = this.detail.as_mut() {
+                            d.build = Some(b2.clone());
+                        }
+                        cx.notify();
+                    },
+                )
+                .into_any_element()
+            })
+            .collect();
+        div().flex().flex_col().gap(px(2.)).children(rows).into_any_element()
     }
 }
 

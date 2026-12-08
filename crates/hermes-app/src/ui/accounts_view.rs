@@ -81,6 +81,26 @@ pub struct AccountsState {
     _subs: Vec<Subscription>,
 }
 
+/// Title id of the "client ID not approved by Mojang yet" error (the modal adds an offline action).
+const NOT_APPROVED_TITLE: &str = "accounts-login-not-approved-title";
+/// Minecraft Help article about app registrations (the link Mojang returns with the 403).
+const APP_REG_INFO_URL: &str = "https://aka.ms/AppRegInfo";
+
+/// Login error for the modal. "App not approved" (HTTP 403 from `login_with_xbox` after Microsoft
+/// and Xbox accepted the account) gets its own explanation: the account is fine, this build's
+/// client ID is still waiting for Mojang.
+fn login_error(e: &AuthError) -> UserFacingError {
+    match e {
+        AuthError::AppNotApproved => UserFacingError {
+            title: hermes_core::Message::new(NOT_APPROVED_TITLE),
+            message: hermes_core::Message::new("accounts-login-not-approved"),
+            actions: vec![ErrorAction::OpenUrl(APP_REG_INFO_URL.into())],
+            technical: e.to_string(),
+        },
+        other => other.user_facing(),
+    }
+}
+
 fn manager(cx: &App) -> Option<Arc<AccountManager>> {
     Services::get(cx).accounts.clone()
 }
@@ -127,6 +147,9 @@ impl AccountsState {
             _subs: subs,
         };
         this.load_library(cx);
+        if Self::mock(cx) && std::env::var_os("HERMES_MOCK_LOGIN").is_some() {
+            this.start_microsoft(cx);
+        }
         this
     }
 
@@ -363,6 +386,11 @@ impl AccountsState {
             flow.device = Some(("F7K2-QX9M".into(), "https://www.microsoft.com/link".into()));
             flow.qr = QrMatrix::encode("https://www.microsoft.com/link?otc=F7K2QX9M").map(Arc::new);
             flow.expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(14 * 60 + 32));
+            // Screenshots of the error state: `HERMES_MOCK_LOGIN=not-approved`.
+            if std::env::var("HERMES_MOCK_LOGIN").is_ok_and(|v| v == "not-approved") {
+                flow.step = LoginStep::Minecraft;
+                flow.error = Some(login_error(&AuthError::AppNotApproved));
+            }
             self.login = Some(flow);
             cx.notify();
             return;
@@ -454,7 +482,7 @@ impl AccountsState {
         if let Some(f) = self.login.as_mut()
             && f.error.is_none()
         {
-            f.error = Some(e.user_facing());
+            f.error = Some(login_error(&e));
         }
         cx.notify();
     }
@@ -958,6 +986,11 @@ impl AccountsState {
                 let title: SharedString = i18n.message(&err.title).into();
                 let msg: SharedString = i18n.message(&err.message).into();
                 let link = err.actions.iter().find_map(|a| if let ErrorAction::OpenUrl(u) = a { Some(u.clone()) } else { None });
+                let not_approved = err.title.id == NOT_APPROVED_TITLE;
+                let offline_ok = Self::mock(cx) || manager(cx).is_some_and(|m| m.offline_allowed());
+                let offline_hint: Option<SharedString> = not_approved.then(|| {
+                    if offline_ok { t(cx, "accounts-login-not-approved-offline") } else { t(cx, "accounts-login-not-approved-no-offline") }
+                });
                 div()
                     .flex()
                     .flex_col()
@@ -969,10 +1002,29 @@ impl AccountsState {
                     .border_color(c.danger)
                     .child(div().flex().items_center().gap(px(8.)).child(icon(IconName::CircleX, 16., c.danger)).child(div().font_weight(FontWeight::SEMIBOLD).child(title)))
                     .child(div().text_color(c.text).child(msg))
+                    .when_some(offline_hint, |d, h| d.child(div().text_size(px(12.)).text_color(c.muted).child(h)))
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap(px(8.))
+                            .when(not_approved && offline_ok, |d| {
+                                d.child(activatable(
+                                    button("login-use-offline", ButtonKind::Primary, Some(IconName::WifiOff), t(cx, "accounts-login-use-offline"), true, cx)
+                                        .border_1()
+                                        .border_color(gpui_kit::transparent_black()),
+                                    cx,
+                                    |this, w, cx| {
+                                        if let Some(f) = this.login.take() {
+                                            f.cancel.cancel();
+                                        }
+                                        this.modal = Modal::Offline;
+                                        let input = this.offline_name.clone();
+                                        w.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
+                                        cx.notify();
+                                    },
+                                ))
+                            })
                             .child(activatable(
                                 button("login-retry", ButtonKind::Secondary, Some(IconName::RotateCcw), t(cx, "accounts-login-retry"), true, cx),
                                 cx,

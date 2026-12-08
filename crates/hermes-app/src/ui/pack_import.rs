@@ -1,6 +1,7 @@
 //! "Import file" of the new instance modal: `.mrpack` / CurseForge zip → plan preview → job that
 //! creates the instance, downloads the files (hash verified), extracts the overrides and indexes the
-//! content in `hermes.lock`. Prism/MultiMC exports are detected and reported as not supported yet.
+//! content in `hermes.lock`. Prism/MultiMC instance exports (`instance.cfg` + `mmc-pack.json`, jar
+//! mods, old `instMods/` instances) go through `hermes_launch::legacy::mmc`.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -86,6 +87,9 @@ pub enum ImportError {
     Instance(#[from] hermes_instance::InstanceError),
     #[error("could not read {path}: {source}")]
     Io { path: PathBuf, source: std::io::Error },
+    /// Prism/MultiMC export import.
+    #[error(transparent)]
+    Legacy(#[from] hermes_launch::legacy::LegacyError),
     #[error("background task failed")]
     Task,
 }
@@ -102,6 +106,7 @@ impl Localize for ImportError {
             Self::Platform(e) => e.message(),
             Self::Net(e) => e.message(),
             Self::Instance(e) => e.message(),
+            Self::Legacy(e) => e.message(),
             Self::Io { .. } => Message::new("newinst-import-io"),
             Self::Task => Message::new("newinst-import-internal"),
         }
@@ -122,8 +127,8 @@ pub async fn preview(http: HttpClient, path: PathBuf) -> Result<ImportPreview, I
             let prism = archive.file_names().any(|n| n.ends_with("instance.cfg") || n.ends_with("mmc-pack.json"));
             if prism {
                 let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                return Ok(Err(ImportPreview {
-                    name,
+                let unsupported = ImportPreview {
+                    name: name.clone(),
                     kind: ImportKind::Prism,
                     game_version: String::new(),
                     loader: LoaderKind::Vanilla,
@@ -135,6 +140,22 @@ pub async fn preview(http: HttpClient, path: PathBuf) -> Result<ImportPreview, I
                     warnings: Vec::new(),
                     supported: false,
                     plan: None,
+                };
+                return Ok(Err(match hermes_launch::legacy::mmc::inspect_mmc_zip(&p) {
+                    Ok(pack) => ImportPreview {
+                        name: pack.name.clone().unwrap_or(name),
+                        game_version: pack.game_version.clone(),
+                        loader: pack.loader,
+                        loader_version: pack.loader_version.clone(),
+                        overrides: pack.game_files + pack.jar_mods.len(),
+                        warnings: pack.notices.iter().map(Localize::message).collect(),
+                        supported: true,
+                        ..unsupported
+                    },
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Prism/MultiMC export not readable");
+                        unsupported
+                    }
                 }));
             }
             return Err(PackError::UnknownFormat.into());
@@ -168,6 +189,14 @@ pub async fn install(
     sandbox: SandboxProfile,
     ctx: JobCtx,
 ) -> Result<String, ImportError> {
+    if preview.kind == ImportKind::Prism {
+        ctx.stage(Stage::Custom("overrides".into()));
+        let opts = hermes_launch::legacy::mmc::MmcImportOptions { name: Some(name), group, icon, sandbox: Some(sandbox) };
+        let imported = tokio::task::spawn_blocking(move || hermes_launch::legacy::mmc::import_mmc_zip(&repo, &path, &opts))
+            .await
+            .map_err(|_| ImportError::Task)??;
+        return Ok(imported.id.as_str().to_owned());
+    }
     let plan = preview.plan.clone().ok_or(ImportError::Task)?;
     ctx.stage(Stage::ResolvingVersion);
     let spec = NewInstance {
@@ -268,7 +297,13 @@ mod tests {
         let f = zip_with(&[("My Pack/instance.cfg", "name=x"), ("My Pack/mmc-pack.json", "{}")]);
         let p = preview(http(), f.path().to_path_buf()).await.unwrap();
         assert_eq!(p.kind, ImportKind::Prism);
-        assert!(!p.supported);
+        assert!(!p.supported, "no Minecraft version: not importable");
+
+        let pack = r#"{"components":[{"uid":"net.minecraft","version":"1.2.5"},{"uid":"net.minecraftforge","version":"3.4.9.171"}],"formatVersion":1}"#;
+        let f = zip_with(&[("My Pack/instance.cfg", "name=Old"), ("My Pack/mmc-pack.json", pack), ("My Pack/.minecraft/options.txt", "x")]);
+        let p = preview(http(), f.path().to_path_buf()).await.unwrap();
+        assert!(p.supported);
+        assert_eq!((p.name.as_str(), p.game_version.as_str(), p.loader), ("Old", "1.2.5", LoaderKind::Forge));
     }
 
     #[tokio::test]

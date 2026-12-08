@@ -20,6 +20,8 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 | `HERMES_DATA_DIR=<dir>` | Everything under `<dir>` (tests, screenshots); otherwise `portable.txt` next to the exe, else the OS folders. Its vault master key uses a separate keyring entry |
 | `HERMES_START_ROUTE=<route>` | Opens a route at startup: `library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`, `instance/<id>/settings/<general\|java\|sandbox>` |
 | `HERMES_START_TASKS=1` | Opens the tasks popover at startup (screenshots) |
+| `HERMES_START_DISCOVER=<technic\|ftb>[/<slug\|id>]` | Discover opens on that source (modpacks) and, with a slug/id, on that pack's details (screenshots) |
+| `HERMES_MOCK_LOGIN=not-approved` | Mock mode: the Microsoft login modal shows the "client ID not approved by Mojang" error (screenshots) |
 
 ## UI stack: GPUI Kit 0.13 (gpui-component 0.13 + gpui-pre 0.3.16)
 
@@ -71,7 +73,9 @@ emit `gpui::` paths — this is the alias GPUI Kit documents.
 | `ui::shell`, `ui::tasks`, `ui::menu` | Rail, top bar (breadcrumb, Ctrl K, running pill with stop, tasks badge), command palette; tasks popover and toasts; context menu |
 | `ui::window_controls` | Custom title bar: drag region and caption buttons |
 | `ui::library` | Library: real groups (+ "Ungrouped"), filters, fixed 126 px cards or 56 px list rows, context menu, drag cards between groups, empty state |
-| `ui::instance*` | Instance header (stats, Play + menu, more menu) and the Content, Servers, Controls, Logs and Settings (General / Java and memory / Sandbox and network) tabs |
+| `ui::instance*` | Instance header (stats, Play + menu, more menu) and the Content, Worlds, Servers, Controls, Logs and Settings (General / Java and memory / Sandbox and network) tabs |
+| `ui::instance_worlds` | Worlds tab: `saves/` list from `level.dat` (GZIP NBT via `hermes_instance::worlds`), backup to zip (job, rotated in `<instance>/.hermes/backups/`), restore (never overwrites), copy to another instance (job), move to trash with Undo, per-world data packs (enable/disable in `level.dat`, add, remove) |
+| `ui::technic_install` | Technic from Discover: details (Platform API + Solder builds), install job into a new instance (Solder mods MD5-verified, pack zip otherwise, zip-slip-safe extraction, `bin/modpack.jar` → jar mod / Forge through `hermes_launch::legacy`) |
 | `ui::{discover, new_instance, icon_picker, accounts, settings_pages::*}` | Routed screens (entry points `render(app, window, cx)`) |
 | `ui::settings_view` | Settings: Appearance (6 themes live, accent, language, follow system, density, reduce motion) |
 | `ui::widgets` | Buttons, chips, tags, keycaps, art, progress bar, "under construction" placeholder |

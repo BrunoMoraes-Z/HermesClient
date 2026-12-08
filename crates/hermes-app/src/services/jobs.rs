@@ -172,6 +172,12 @@ pub struct JobCtx {
 }
 
 impl JobCtx {
+    /// A context outside the job manager (tests that run a job body directly).
+    #[cfg(test)]
+    pub fn detached() -> Self {
+        Self { cancel: CancellationToken::new(), cell: Arc::new(ProgressCell::default()) }
+    }
+
     /// Progress sink to pass to the domain crates.
     pub fn sink(&self) -> Arc<dyn ProgressSink> {
         Arc::new(CellSink(self.cell.clone()))

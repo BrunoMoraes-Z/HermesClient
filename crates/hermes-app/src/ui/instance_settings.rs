@@ -618,7 +618,7 @@ impl HermesApp {
                 _ if is_rec => Some(tag(t(cx, "java-recommended"), None, c.success, c.success_soft).into_any_element()),
                 _ => None,
             };
-            let source: SharedString = i18n.message(&j.source.message()).into();
+            let source: SharedString = j.sources().map(|s| i18n.message(&s.message())).collect::<Vec<_>>().join(", ").into();
             let path = j.path.clone();
             let iid = inst.id.clone();
             let blocked = compat.is_blocked();

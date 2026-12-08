@@ -96,6 +96,7 @@ fn mock_installs() -> Vec<JavaInstall> {
         arch: hermes_java::Arch::X64,
         vm: hermes_java::VmKind::HotSpot,
         source,
+        other_sources: Vec::new(),
     };
     vec![
         mk("21.0.5", 21, "Eclipse Adoptium", "C:\\...\\HermesClient\\java\\temurin-21", JavaSource::Managed),
@@ -148,7 +149,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
             let rows: Vec<AnyElement> = list
                 .iter()
                 .map(|j| {
-                    let src = i18n.message(&j.source.message());
+                    let src = j.sources().map(|s| i18n.message(&s.message())).collect::<Vec<_>>().join(", ");
                     div()
                         .flex()
                         .items_center()

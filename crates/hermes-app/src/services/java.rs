@@ -31,6 +31,7 @@ pub fn mock_installs() -> Vec<hermes_java::JavaInstall> {
         arch: Arch::X64,
         vm: VmKind::default(),
         source,
+        other_sources: Vec::new(),
     };
     vec![
         j("C:\\HermesClient\\java\\temurin-21", 21, "21.0.5", "Eclipse Adoptium", JavaSource::Managed),

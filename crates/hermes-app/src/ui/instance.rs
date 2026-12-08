@@ -101,10 +101,7 @@ impl HermesApp {
             InstanceTab::Controls => self.render_controls_tab(&inst, window, cx),
             InstanceTab::Logs => self.render_logs_tab(&inst, window, cx),
             InstanceTab::Settings => self.render_instance_settings(&inst, window, cx),
-            InstanceTab::Worlds => div()
-                .px(px(28.))
-                .child(under_construction(t(cx, InstanceTab::Worlds.label_id()), t(cx, "under-construction-body"), cx))
-                .into_any_element(),
+            InstanceTab::Worlds => self.render_worlds_tab(&inst, window, cx),
         };
         div()
             .flex()

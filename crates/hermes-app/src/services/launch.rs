@@ -114,17 +114,11 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     if let Some(server) = &req.options.server {
         request.quick_play = Some(QuickPlay::Multiplayer(server.clone()));
     }
-    // `prepare`/`launch` futures are not provably `Send` for every lifetime (compiler limitation
-    // with higher-ranked closures inside them), so they are driven by `block_on` on a blocking-pool
-    // thread instead of being spawned as a task.
     let sink = ctx.sink();
     let cancel = ctx.cancel.clone();
-    let handle = tokio::runtime::Handle::current();
-    let mut session = tokio::task::spawn_blocking(move || {
-        handle.block_on(async move {
-            let prepared = hermes_launch::prepare(&launch_ctx, request, sink, &cancel).await?;
-            hermes_launch::launch(prepared, hermes_launch::LaunchOptions::default()).await
-        })
+    let mut session = tokio::spawn(async move {
+        let prepared = hermes_launch::prepare(&launch_ctx, request, sink, &cancel).await?;
+        hermes_launch::launch(prepared, hermes_launch::LaunchOptions::default()).await
     })
     .await
     .map_err(internal_error)?
