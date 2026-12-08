@@ -56,6 +56,8 @@ pub struct ContentState {
     pub known: HashSet<String>,
     pub checked: bool,
     pub filter: Entity<InputState>,
+    /// `MissingFiles::placed_revision` last seen (a placed manual download reloads the list).
+    missing_rev: u64,
     load_task: Option<Task<()>>,
     _sub: Subscription,
 }
@@ -76,16 +78,22 @@ impl ContentState {
             known: HashSet::new(),
             checked: false,
             filter,
+            missing_rev: 0,
             load_task: None,
             _sub: sub,
         }
     }
 
     /// Switches to another instance (clears everything and reloads).
-    fn ensure(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
+    fn ensure(&mut self, inst: &InstanceVm, missing_rev: u64, cx: &mut Context<Self>) {
         if self.instance_id == inst.id {
+            if self.missing_rev != missing_rev {
+                self.missing_rev = missing_rev;
+                self.reload(inst.dir.clone(), cx);
+            }
             return;
         }
+        self.missing_rev = missing_rev;
         self.instance_id = inst.id.clone();
         self.items.clear();
         self.updates.clear();
@@ -201,7 +209,8 @@ impl HermesApp {
             self.content_kind = ContentKind::Mods;
         }
         let st = state(self, window, cx);
-        st.update(cx, |s, cx| s.ensure(inst, cx));
+        let missing_rev = AppModels::get(cx).missing.read(cx).placed_revision;
+        st.update(cx, |s, cx| s.ensure(inst, missing_rev, cx));
         let (mods, counts, loading, query) = {
             let s = st.read(cx);
             (
@@ -330,6 +339,7 @@ impl HermesApp {
         let iid2 = inst.id.clone();
         let iid3 = inst.id.clone();
         let filter_input = st.read(cx).filter.clone();
+        let missing_files = self.render_missing_files(inst, locked, cx);
         div()
             .flex()
             .flex_col()
@@ -337,6 +347,7 @@ impl HermesApp {
             .px(px(28.))
             .py(px(18.))
             .when_some(running_lock_banner(&inst.id, cx), |d, b| d.child(b))
+            .when_some(missing_files, |d, b| d.child(b))
             .child(
                 div()
                     .flex()

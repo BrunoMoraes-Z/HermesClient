@@ -162,6 +162,12 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
         JobState::Failed { error, .. } => Some(error.technical.clone()),
         _ => None,
     };
+    let action_buttons = match &job.state {
+        JobState::Failed { error, .. } => {
+            crate::ui::missing_files::error_action_buttons(id.0, job.request.instance.clone(), &error.actions, cx)
+        }
+        _ => None,
+    };
     div()
         .flex()
         .gap(px(10.))
@@ -184,6 +190,7 @@ fn job_row(job_id: hermes_core::jobs::JobId, cx: &mut Context<HermesApp>) -> Opt
                         .child(if failed { ta(cx, "tasks-failed", crate::args![("title", title.to_string())]) } else { title }),
                 )
                 .child(div().text_size(px(12.)).text_color(if failed { c.danger } else { c.muted }).line_clamp(2).child(detail))
+                .when_some(action_buttons, |d, b| d.child(b))
                 .when_some(fraction, |d, f| d.child(progress_bar(f, 290., &c))),
         )
         .child(
@@ -252,11 +259,40 @@ pub fn render_toasts(cx: &mut Context<HermesApp>) -> Option<AnyElement> {
             let (glyph, fg) = match toast.kind {
                 ToastKind::Info => (IconName::Info, c.accent),
                 ToastKind::Success => (IconName::CircleCheck, c.success),
+                ToastKind::Warning => (IconName::TriangleAlert, c.warning),
                 ToastKind::Error => (IconName::TriangleAlert, c.danger),
             };
             let id = toast.id;
-            let (t1, t2) = (toasts.clone(), toasts.clone());
+            let t2 = toasts.clone();
             let text: SharedString = cx.global::<I18n>().message(&toast.message).into();
+            // One action sits on the right; several go on their own line under the text.
+            let many = toast.actions.len() > 1;
+            let buttons: Vec<AnyElement> = toast
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(i, action)| {
+                    let label: SharedString = cx.global::<I18n>().message(&action.label).into();
+                    let (action, t1) = (action.clone(), toasts.clone());
+                    div()
+                        .id(SharedString::from(format!("toast-action-{id}-{i}")))
+                        .flex_none()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .text_color(c.accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(c.surface3))
+                        .child(label)
+                        .on_click(move |_, _, cx| {
+                            (action.run)(cx);
+                            t1.update(cx, |t, cx| t.dismiss(id, cx));
+                        })
+                        .into_any_element()
+                })
+                .collect();
+            let (inline, below) = if many { (Vec::new(), buttons) } else { (buttons, Vec::new()) };
             div()
                 .id(SharedString::from(format!("toast-{id}")))
                 .occlude()
@@ -270,28 +306,19 @@ pub fn render_toasts(cx: &mut Context<HermesApp>) -> Option<AnyElement> {
                 .rounded(px(10.))
                 .bg(c.surface2)
                 .border_1()
-                .border_color(c.border_strong)
+                .border_color(if toast.kind == ToastKind::Warning { c.warning.opacity(0.5) } else { c.border_strong })
                 .child(icon(glyph, 16., fg))
-                .child(div().flex_1().min_w_0().line_clamp(3).child(text))
-                .when_some(toast.action.clone(), |d, action| {
-                    let label: SharedString = cx.global::<I18n>().message(&action.label).into();
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("toast-action-{id}")))
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(px(6.))
-                            .text_color(c.accent)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(c.surface3))
-                            .child(label)
-                            .on_click(move |_, _, cx| {
-                                (action.run)(cx);
-                                t1.update(cx, |t, cx| t.dismiss(id, cx));
-                            }),
-                    )
-                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .child(div().line_clamp(3).child(text))
+                        .when(!below.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(2.)).ml(px(-8.)).children(below))),
+                )
+                .children(inline)
                 .when_some(toast.detail.clone(), |d, tech| {
                     d.child(
                         icon_button(SharedString::from(format!("toast-copy-{id}")), IconName::Copy, 24., false, cx)

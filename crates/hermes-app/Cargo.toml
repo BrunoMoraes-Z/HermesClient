@@ -52,6 +52,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 qrcode = { version = "0.14", default-features = false }
 # MIT
 rfd = "0.15"
+# Pending manual downloads (`<instance>/.hermes/manual-downloads.json`) and the Downloads known folder.
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Only for restoring a maximized window from our caption button (GPUI's `zoom_window` only maximizes on Windows).

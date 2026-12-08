@@ -639,6 +639,7 @@ impl DiscoverState {
             loader: ctx.loader,
         };
         let project = row.id.clone();
+        let target_instance = ctx.id.clone();
         let curseforge = (platform == Platform::CurseForge).then(|| CurseForgeClient::new(http.clone(), CurseForgeConfig::from_env()));
         let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
             jobs.submit(
@@ -659,7 +660,7 @@ impl DiscoverState {
                             .map_err(|e| install_error(&e))
                     }
                 },
-                |outcome: content_install::InstallOutcome, cx| notify_manual(&outcome.manual, cx),
+                move |outcome: content_install::InstallOutcome, cx| notify_manual(&target_instance, &outcome.manual, cx),
                 cx,
             )
         });
@@ -797,19 +798,17 @@ fn install_error(e: &content_install::InstallError) -> hermes_core::jobs::UserFa
     }
 }
 
-/// One toast per dependency the user has to download by hand, with a button to its file page.
-fn notify_manual(manual: &[hermes_platforms::ManualDownload], cx: &mut App) {
-    for m in manual.iter().take(4) {
-        let url = m.page_url.clone();
-        let action = crate::services::toasts::ToastAction {
-            label: Message::new("discover-manual-open-page"),
-            run: std::rc::Rc::new(move |cx: &mut App| cx.open_url(&url)),
-        };
-        let message = Message::new("platforms-manual-download").arg("file", m.file_name.as_str()).arg("url", m.page_url.as_str());
-        AppModels::get(cx).toasts.update(cx, |t, cx| {
-            t.push(crate::services::ToastKind::Info, message, Some(action), cx);
-        });
-    }
+/// Dependencies the user has to download by hand (already recorded in the instance's pending
+/// list): one toast with "Show" (the Content tab's "Missing files") and the first file page.
+fn notify_manual(instance_id: &str, manual: &[hermes_platforms::ManualDownload], cx: &mut App) {
+    use crate::services::missing_files;
+    let Some(first) = manual.first() else { return };
+    let mut actions = vec![missing_files::show_action(instance_id)];
+    actions.extend(missing_files::open_url_action("discover-manual-open-page", first.page_url.clone()));
+    let message = Message::new("missing-toast-install-pending").arg("count", manual.len() as u64);
+    AppModels::get(cx).toasts.update(cx, |t, cx| {
+        t.push_actions(crate::services::ToastKind::Warning, message, actions, cx);
+    });
 }
 
 #[derive(Debug, Clone)]

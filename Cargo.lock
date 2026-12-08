@@ -3467,6 +3467,7 @@ name = "hermes-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "directories",
  "fluent-bundle",
  "fluent-syntax",
  "futures",
@@ -3488,6 +3489,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest",
  "rfd",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "sys-locale",

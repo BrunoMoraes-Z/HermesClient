@@ -655,6 +655,7 @@ The implementation batches `POST /v1/mods`, `POST /v1/mods/files` and `POST /v1/
   4. "Open all links in the browser" and "Add folder…" buttons. Also accept drag and drop.
   5. When all are found, copy (or move, optionally) them to the destination and continue the installation. Allow "continue without these mods", with a warning.
 - Check `allowModDistribution` **before** starting the pack download, to inform the user right at the start. (The pack resolver already reports such files as `ManualDownload` entries.)
+- **Implemented** (`hermes-app` `services::{manual, missing_files}`, `ui::missing_files`): files not found at install time are kept per instance in `<instance>/.hermes/manual-downloads.json` and listed in the instance's Content tab ("Missing files": open download page, "Locate file…" verified by hash, "Check Downloads again", remove). While anything is pending the Downloads folder is polled every 2 s (own polling watcher, no extra dependency): only complete files (unchanged size and mtime across two polls, `.crdownload`/`.part`/`.tmp` names ignored) whose size matches are hashed, each (path, size, mtime) once; a match is copied zip-slip-safe to its destination, recorded in `hermes.lock` with its CurseForge source, and removed from the list. Files dropped onto an instance are matched against the pending list first. Launching with required files missing asks first ("Show" / "Launch anyway").
 
 #### 5.2.4 Modpack format (zip)
 

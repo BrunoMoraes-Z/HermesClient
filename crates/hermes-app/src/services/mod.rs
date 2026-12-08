@@ -37,6 +37,8 @@ pub mod java;
 pub mod jobs;
 pub mod launch;
 pub mod logs;
+pub mod manual;
+pub mod missing_files;
 pub mod servers;
 pub mod sessions;
 pub mod settings;
@@ -151,6 +153,8 @@ pub struct AppModels {
     pub sessions: Entity<RunningSessions>,
     pub settings: Entity<Settings>,
     pub toasts: Entity<Toasts>,
+    /// Pending manual downloads of every instance + the Downloads watcher.
+    pub missing: Entity<missing_files::MissingFiles>,
 }
 
 impl Global for AppModels {}
@@ -165,7 +169,8 @@ impl AppModels {
         let sessions = cx.new(|_| RunningSessions::new(mock));
         let instances = cx.new(|cx| InstanceList::new(mock, cx));
         let accounts = cx.new(|cx| AccountStore::new(mock, cx));
-        cx.set_global(AppModels { instances: instances.clone(), jobs, accounts, sessions, settings, toasts });
+        let missing = cx.new(|cx| missing_files::MissingFiles::new(mock, instances.clone(), jobs.clone(), cx));
+        cx.set_global(AppModels { instances: instances.clone(), jobs, accounts, sessions, settings, toasts, missing });
         instances.update(cx, |list, cx| list.refresh(cx));
         if mock {
             mock_jobs(&models_jobs(cx), cx);
@@ -205,6 +210,25 @@ fn mock_jobs(jobs: &Entity<JobManager>, cx: &mut App) {
                         std::future::pending::<()>().await;
                         Ok(())
                     }
+                },
+                |_: (), _| {},
+                cx,
+            );
+        });
+    }
+    // A content install that failed on a file its author only lets users download by hand (the
+    // tasks panel renders the error's actions as buttons). Only with `HERMES_MOCK_MANUAL=job`.
+    let wanted = std::env::var("HERMES_MOCK_MANUAL").is_ok_and(|v| v == "job");
+    let blocked = crate::mock::pending_manual().remove("cobblemon").and_then(|v| v.into_iter().next()).filter(|_| wanted);
+    if let Some(file) = blocked {
+        let request = JobRequest::new(JobKind::UpdateContent, Message::new("job-update-content").arg("name", "Xaero's World Map"))
+            .instance("cobblemon");
+        jobs.update(cx, |j, cx| {
+            j.submit(
+                request,
+                move |_| {
+                    let err = hermes_platforms::PlatformError::ManualDownload(Box::new(file.download.clone())).to_user_error();
+                    async move { Err::<(), _>(err) }
                 },
                 |_: (), _| {},
                 cx,

@@ -31,6 +31,8 @@ pub struct LaunchOptions {
     pub offline: bool,
     /// Join this server directly (`host[:port]`).
     pub server: Option<String>,
+    /// Launch even though required manual downloads are still missing ("Launch anyway").
+    pub ignore_missing_files: bool,
 }
 
 #[derive(Clone)]

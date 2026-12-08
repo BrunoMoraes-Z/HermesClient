@@ -248,6 +248,39 @@ pub fn jar_mods(instance_id: &str) -> Vec<crate::services::jarmods::JarModVm> {
     ]
 }
 
+/// Pending manual downloads of the mock instances (Content → "Missing files" banner; Play on
+/// Cobblemon shows the launch guard).
+pub fn pending_manual() -> std::collections::HashMap<String, Vec<crate::services::manual::PendingFile>> {
+    use crate::services::manual::PendingFile;
+    use hermes_platforms::{FileHashes, ManualDownload, Platform};
+    let file = |title: &str, slug: &str, project: &str, file_id: &str, name: &str, dest: &str, size: u64, required: bool| {
+        PendingFile::new(
+            ManualDownload {
+                platform: Platform::CurseForge,
+                page_url: format!("https://www.curseforge.com/minecraft/{slug}/download/{file_id}"),
+                file_name: name.into(),
+                project_id: project.into(),
+                file_id: file_id.into(),
+                size: Some(size),
+                hashes: FileHashes { sha1: Some("0".repeat(40)), murmur2: Some(1), ..FileHashes::default() },
+                dest_rel: Some(format!("{dest}/{name}")),
+            },
+            Some(title.into()),
+            required,
+        )
+    };
+    let mut map = std::collections::HashMap::new();
+    map.insert(
+        "cobblemon".to_owned(),
+        vec![
+            file("Xaero's World Map", "mc-mods/xaeros-world-map", "317780", "5658219", "XaerosWorldMap_1.39.2_Fabric_1.21.jar", "mods", 1_284_311, true),
+            file("Cobblemon Additions", "mc-mods/cobblemon-additions", "1028456", "5811094", "cobblemon-additions-2.3.0.jar", "mods", 412_908, true),
+            file("Cobblemon Pastel Pack", "texture-packs/cobblemon-pastel", "1094471", "5790333", "Cobblemon-Pastel-1.3.zip", "resourcepacks", 8_902_114, false),
+        ],
+    );
+    map
+}
+
 /// Log lines of the mock running session (Logs tab).
 pub fn log_lines() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
     vec![

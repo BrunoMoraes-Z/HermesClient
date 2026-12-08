@@ -16,6 +16,7 @@ pub mod instance_settings;
 pub mod instance_worlds;
 pub mod library;
 pub mod menu;
+pub mod missing_files;
 pub mod new_instance;
 pub mod settings_pages;
 pub mod settings_view;

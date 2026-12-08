@@ -119,6 +119,14 @@ impl RunningSessions {
         if models.jobs.read(cx).is_locked(instance_id) {
             return;
         }
+        // Required files the author only lets users download by hand are still missing.
+        if !options.ignore_missing_files {
+            let missing = models.missing.read(cx).required_count(instance_id);
+            if missing > 0 {
+                super::missing_files::launch_blocked(&inst.id, &inst.name, missing, options, cx);
+                return;
+            }
+        }
         let (Some(dir), Some(config)) = (inst.dir.clone(), inst.config.clone()) else {
             // Mock instance: go straight to a fake running session.
             self.attach_mock(&inst.id, &inst.name, cx);

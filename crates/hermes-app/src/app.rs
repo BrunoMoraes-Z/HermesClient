@@ -293,6 +293,10 @@ impl HermesApp {
         subs.push(cx.observe(&m.sessions, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.settings, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.toasts, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.missing, |_, _, cx| cx.notify()));
+        // Lets models and toast actions navigate (e.g. "Show" missing files).
+        let shell = cx.entity().downgrade();
+        cx.set_global(crate::services::missing_files::ShellHandle(shell));
 
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -310,7 +314,7 @@ impl HermesApp {
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
                 }
-                let opts = crate::services::launch::LaunchOptions { offline: mode == "offline", server: None };
+                let opts = crate::services::launch::LaunchOptions { offline: mode == "offline", ..Default::default() };
                 sessions.update(cx, |s, cx| s.play(&id, opts, cx));
             })
             .detach();
@@ -534,6 +538,11 @@ impl Render for HermesApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
+                            // Drag and drop of jars/zips/mrpacks (design system §5).
+                            .drag_over::<gpui_kit::ExternalPaths>(move |s, _, _, _| s.bg(c.accent_soft))
+                            .on_drop(cx.listener(|this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                                this.on_files_dropped(paths.paths().to_vec(), cx)
+                            }))
                             .child(content),
                     )
                     .when_some(batch_bar, |d, b| d.child(b))

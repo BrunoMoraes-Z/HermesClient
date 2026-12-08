@@ -23,6 +23,8 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 | `HERMES_START_DISCOVER=<technic\|ftb>[/<slug\|id>]` | Discover opens on that source (modpacks) and, with a slug/id, on that pack's details (screenshots) |
 | `HERMES_MOCK_JARMODS=mismatch` | Mock mode: the 1.2.5 instance's ModLoader is a 1.2.4 build (version mismatch warning, screenshots) |
 | `HERMES_MOCK_LOGIN=not-approved` | Mock mode: the Microsoft login modal shows the "client ID not approved by Mojang" error (screenshots) |
+| `HERMES_MOCK_MANUAL=job` | Mock mode: adds a content install that failed on a file its author only allows to download manually (tasks panel / toast action buttons, screenshots) |
+| `HERMES_DOWNLOADS_DIR=<dir>` | Folder watched for manual downloads instead of the user's Downloads folder (end-to-end checks, screenshots) |
 
 ## UI stack: GPUI Kit 0.13 (gpui-component 0.13 + gpui-pre 0.3.16)
 
@@ -69,6 +71,7 @@ emit `gpui::` paths — this is the alias GPUI Kit documents.
 | `services::jobs` | Job queue: per-instance lock, max 4 in parallel, progress pulled at 20 Hz, cancel, retry, failures as `UserFacingError` |
 | `services::launch` | Adapter over `hermes-launch` (`prepare` → `launch` → `GameEvent` stream, kill) |
 | `services::{content, servers, controls, logs, java}` | Blocking/async domain helpers of the instance tabs (lock index + Modrinth update check, `servers.dat` + ping, `options.txt` keybinds, log parsing/history, Java helpers) |
+| `services::{manual, missing_files}` | Pending manual downloads ("Blocked mods", `docs/03` §5.2.3): per-instance list in `<instance>/.hermes/manual-downloads.json`, hash matching (SHA-1, else CurseForge fingerprint; never by name), Downloads polling watcher (every 2 s while anything is pending; complete files only: unchanged size/mtime across two polls, `.crdownload`/`.part`/`.tmp` ignored, each stamp hashed once), zip-slip-safe placement + `hermes.lock` update, drag and drop classification (validated zip, resource/shader pack scanner, no overwrite), launch guard ("Show" / "Launch anyway") |
 | `services::tokens` | `hermes-auth` `TokenStore` backed by the `hermes-store` encrypted vault |
 | `app` | Root view `HermesApp`: `Route` enum (incl. modal routes), history (Alt ←/→), overlays, context menu, per-screen state (`HermesApp::screen`) |
 | `ui::shell`, `ui::tasks`, `ui::menu` | Rail, top bar (breadcrumb, Ctrl K, running pill with stop, tasks badge), command palette; tasks popover and toasts; context menu |
@@ -77,6 +80,7 @@ emit `gpui::` paths — this is the alias GPUI Kit documents.
 | `ui::instance*` | Instance header (stats, Play + menu, more menu) and the Content, Worlds, Servers, Controls, Logs and Settings (General / Java and memory / Sandbox and network) tabs |
 | `ui::instance_worlds` | Worlds tab: `saves/` list from `level.dat` (GZIP NBT via `hermes_instance::worlds`), backup to zip (job, rotated in `<instance>/.hermes/backups/`), restore (never overwrites), copy to another instance (job), move to trash with Undo, per-world data packs (enable/disable in `level.dat`, add, remove) |
 | `ui::technic_install` | Technic from Discover: details (Platform API + Solder builds), install job into a new instance (Solder mods MD5-verified, pack zip otherwise, zip-slip-safe extraction, `bin/modpack.jar` → jar mod / Forge through `hermes_launch::legacy`) |
+| `ui::missing_files` | Content tab "Missing files" section ("Open download page", "Locate file…" with hash check, "Check Downloads again", "Open all pages", remove), files dropped onto the window (instance page: pending files first, then content; elsewhere modpacks open the import), `ErrorAction` buttons of failed jobs in the tasks panel |
 | `ui::{discover, new_instance, icon_picker, accounts, settings_pages::*}` | Routed screens (entry points `render(app, window, cx)`) |
 | `ui::settings_view` | Settings: Appearance (6 themes live, accent, language, follow system, density, reduce motion) |
 | `ui::widgets` | Buttons, chips, tags, keycaps, art, progress bar, "under construction" placeholder |

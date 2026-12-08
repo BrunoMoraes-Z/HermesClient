@@ -15,6 +15,8 @@ use hermes_platforms::modrinth::ModrinthClient;
 use hermes_platforms::{DependencyKind, ManualDownload, Platform, PlatformError, ProjectType, ProjectVersion, ReleaseChannel, VersionFilter};
 use tokio_util::sync::CancellationToken;
 
+use crate::services::manual::PendingFile;
+
 /// Hard cap on the dependency walk (a malicious or broken graph must not loop forever).
 pub const MAX_DEPENDENCIES: usize = 64;
 
@@ -304,15 +306,9 @@ fn lock_source(platform: Platform, project_id: &str, version_id: &str) -> Conten
 }
 
 /// Folders searched for files the user downloaded by hand ("Blocked mods" flow): the user's
-/// `Downloads` folder (`%USERPROFILE%\Downloads` / `$HOME/Downloads`).
+/// Downloads folder (OS known folder, else `~/Downloads`).
 pub fn manual_search_dirs() -> Vec<PathBuf> {
-    ["USERPROFILE", "HOME"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(|home| PathBuf::from(home).join("Downloads"))
-        .filter(|p| p.is_dir())
-        .take(1)
-        .collect()
+    crate::services::manual::downloads_dirs()
 }
 
 /// Downloads the versions (hash verified) into the instance and updates `hermes.lock`.
@@ -378,12 +374,27 @@ pub async fn install_versions(
         })
         .await
         .map_err(|_| InstallError::Unsupported)?;
+        let mut root_missing = None;
         for (i, (root, m, source)) in blocked.into_iter().enumerate() {
             match placed.iter().find(|(idx, _)| *idx == i) {
                 Some((_, dest)) => planned.push((m.dest_rel.clone().unwrap_or_default(), dest.clone(), source)),
-                None if root => return Err(PlatformError::ManualDownload(Box::new(m)).into()),
+                None if root => root_missing = Some(m),
                 None => manual.push(m),
             }
+        }
+        // Remember what is still missing: the Content tab lists it and the Downloads watcher
+        // picks it up once the user downloads it.
+        let record: Vec<PendingFile> =
+            root_missing.iter().chain(manual.iter()).map(|m| PendingFile::new(m.clone(), None, true)).collect();
+        if !record.is_empty() {
+            let instance_dir = target.instance_dir.clone();
+            let saved = tokio::task::spawn_blocking(move || crate::services::manual::add_pending(&instance_dir, record)).await;
+            if let Ok(Err(e)) = saved {
+                tracing::warn!("could not record the pending manual downloads: {e}");
+            }
+        }
+        if let Some(m) = root_missing {
+            return Err(PlatformError::ManualDownload(Box::new(m)).into());
         }
     }
     progress.stage(Stage::DownloadingContent);
@@ -513,6 +524,9 @@ mod tests {
         assert_eq!(out.manual[0].dest_rel.as_deref(), Some("mods/dep-2.0.jar"));
         assert!(target.game_dir.join("mods/root-1.0.jar").is_file());
         assert!(installed_curseforge_projects(&target.instance_dir).contains(&10));
+        // The missing dependency is remembered for the Content tab and the Downloads watcher.
+        let pending = crate::services::manual::load_pending(&target.instance_dir);
+        assert_eq!(pending.iter().map(|p| p.dest_rel()).collect::<Vec<_>>(), vec!["mods/dep-2.0.jar"]);
 
         // The picked project itself not downloaded yet: the error carries the file page.
         std::fs::remove_file(downloads.join("root-1.0.jar")).unwrap();
@@ -520,6 +534,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, InstallError::Platform(PlatformError::ManualDownload(_))), "{err:?}");
+        let pending = crate::services::manual::load_pending(&target.instance_dir);
+        assert_eq!(pending.len(), 2, "the blocked root is remembered too");
     }
 
     #[test]

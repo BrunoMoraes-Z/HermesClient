@@ -237,8 +237,19 @@ pub async fn install(
     }
     tokio::task::spawn_blocking(move || -> Result<(), ImportError> {
         let placed = place_manual_files(&plan2.manual, &manual_dirs, &game2);
-        if placed < plan2.manual.len() {
-            tracing::warn!(missing = plan2.manual.len() - placed, "modpack files blocked by their authors were not found and are missing");
+        if placed.len() < plan2.manual.len() {
+            tracing::info!(missing = plan2.manual.len() - placed.len(), "modpack files blocked by their authors must be downloaded manually");
+            // Listed in the instance's Content tab; the Downloads watcher places them later.
+            let pending: Vec<crate::services::manual::PendingFile> = plan2
+                .manual
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !placed.contains(i))
+                .map(|(_, m)| crate::services::manual::PendingFile::new(m.clone(), None, true))
+                .collect();
+            if let Err(e) = crate::services::manual::add_pending(&dir, pending) {
+                tracing::warn!("could not record the pending manual downloads: {e}");
+            }
         }
         let mut archive = SafeArchive::open(open(&path)?, PackLimits::default())?;
         archive.extract_overrides(&plan2.overrides, &game2)?;
@@ -273,10 +284,10 @@ pub async fn install(
 }
 
 /// Copies the manually downloaded files found in `dirs` (matched by hash) to their place in the
-/// game dir. Returns how many were placed.
-pub fn place_manual_files(manual: &[ManualDownload], dirs: &[PathBuf], game_dir: &std::path::Path) -> usize {
+/// game dir. Returns the indexes (into `manual`) of the files placed.
+pub fn place_manual_files(manual: &[ManualDownload], dirs: &[PathBuf], game_dir: &std::path::Path) -> Vec<usize> {
     if manual.is_empty() {
-        return 0;
+        return Vec::new();
     }
     hermes_platforms::pack::find_manual_downloads(dirs, manual)
         .into_iter()
@@ -287,7 +298,8 @@ pub fn place_manual_files(manual: &[ManualDownload], dirs: &[PathBuf], game_dir:
                 false
             }
         })
-        .count()
+        .map(|f| f.index)
+        .collect()
 }
 
 #[cfg(test)]
@@ -357,9 +369,9 @@ mod tests {
             dest_rel: Some("mods/blocked-mod-1.0.jar".into()),
         };
         let game = d.path().join("game");
-        assert_eq!(place_manual_files(std::slice::from_ref(&m), std::slice::from_ref(&downloads), &game), 1);
+        assert_eq!(place_manual_files(std::slice::from_ref(&m), std::slice::from_ref(&downloads), &game), vec![0]);
         assert_eq!(std::fs::read(game.join("mods/blocked-mod-1.0.jar")).unwrap(), b"blocked bytes");
-        assert_eq!(place_manual_files(&[m], &[d.path().join("nowhere")], &d.path().join("game2")), 0);
+        assert!(place_manual_files(&[m], &[d.path().join("nowhere")], &d.path().join("game2")).is_empty());
     }
 
     /// Real CurseForge pack install through this module (network + API key). Run explicitly:
