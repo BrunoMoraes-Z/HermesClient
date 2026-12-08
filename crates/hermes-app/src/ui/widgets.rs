@@ -26,13 +26,32 @@ pub fn live_icon(name: IconName, size: f32, color: Hsla) -> AnyElement {
 }
 
 /// A spinning `LoaderCircle` (one turn per second, linear).
+///
+/// A spinner is a status indicator, not decoration, so it keeps turning when "reduce motion" is
+/// on (GPUI freezes `with_animation` elements then, which happens whenever Windows' animation
+/// effects are off). With reduce motion it turns in 8 discrete steps instead of continuously.
 pub fn spinner(size: f32, color: Hsla) -> AnyElement {
-    use gpui_kit::{Animation, AnimationExt as _, Transformation, percentage};
-    icon(IconName::LoaderCircle, size, color)
-        .with_animation("spinner", Animation::new(std::time::Duration::from_secs(1)).repeat(), |icon, delta| {
-            icon.transform(Transformation::rotate(percentage(delta)))
-        })
-        .into_any_element()
+    Spinner { size, color }.into_any_element()
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct Spinner {
+    size: f32,
+    color: Hsla,
+}
+
+impl gpui_kit::RenderOnce for Spinner {
+    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+        static EPOCH: OnceLock<Instant> = OnceLock::new();
+        // Shared epoch: every spinner on screen turns in sync.
+        let turn = EPOCH.get_or_init(Instant::now).elapsed().as_secs_f32() % 1.0;
+        let turn = if cx.reduce_motion() { (turn * 8.).floor() / 8. } else { turn };
+        window.request_animation_frame();
+        icon(IconName::LoaderCircle, self.size, self.color)
+            .transform(gpui_kit::Transformation::rotate(gpui_kit::percentage(turn)))
+    }
 }
 
 /// Column/section label: 11 / 600, upper case.
