@@ -21,6 +21,9 @@ enum PaletteAction {
     Theme(String),
     NewInstance,
     Play(String),
+    AddMicrosoft,
+    CreateOffline,
+    SwitchAccount(String),
 }
 
 struct PaletteItem {
@@ -115,7 +118,7 @@ impl HermesApp {
                 cx,
             ))
             .child(
-                // Account avatar (mock: a Steve-like pixel head).
+                // Account avatar: the active account's skin head (face + hat layer).
                 div()
                     .id("nav-account")
                     .size(px(32.))
@@ -123,21 +126,20 @@ impl HermesApp {
                     .rounded(px(6.))
                     .overflow_hidden()
                     .cursor_pointer()
-                    .flex()
-                    .flex_col()
-                    .child(div().h(px(10.)).bg(rgb(0x3B2A1E)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .bg(rgb(0xC49A6C))
-                            .flex()
-                            .justify_center()
-                            .gap(px(8.))
-                            .pt(px(4.))
-                            .child(div().size(px(4.)).bg(rgb(0x3A4FA0)))
-                            .child(div().size(px(4.)).bg(rgb(0x3A4FA0))),
+                    .child(crate::ui::skin_view::active_account_head(32., cx))
+                    // Account switcher (left or right click), next to the rail.
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Left,
+                        cx.listener(|this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                            this.open_account_switcher(gpui_kit::point(px(76.), ev.position.y), cx)
+                        }),
                     )
-                    .on_click(click(cx, |this, _, cx| this.navigate(Route::Accounts, cx))),
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Right,
+                        cx.listener(|this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                            this.open_account_switcher(gpui_kit::point(px(76.), ev.position.y), cx)
+                        }),
+                    ),
             )
             .into_any_element()
     }
@@ -383,6 +385,48 @@ impl HermesApp {
                 action: PaletteAction::Go(Route::Instance { id: i.id.clone(), tab: crate::app::InstanceTab::Content }),
             });
         }
+        // Accounts: add, create an offline profile, switch, manage.
+        let (accounts, default, ms_available) = {
+            let s = AppModels::get(cx).accounts.read(cx);
+            (
+                crate::ui::account_switcher::switcher_entries(&s.accounts, s.default.as_deref()),
+                s.default.clone(),
+                s.microsoft_available,
+            )
+        };
+        if ms_available {
+            items.push(PaletteItem {
+                icon: IconName::UserPlus,
+                label: t(cx, "switcher-add-microsoft"),
+                hint: t(cx, "palette-kind-action"),
+                action: PaletteAction::AddMicrosoft,
+            });
+        }
+        items.push(PaletteItem {
+            icon: IconName::UserRoundPlus,
+            label: t(cx, "switcher-create-offline"),
+            hint: t(cx, "palette-kind-action"),
+            action: PaletteAction::CreateOffline,
+        });
+        for a in accounts {
+            let active = default.as_deref() == Some(a.id.as_str());
+            items.push(PaletteItem {
+                icon: if a.kind == hermes_core::AccountKind::Microsoft {
+                    IconName::UserRound
+                } else {
+                    IconName::WifiOff
+                },
+                label: ta(cx, "palette-switch-account", crate::args![("name", a.name.clone())]),
+                hint: if active { t(cx, "palette-kind-active") } else { t(cx, "palette-kind-account") },
+                action: PaletteAction::SwitchAccount(a.id),
+            });
+        }
+        items.push(PaletteItem {
+            icon: IconName::UserCog,
+            label: t(cx, "palette-manage-accounts"),
+            hint: t(cx, "palette-kind-screen"),
+            action: PaletteAction::Go(Route::Accounts),
+        });
         let theme_ids: Vec<String> =
             cx.global::<crate::settings::AppSettings>().themes.all().map(|t| t.id.clone()).collect();
         for id in theme_ids {
@@ -409,6 +453,9 @@ impl HermesApp {
             PaletteAction::Play(id) => AppModels::get(cx)
                 .sessions
                 .update(cx, |s, cx| s.play(&id, crate::services::launch::LaunchOptions::default(), cx)),
+            PaletteAction::AddMicrosoft => self.add_microsoft_account(window, cx),
+            PaletteAction::CreateOffline => self.create_offline_profile(window, cx),
+            PaletteAction::SwitchAccount(id) => self.switch_account(&id, cx),
         }
     }
 

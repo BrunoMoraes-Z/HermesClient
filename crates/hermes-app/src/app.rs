@@ -144,6 +144,8 @@ pub enum Overlay {
     None,
     Palette,
     Tasks,
+    /// "Play offline" / "Create offline profile" dialog (`ui::account_switcher`).
+    OfflinePlay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -501,11 +503,12 @@ impl Render for HermesApp {
         let modal = self.render_modal(self.history.current.clone(), window, cx);
         let batch_bar = self.render_batch_bar(cx);
         let toasts = crate::ui::tasks::render_toasts(cx);
-        let menu = self.render_menu(cx);
+        let menu = self.render_menu(window, cx);
         let overlay = match self.overlay {
             Overlay::None => None,
             Overlay::Palette => Some(self.render_palette(window, cx)),
             Overlay::Tasks => Some(self.render_tasks(cx)),
+            Overlay::OfflinePlay => Some(self.render_offline_dialog(window, cx)),
         };
         div()
             .id("hermes-root")

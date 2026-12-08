@@ -3,6 +3,7 @@
 //! Existing screens are `impl HermesApp` render methods (library, instance, settings_view, shell);
 //! routed screens added later expose `render(app, window, cx)` free functions (see `crate::app`).
 
+pub mod account_switcher;
 pub mod accounts;
 pub mod discover;
 pub mod icon_picker;
@@ -34,5 +35,7 @@ pub mod new_instance_view;
 pub mod pack_import;
 pub mod qr;
 pub mod remote_image;
+pub mod skin_art;
+pub mod skin_store;
 pub mod skin_view;
 pub mod technic_install;

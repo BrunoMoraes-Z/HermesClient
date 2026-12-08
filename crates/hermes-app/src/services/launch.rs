@@ -29,6 +29,9 @@ pub const SIMULATED: bool = false;
 pub struct LaunchOptions {
     /// Play offline (no token refresh; offline credentials with the account's name).
     pub offline: bool,
+    /// Offline play with this player name instead of the default account's (the "Play offline"
+    /// dialog). Validated by the caller; only used with `offline`.
+    pub offline_name: Option<String>,
     /// Join this server directly (`host[:port]`).
     pub server: Option<String>,
     /// Launch even though required manual downloads are still missing ("Launch anyway").
@@ -103,6 +106,17 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     };
     // Credentials.
     let credentials = match (&req.account, &req.accounts) {
+        _ if req.options.offline && req.options.offline_name.is_some() => {
+            let name = req.options.offline_name.as_deref().unwrap_or_default();
+            if !hermes_auth::is_valid_offline_name(name) {
+                return Err(user_error(&hermes_auth::AuthError::InvalidOfflineName));
+            }
+            // Same policy as offline accounts (docs/03 §1.9).
+            if req.accounts.as_ref().is_some_and(|m| !m.offline_allowed()) {
+                return Err(user_error(&hermes_auth::AuthError::OfflineNotAllowed));
+            }
+            Credentials::offline(name)
+        }
         (Some(acc), _) if req.options.offline => Credentials::offline(&acc.profile.name),
         (Some(acc), Some(manager)) => Credentials::for_account(manager, &acc.id).await.map_err(|e| user_error(&e))?,
         _ => {

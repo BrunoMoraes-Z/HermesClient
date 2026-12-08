@@ -448,9 +448,8 @@ impl HermesApp {
                 .disabled(busy),
             );
             entries.push(
-                MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |_, _, cx| {
-                    let opts = LaunchOptions { offline: true, ..Default::default() };
-                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&i2, opts, cx));
+                MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |this, w, cx| {
+                    this.play_offline(&i2, w, cx)
                 })
                 .disabled(busy),
             );
