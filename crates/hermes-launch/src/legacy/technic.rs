@@ -140,6 +140,24 @@ pub fn apply_to_config(pack: &TechnicLegacyPack, cfg: &mut InstanceConfig, game_
     Ok(())
 }
 
+/// Import hook for Technic packs: call once the pack files (modpack zip or every Solder mod) are
+/// extracted into the instance's game directory. Detects the layout, updates and saves the
+/// instance configuration and returns what was found. `minecraft` is the build's Minecraft
+/// version (Solder `minecraft`, else the platform API's), used when the pack does not say.
+/// Synchronous: run in `spawn_blocking`.
+pub fn finalize_technic_import(
+    repo: &hermes_instance::InstanceRepo,
+    id: &hermes_core::InstanceId,
+    minecraft: Option<&str>,
+) -> Result<TechnicLegacyPack> {
+    let li = repo.load(id).map_err(|e| LegacyError::TechnicInvalid { detail: format!("load instance: {e}") })?;
+    let pack = detect_technic_pack(&li.game_dir(), minecraft)?;
+    let mut cfg = li.config.clone();
+    apply_to_config(&pack, &mut cfg, hermes_instance::repo::GAME_DIR)?;
+    repo.save(&cfg).map_err(|e| LegacyError::TechnicInvalid { detail: format!("save instance: {e}") })?;
+    Ok(pack)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +213,20 @@ mod tests {
         assert_eq!(cfg.game.version, "1.2.5");
         assert_eq!(cfg.jar_mods.len(), 1);
         assert_eq!(cfg.jar_mods[0].path, ".minecraft/bin/modpack.jar");
+
+        // Import hook: Solder mods already extracted into a new instance's game directory.
+        let data = tempfile::tempdir().unwrap();
+        let dirs = hermes_store::DataDirs::at(data.path());
+        dirs.ensure().unwrap();
+        let repo = hermes_instance::InstanceRepo::new(dirs);
+        let li = repo.create(hermes_instance::NewInstance::vanilla("Tekkit", "1.4.7")).unwrap();
+        std::fs::create_dir_all(li.game_dir().join("bin")).unwrap();
+        std::fs::copy(d.path().join("bin/modpack.jar"), li.game_dir().join("bin/modpack.jar")).unwrap();
+        let found = finalize_technic_import(&repo, &li.id, Some("1.4.7")).unwrap();
+        assert_eq!(found.minecraft.as_deref(), Some("1.2.5"));
+        let saved = repo.load(&li.id).unwrap().config;
+        assert_eq!(saved.game.version, "1.2.5");
+        assert_eq!(saved.jar_mods[0].path, ".minecraft/bin/modpack.jar");
 
         let empty = tempfile::tempdir().unwrap();
         let v = detect_technic_pack(empty.path(), Some("1.5.2")).unwrap();

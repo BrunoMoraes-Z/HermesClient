@@ -33,6 +33,12 @@ pub enum LegacyError {
     /// A Technic pack could not be interpreted.
     #[error("invalid Technic pack: {detail}")]
     TechnicInvalid { detail: String },
+    /// No archived ModLoaderMP build exists for this Minecraft version.
+    #[error("no archived ModLoaderMP build for Minecraft {game}")]
+    ModLoaderMpUnavailable { game: String },
+    /// A MultiMC/Prism instance export could not be interpreted.
+    #[error("invalid MultiMC/Prism instance export: {detail}")]
+    MmcInvalid { detail: String },
     #[error(transparent)]
     Net(#[from] NetError),
     #[error("I/O error at {}: {source}", path.display())]
@@ -83,6 +89,10 @@ impl Localize for LegacyError {
                 Message::new("launch-legacy-fml-library-unavailable").arg("file", file.as_str())
             }
             Self::TechnicInvalid { .. } => Message::new("launch-legacy-technic-invalid"),
+            Self::ModLoaderMpUnavailable { game } => {
+                Message::new("launch-legacy-modloadermp-unavailable").arg("game", game.as_str())
+            }
+            Self::MmcInvalid { .. } => Message::new("launch-legacy-mmc-invalid"),
             Self::Net(e) => e.message(),
             Self::Io { path, .. } => Message::new("launch-legacy-io").arg("path", path.display().to_string()),
             Self::Cancelled => Message::new("launch-legacy-cancelled"),
@@ -101,6 +111,8 @@ pub const EMITTED_IDS: &[&str] = &[
     "launch-legacy-modloader-required",
     "launch-legacy-fml-library-unavailable",
     "launch-legacy-technic-invalid",
+    "launch-legacy-modloadermp-unavailable",
+    "launch-legacy-mmc-invalid",
     "launch-legacy-io",
     "launch-legacy-cancelled",
 ];

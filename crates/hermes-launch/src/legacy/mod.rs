@@ -10,20 +10,26 @@
 //! - [`fml`]: reads what FML 1.3–1.5 will download at runtime (`CoreFMLLibraries`,
 //!   `fmlversion.properties`) and pre-places those files in `<gameDir>/lib/` from the verified
 //!   sources of `hermes_meta::library_corrections()`;
-//! - [`technic`]: detects the loader of a Technic pack (`bin/modpack.jar`, `bin/version.json`).
+//! - [`technic`]: detects the loader of a Technic pack (`bin/modpack.jar`, `bin/version.json`);
+//! - [`modloader`]: the "add ModLoader / jar mod" flow and the archived ModLoaderMP download;
+//! - [`mmc`]: import of MultiMC/Prism instance exports;
+//! - [`fixes`]: the launcher's legacy jar (Java agent for retired services, applet-style launch).
 //!
 //! Pipeline hook: [`prepare_legacy`] runs after the vanilla files are downloaded and returns the
 //! jar to put on the classpath instead of the vanilla client jar.
 //!
 //! Very old versions, handled elsewhere or documented (see `crates/hermes-launch/README.md`):
 //! `map_to_resources`/`virtual` assets are materialized by the pipeline; Mojang's JSONs for
-//! ≤ 1.5.2 start through LaunchWrapper (its default `VanillaTweaker`) and ≤ 1.12.2 need Java 8;
-//! the dead skin/sound servers of old versions are a later "legacy fixes" task.
+//! ≤ 1.5.2 start through LaunchWrapper (its default `VanillaTweaker`), except ModLoader jars (see
+//! [`fixes`]), and ≤ 1.12.2 need Java 8. Research notes: `docs/legacy-research.md`.
 
 pub mod error;
+pub mod fixes;
 pub mod fml;
 pub mod forge;
 pub mod jarmod;
+pub mod mmc;
+pub mod modloader;
 pub mod technic;
 
 use std::path::{Component, Path, PathBuf};
@@ -55,6 +61,50 @@ pub fn jarmod_dir(instance_dir: &Path) -> PathBuf {
 pub fn appdata_override(layout: hermes_meta::AssetLayout, instance_dir: &Path, game_dir: &Path) -> Option<PathBuf> {
     let fits = game_dir.parent() == Some(instance_dir) && game_dir.file_name().is_some_and(|n| n == ".minecraft");
     (cfg!(windows) && layout == hermes_meta::AssetLayout::MapToResources && fits).then(|| instance_dir.to_path_buf())
+}
+
+/// Launch changes for legacy versions (see [`legacy_launch_adjustments`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegacyLaunchAdjustments {
+    /// `-javaagent` for the legacy fixes.
+    pub jvm_args: Vec<String>,
+    /// Main class replacing LaunchWrapper (applet-style launch).
+    pub main_class: Option<String>,
+    /// Extra classpath entries (the launcher's legacy jar).
+    pub classpath: Vec<PathBuf>,
+}
+
+/// Pipeline hook for pre-1.6 versions: installs the launcher's legacy jar ([`fixes`]) and returns
+/// the `-javaagent` argument (unless the instance turned the fixes off) and, when the client jar
+/// carries ModLoader without FML's relauncher, the applet-style main class that replaces
+/// LaunchWrapper (whose `jar:` code sources break ModLoader's self-location).
+pub async fn legacy_launch_adjustments(
+    ctx: &LaunchContext,
+    cfg: &InstanceConfig,
+    layout: hermes_meta::AssetLayout,
+    main_class: &str,
+    client_jar: &Path,
+    credentials: &crate::account::Credentials,
+) -> Result<LegacyLaunchAdjustments> {
+    let mut out = LegacyLaunchAdjustments::default();
+    let fixes_on = fixes::applies(layout, cfg.launch.disable_legacy_fixes);
+    let applet = layout == hermes_meta::AssetLayout::MapToResources && main_class == fixes::LAUNCHWRAPPER_MAIN && {
+        let jar = client_jar.to_owned();
+        blocking(move || fixes::needs_applet_launch(&jar)).await?
+    };
+    if !fixes_on && !applet {
+        return Ok(out);
+    }
+    let libraries = ctx.dirs.libraries();
+    let agent = blocking(move || fixes::install_agent(&libraries)).await?;
+    if fixes_on {
+        out.jvm_args.push(fixes::agent_jvm_arg(credentials));
+    }
+    if applet {
+        out.main_class = Some(fixes::APPLET_MAIN.to_owned());
+        out.classpath.push(agent);
+    }
+    Ok(out)
 }
 
 /// Result of [`prepare_legacy`].
@@ -125,20 +175,38 @@ pub async fn prepare_legacy(
         let jar = fetch_jar_mod_forge(&ctx.http, &ctx.downloader, &ctx.dirs.libraries(), game, &version, FORGE_MAVEN, cancel)
             .await?;
         if forge::may_need_modloader(game) {
-            let (forge_jar, mods): (PathBuf, Vec<PathBuf>) = (jar.clone(), before.iter().chain(&after).cloned().collect());
-            let has_modloader = blocking(move || {
-                if jarmod::archive_contains(&forge_jar, "ModLoader.class")? {
-                    return Ok(true);
-                }
-                for m in &mods {
-                    if jarmod::archive_contains(m, "ModLoader.class")? {
-                        return Ok(true);
+            // ModLoader must sit under early Forge: a ModLoader zip listed after the loader is
+            // moved in front of it (Forge 1.2.x client zips patch ModLoader's classes).
+            let (forge_jar, after_list) = (jar.clone(), after.clone());
+            let (bundled, misplaced) = blocking(move || {
+                let bundled = jarmod::archive_contains(&forge_jar, "ModLoader.class")?;
+                let mut misplaced = Vec::new();
+                for (i, m) in after_list.iter().enumerate() {
+                    if jarmod::archive_contains(m, "ModLoader.class")? && jarmod::archive_contains(m, "BaseMod.class")? {
+                        misplaced.push(i);
                     }
                 }
-                Ok(false)
+                Ok((bundled, misplaced))
             })
             .await?;
-            if !has_modloader {
+            for i in misplaced.into_iter().rev() {
+                let m = after.remove(i);
+                progress.log(LogLevel::Info, &format!("applying {} before Forge (ModLoader)", m.display()));
+                before.insert(0, m);
+            }
+            let in_before = {
+                let list = before.clone();
+                blocking(move || {
+                    for m in &list {
+                        if jarmod::archive_contains(m, "ModLoader.class")? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                })
+                .await?
+            };
+            if !bundled && !in_before {
                 return Err(LegacyError::ModLoaderRequired { game: game.to_owned(), version });
             }
         }
@@ -206,7 +274,7 @@ mod tests {
         use hermes_core::Localize;
         let en = crate::FLUENT_EN_US;
         let pt = crate::FLUENT_PT_BR;
-        for id in EMITTED_IDS {
+        for id in EMITTED_IDS.iter().chain(modloader::NOTICE_IDS).chain(mmc::NOTICE_IDS) {
             assert!(en.contains(&format!("\n{id} =")), "en-US missing {id}");
             assert!(pt.contains(&format!("\n{id} =")), "pt-BR missing {id}");
         }
