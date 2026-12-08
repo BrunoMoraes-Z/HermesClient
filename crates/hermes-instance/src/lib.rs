@@ -11,6 +11,7 @@ pub mod fsutil;
 pub mod icons;
 pub mod keys;
 pub mod lock;
+pub mod modpack;
 pub mod nbt;
 pub mod options;
 pub mod ping;
