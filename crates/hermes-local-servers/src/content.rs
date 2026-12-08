@@ -341,6 +341,69 @@ pub fn add_jar(server_dir: &Path, folder: ContentFolder, source: &Path, running:
     Ok(name)
 }
 
+// ------------------------------------------------------------------------------- mod side
+
+/// Where a mod runs, as declared by its metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModSide {
+    /// Client and server (or not declared).
+    Both,
+    /// Client only: crashes or is ignored on a dedicated server.
+    ClientOnly,
+    ServerOnly,
+}
+
+/// `fabric.mod.json` `environment` (`*`, `client`, `server`).
+fn fabric_side(text: &str) -> Option<ModSide> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let env = v.get("environment").and_then(|e| e.as_str()).or_else(|| {
+        // Quilt: `minecraft.environment`.
+        v.get("minecraft").and_then(|m| m.get("environment")).and_then(|e| e.as_str())
+    })?;
+    Some(match env {
+        "client" => ModSide::ClientOnly,
+        "server" | "dedicated_server" => ModSide::ServerOnly,
+        _ => ModSide::Both,
+    })
+}
+
+/// `mods.toml` / `neoforge.mods.toml`: `clientSideOnly = true` (Forge/NeoForge 1.20.4+) or
+/// `displayTest = "IGNORE_ALL_VERSION"` (the convention of client-only mods) on the first mod.
+fn toml_side(text: &str) -> Option<ModSide> {
+    let v: toml::Value = toml::from_str(text).ok()?;
+    let first = v.get("mods").and_then(|m| m.as_array()).and_then(|a| a.first());
+    let get = |k: &str| first.and_then(|m| m.get(k)).or_else(|| v.get(k));
+    if get("clientSideOnly").and_then(|b| b.as_bool()) == Some(true) {
+        return Some(ModSide::ClientOnly);
+    }
+    if get("displayTest").and_then(|d| d.as_str()) == Some("IGNORE_ALL_VERSION") {
+        return Some(ModSide::ClientOnly);
+    }
+    Some(ModSide::Both)
+}
+
+/// Side of a mod jar (`Both` when the metadata does not say). Reads only small metadata files
+/// (archive limits apply); executes nothing.
+pub fn mod_side(jar: &Path) -> Result<ModSide> {
+    let file = std::fs::File::open(jar).map_err(io_err(jar))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| LocalServerError::invalid("jar", e.to_string()))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(LocalServerError::LimitExceeded(format!("{} entries", zip.len())));
+    }
+    for name in ["fabric.mod.json", "quilt.mod.json"] {
+        if let Some(side) = read_zip_text(&mut zip, name).and_then(|t| fabric_side(&t)) {
+            return Ok(side);
+        }
+    }
+    for name in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        if let Some(side) = read_zip_text(&mut zip, name).and_then(|t| toml_side(&t)) {
+            return Ok(side);
+        }
+    }
+    Ok(ModSide::Both)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
@@ -434,5 +497,38 @@ permissions:
         assert!(add_jar(&server, ContentFolder::Mods, &src, false).is_err());
         let mods = list(&server, ContentFolder::Mods).unwrap();
         assert_eq!(mods[0].display_name(), "Mod");
+    }
+
+    #[test]
+    fn detects_mod_sides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = |n: &str| tmp.path().join(n);
+        jar(&p("sodium.jar"), &[("fabric.mod.json", r#"{"schemaVersion":1,"id":"sodium","environment":"client"}"#)]);
+        jar(&p("both.jar"), &[("fabric.mod.json", r#"{"schemaVersion":1,"id":"x","environment":"*"}"#)]);
+        jar(&p("srv.jar"), &[("fabric.mod.json", r#"{"schemaVersion":1,"id":"x","environment":"server"}"#)]);
+        jar(&p("quilt.jar"), &[("quilt.mod.json", r#"{"quilt_loader":{},"minecraft":{"environment":"client"}}"#)]);
+        jar(
+            &p("neo.jar"),
+            &[("META-INF/neoforge.mods.toml", "modLoader=\"javafml\"\n[[mods]]\nmodId=\"emb\"\nclientSideOnly=true\n")],
+        );
+        jar(
+            &p("forge.jar"),
+            &[(
+                "META-INF/mods.toml",
+                "modLoader=\"javafml\"\n[[mods]]\nmodId=\"o\"\ndisplayTest=\"IGNORE_ALL_VERSION\"\n",
+            )],
+        );
+        jar(&p("create.jar"), &[("META-INF/mods.toml", "modLoader=\"javafml\"\n[[mods]]\nmodId=\"create\"\n")]);
+        jar(&p("none.jar"), &[("a.txt", "x")]);
+        assert_eq!(mod_side(&p("sodium.jar")).unwrap(), ModSide::ClientOnly);
+        assert_eq!(mod_side(&p("both.jar")).unwrap(), ModSide::Both);
+        assert_eq!(mod_side(&p("srv.jar")).unwrap(), ModSide::ServerOnly);
+        assert_eq!(mod_side(&p("quilt.jar")).unwrap(), ModSide::ClientOnly);
+        assert_eq!(mod_side(&p("neo.jar")).unwrap(), ModSide::ClientOnly);
+        assert_eq!(mod_side(&p("forge.jar")).unwrap(), ModSide::ClientOnly);
+        assert_eq!(mod_side(&p("create.jar")).unwrap(), ModSide::Both);
+        assert_eq!(mod_side(&p("none.jar")).unwrap(), ModSide::Both);
+        std::fs::write(p("bad.jar"), b"nope").unwrap();
+        assert!(mod_side(&p("bad.jar")).is_err());
     }
 }
