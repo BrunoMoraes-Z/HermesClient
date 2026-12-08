@@ -223,8 +223,11 @@ impl Downloader {
         let child = cancel.child_token();
         let concurrency = self.opts.max_parallel.max(1) * 2;
 
-        let mut stream = futures::stream::iter(specs.iter())
-            .map(|spec| {
+        // Indices, not `specs.iter()`: a closure taking `&DownloadSpec` makes callers'
+        // futures fail `tokio::spawn` ("`FnOnce`/`Send` is not general enough").
+        let mut stream = futures::stream::iter(0..specs.len())
+            .map(|i| {
+                let spec = &specs[i];
                 let (child, progress, done_bytes) = (&child, &progress, &done_bytes);
                 async move {
                     let mut last = 0u64;
