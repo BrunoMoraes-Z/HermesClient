@@ -365,3 +365,28 @@ pub fn loader_from_str(s: &str) -> Option<LoaderKind> {
         _ => return None,
     })
 }
+
+/// The shared dependency walk (`hermes_core::deps`) over platform versions: Modrinth
+/// `required`/`optional`/`incompatible`/`embedded`, CurseForge relation types 3/2/5/1 (Tool and
+/// Include need no download).
+impl hermes_core::deps::DepVersion for ProjectVersion {
+    fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
+    fn dependency_refs(&self) -> Vec<(hermes_core::deps::DepKind, hermes_core::deps::DepRef)> {
+        use hermes_core::deps::{DepKind, DepRef};
+        self.dependencies
+            .iter()
+            .map(|d| {
+                let kind = match d.kind {
+                    DependencyKind::Required => DepKind::Required,
+                    DependencyKind::Optional => DepKind::Optional,
+                    DependencyKind::Incompatible => DepKind::Incompatible,
+                    DependencyKind::Embedded | DependencyKind::Tool | DependencyKind::Include => DepKind::Embedded,
+                };
+                (kind, DepRef { project: d.project_id.clone(), version: d.version_id.clone() })
+            })
+            .collect()
+    }
+}

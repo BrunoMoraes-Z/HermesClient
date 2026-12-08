@@ -6,6 +6,7 @@
 //! - changes here affect the whole workspace: keep them backwards compatible.
 
 pub mod account;
+pub mod deps;
 pub mod i18n;
 pub mod ids;
 pub mod instance;
