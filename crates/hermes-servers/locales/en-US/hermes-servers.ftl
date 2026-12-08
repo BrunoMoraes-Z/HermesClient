@@ -1,0 +1,42 @@
+# hermes-servers: Server Hub (RCON, Pterodactyl/Pelican panel, saved connections).
+
+servers-rcon-invalid-address = { $address } is not a valid RCON address.
+servers-rcon-connection-refused = { $address } refused the connection. Check that RCON is enabled (enable-rcon=true in server.properties) and that the port is correct.
+servers-rcon-unreachable = Could not reach { $address }. Check the address and your network connection.
+servers-rcon-timeout = The server took too long to answer ({ $operation }). Try again.
+servers-rcon-auth-failed = Wrong RCON password.
+servers-rcon-command-too-long = The command is too long ({ $length } bytes; the server accepts at most { $max }).
+servers-rcon-invalid-command = The command is empty or contains invalid characters.
+servers-rcon-protocol = The server sent an invalid RCON response. The connection was closed.
+servers-rcon-response-too-large = The server's response was too large and was discarded.
+servers-rcon-disconnected = The server closed the RCON connection.
+servers-rcon-io = The RCON connection failed. Try again.
+servers-rcon-plaintext-warning = RCON is not encrypted: the password and every command travel in clear text. Only use it on this machine, a private network or through a VPN/SSH tunnel.
+servers-panel-invalid-url = The panel address is not valid.
+servers-panel-insecure = { $host } does not use HTTPS. Unencrypted connections are only allowed to this machine.
+servers-panel-invalid-key = The API key is not valid. Create a client API key in the panel under Account → API Credentials.
+servers-panel-application-key = This is an application API key. Use a client API key (Account → API Credentials).
+servers-panel-invalid-input = Invalid name, path or identifier.
+servers-panel-invalid-command = The command must be a single, non-empty line.
+servers-panel-server-offline = The server must be running to receive commands.
+servers-panel-unauthorized = The panel rejected the API key. It may have been revoked or expired.
+servers-panel-forbidden = Your API key does not have permission for this action.
+servers-panel-not-found = Not found on the panel. It may have been deleted.
+servers-panel-conflict = The server is busy (installing, transferring, restoring a backup or suspended). Try again later.
+servers-panel-rejected = The panel rejected the request (HTTP { $status }). { $detail }
+servers-panel-rate-limited = The panel is limiting requests. Try again in { $seconds } s.
+servers-panel-server-error = The panel or node had a problem (HTTP { $status }). Try again later.
+servers-panel-connect = Could not connect to { $host }.
+servers-panel-timeout = The panel took too long to answer.
+servers-panel-request-failed = The request to the panel failed. Try again.
+servers-panel-invalid-response = The panel sent a response that could not be understood.
+servers-panel-too-large = The content is larger than the allowed limit ({ $limit } bytes).
+servers-panel-io = Could not read or write { $path }.
+servers-panel-console-error = The connection to the live console was lost.
+servers-panel-console-auth = The node rejected the console credentials.
+servers-connection-not-found = This connection no longer exists.
+servers-connection-invalid-name = The name must have between 1 and { $max } characters.
+servers-connection-invalid-host = Enter a valid host name or IP address.
+servers-connection-invalid-port = Enter a port between 1 and 65535.
+servers-connection-invalid-secret = Enter the password or API key.
+servers-connection-read-only = The saved connections were changed by a newer version of Hermes and cannot be edited here.

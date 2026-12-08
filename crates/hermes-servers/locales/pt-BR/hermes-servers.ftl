@@ -1,0 +1,42 @@
+# hermes-servers: Central de Servidores (RCON, painel Pterodactyl/Pelican, conexões salvas).
+
+servers-rcon-invalid-address = { $address } não é um endereço RCON válido.
+servers-rcon-connection-refused = { $address } recusou a conexão. Verifique se o RCON está ativado (enable-rcon=true no server.properties) e se a porta está correta.
+servers-rcon-unreachable = Não foi possível alcançar { $address }. Verifique o endereço e sua conexão de rede.
+servers-rcon-timeout = O servidor demorou demais para responder ({ $operation }). Tente novamente.
+servers-rcon-auth-failed = Senha RCON incorreta.
+servers-rcon-command-too-long = O comando é longo demais ({ $length } bytes; o servidor aceita no máximo { $max }).
+servers-rcon-invalid-command = O comando está vazio ou contém caracteres inválidos.
+servers-rcon-protocol = O servidor enviou uma resposta RCON inválida. A conexão foi encerrada.
+servers-rcon-response-too-large = A resposta do servidor era grande demais e foi descartada.
+servers-rcon-disconnected = O servidor encerrou a conexão RCON.
+servers-rcon-io = A conexão RCON falhou. Tente novamente.
+servers-rcon-plaintext-warning = O RCON não é criptografado: a senha e todos os comandos trafegam em texto puro. Use-o apenas nesta máquina, em uma rede privada ou por uma VPN/túnel SSH.
+servers-panel-invalid-url = O endereço do painel não é válido.
+servers-panel-insecure = { $host } não usa HTTPS. Conexões sem criptografia só são permitidas para esta máquina.
+servers-panel-invalid-key = A chave de API não é válida. Crie uma chave de API de cliente no painel em Conta → Credenciais de API.
+servers-panel-application-key = Esta é uma chave de API de aplicação. Use uma chave de API de cliente (Conta → Credenciais de API).
+servers-panel-invalid-input = Nome, caminho ou identificador inválido.
+servers-panel-invalid-command = O comando deve ser uma única linha não vazia.
+servers-panel-server-offline = O servidor precisa estar ligado para receber comandos.
+servers-panel-unauthorized = O painel rejeitou a chave de API. Ela pode ter sido revogada ou expirado.
+servers-panel-forbidden = Sua chave de API não tem permissão para esta ação.
+servers-panel-not-found = Não encontrado no painel. Pode ter sido excluído.
+servers-panel-conflict = O servidor está ocupado (instalando, transferindo, restaurando um backup ou suspenso). Tente mais tarde.
+servers-panel-rejected = O painel recusou a requisição (HTTP { $status }). { $detail }
+servers-panel-rate-limited = O painel está limitando as requisições. Tente novamente em { $seconds } s.
+servers-panel-server-error = O painel ou o nó teve um problema (HTTP { $status }). Tente mais tarde.
+servers-panel-connect = Não foi possível conectar a { $host }.
+servers-panel-timeout = O painel demorou demais para responder.
+servers-panel-request-failed = A requisição ao painel falhou. Tente novamente.
+servers-panel-invalid-response = O painel enviou uma resposta que não pôde ser entendida.
+servers-panel-too-large = O conteúdo é maior que o limite permitido ({ $limit } bytes).
+servers-panel-io = Não foi possível ler ou gravar { $path }.
+servers-panel-console-error = A conexão com o console ao vivo foi perdida.
+servers-panel-console-auth = O nó rejeitou as credenciais do console.
+servers-connection-not-found = Esta conexão não existe mais.
+servers-connection-invalid-name = O nome deve ter entre 1 e { $max } caracteres.
+servers-connection-invalid-host = Informe um nome de host ou endereço IP válido.
+servers-connection-invalid-port = Informe uma porta entre 1 e 65535.
+servers-connection-invalid-secret = Informe a senha ou a chave de API.
+servers-connection-read-only = As conexões salvas foram alteradas por uma versão mais nova do Hermes e não podem ser editadas aqui.
