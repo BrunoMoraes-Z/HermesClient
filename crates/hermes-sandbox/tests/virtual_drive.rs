@@ -356,3 +356,33 @@ async fn jdk25_to_real_path_via_virtual_drive() {
     assert!(out.contains("ISEXEC_DIR=true"), "{out}");
     assert!(out.contains("ZIPFS_READONLY=true"), "{out}");
 }
+
+/// Paths spelled differently from the canonical root (here through a directory junction; on CI
+/// the temp dir is an 8.3 short path such as `C:\Users\RUNNER~1\...`) still map onto the drive.
+#[test]
+fn paths_through_another_spelling_of_the_root_are_mapped() {
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("real");
+    std::fs::create_dir_all(real.join("sub")).unwrap();
+    std::fs::write(real.join("sub").join("marker.txt"), "hi").unwrap();
+    let junction = base.path().join("alias");
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&real)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "mklink /J failed");
+
+    let drive = VirtualDrive::acquire(&real).unwrap();
+    let letter = drive.letter().expect("letter on Windows");
+    let via_alias = drive.map(&junction.join("sub").join("marker.txt"));
+    assert_eq!(via_alias, PathBuf::from(format!(r"{letter}:\sub\marker.txt")));
+    // A path that does not exist yet maps through its existing ancestor.
+    let new_file = drive.map(&junction.join("sub").join("new").join("file.txt"));
+    assert_eq!(new_file, PathBuf::from(format!(r"{letter}:\sub\new\file.txt")));
+    assert!(drive.contains(&junction.join("sub")));
+    drop(drive);
+    std::fs::remove_dir(&junction).unwrap();
+}

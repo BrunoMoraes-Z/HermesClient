@@ -72,10 +72,23 @@ impl DriveMapping {
     /// `None` when `host` is not inside the root. Case-insensitive, accepts `/`
     /// and the `\\?\` prefix.
     pub fn to_drive(&self, host: &Path) -> Option<PathBuf> {
-        let s = strip_verbatim(&host.to_string_lossy());
-        let root = self.host_root.to_string_lossy();
-        let rest = strip_root_ci(&s, &root)?;
+        let rest = self.relative(host)?;
         Some(PathBuf::from(format!("{}:\\{}", self.letter, rest.replace('/', "\\"))))
+    }
+
+    /// `host` relative to the root. The root is canonical (long names), so when the plain
+    /// comparison fails the path is canonicalized too: `host` may be spelled with 8.3 short
+    /// names (`C:\Users\RUNNER~1\...`) or through a symlink. Only the longest existing ancestor
+    /// is canonicalized, so paths that do not exist yet still map.
+    fn relative(&self, host: &Path) -> Option<String> {
+        let root = self.host_root.to_string_lossy();
+        let s = strip_verbatim(&host.to_string_lossy());
+        if let Some(rest) = strip_root_ci(&s, &root) {
+            return Some(rest.to_owned());
+        }
+        let canon = canonicalize_existing_prefix(host)?;
+        let c = strip_verbatim(&canon.to_string_lossy());
+        strip_root_ci(&c, &root).map(str::to_owned)
     }
 
     /// Drive path → host path (`Z:\libraries\x.jar` → `C:\data\libraries\x.jar`).
@@ -106,9 +119,8 @@ impl DriveMapping {
     /// `toRealPath()` works on `host` through the drive. Empty when `host` is
     /// outside the root.
     pub fn listable_ancestors(&self, host: &Path) -> Vec<PathBuf> {
-        let s = strip_verbatim(&host.to_string_lossy());
         let root = self.host_root.to_string_lossy().into_owned();
-        let Some(rest) = strip_root_ci(&s, &root) else { return Vec::new() };
+        let Some(rest) = self.relative(host) else { return Vec::new() };
         let parts: Vec<&str> = rest.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
         let mut out = vec![PathBuf::from(&root)];
         let mut cur = root;
@@ -270,6 +282,19 @@ fn key_of(root: &Path) -> String {
 }
 
 /// Canonical form of the data root used as the mapping target.
+/// Canonicalizes the longest existing ancestor of `path` and re-appends the rest.
+fn canonicalize_existing_prefix(path: &Path) -> Option<PathBuf> {
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(c) = std::fs::canonicalize(cur) {
+            return Some(tail.iter().rev().fold(c, |acc: PathBuf, p| acc.join(p)));
+        }
+        tail.push(cur.file_name()?.to_owned());
+        cur = cur.parent()?;
+    }
+}
+
 fn canonical_root(root: &Path) -> Result<PathBuf, SandboxError> {
     let canon = std::fs::canonicalize(root)?;
     if !canon.is_dir() {
