@@ -87,7 +87,15 @@ instances should store the returned `path`).
    jars on the classpath LWJGL 3 insists on extracting (and test-loading) its own copies.
    `natives/` is read-only for the game except the 26.x per-kind subfolders
    (`natives/lwjgl`, `/jna`, `/netty`, `/java`), which Mojang's `NativeLibrariesBootstrap`
-   creates and checks itself.
+   creates and checks itself, and `natives/runtime`: the folder for natives that libraries
+   unpack themselves at run time. 1.19–1.21 set `jna.tmpdir`,
+   `org.lwjgl.system.SharedLibraryExtractPath` and `io.netty.native.workdir` to the read-only
+   root; those arguments are dropped and every one of the three that no version argument points
+   at a natives subfolder is set to `natives/runtime` (`prepare::redirect_runtime_extraction`).
+   Mods that bundle natives (Controlify's SDL3 and hidapi through JNA, sqlite-jdbc, Netty
+   transports, LWJGL modules we did not pre-extract) write there; Balanced loads them, Strict
+   refuses them by design (`IMAGE_LOAD_NO_LOW_LABEL`, `docs/02-sandbox.md` §2.9), the mods then
+   report the library as missing and the game still starts.
 6. Classpath: libraries in order, then the client jar — except for modern Forge/NeoForge
    (BootstrapLauncher/ModLauncher), where the vanilla jar would become a second module exporting
    the same packages (`ResolutionException: Module minecraft contains package net.minecraft.server`).
@@ -157,6 +165,13 @@ can't be written`. `java-shim/` is our own (Apache-2.0) default `FileSystemProvi
   delegates to the boot loader), which keeps it off the game's class path (Knot, ModLauncher and
   LaunchWrapper never see it). Verified on Java 8u51 (Mojang `jre-legacy`), 17, 21, 25 (Mojang)
   and Temurin 25.
+- `getFileStore`: the platform resolves the file's final path (`GetFinalPathNameByHandle`), which
+  the container is denied on the virtual drive (`AccessDeniedException`; Java 8u51: "not a
+  subdirectory of the root directory"), so Minecraft's system report logged `Failed retrieving
+  storage space for jna.tmpdir/java.io.tmpdir/...` and mods checking free space failed. On such a
+  `FileSystemException` for an existing path the shim returns a `DriveFileStore` whose space
+  figures come from `java.io.File.getTotalSpace()`/`getUsableSpace()`/`getFreeSpace()` on the
+  folder (`GetDiskFreeSpaceExW`, which works there); type `unknown`.
 - `java.io.File.canWrite()` is not affected (on Windows it only checks the read-only attribute;
   it answers `true` even for read-only grants inside the container).
 - Build: `java-shim/build.ps1 -Jdk <JDK 17>` (javac `--release 8`, `-Xlint:all -Werror`, jar
@@ -230,17 +245,26 @@ twice (`FileNotFoundException: Z:\libraries\...` mid-game, and an `AccessDeniedE
 Knot's `toRealPath` once); on a quiet machine every case above passed. One launcher process per
 data root is assumed.
 
-Problems found and fixed during the runs (all in this crate):
+Problems found and fixed during the runs:
 1. `UnsatisfiedLinkError: ...\tmp\lwjgl_<user>\3.3.3+5\x64\lwjgl.dll: Access is denied` — LWJGL
    extracted its own DLLs (Low label) → natives off the classpath + `org.lwjgl.librarypath`.
 2. 26.3 `AccessDeniedException: ...\natives\lwjgl\3.4.3+4` from `NativeLibrariesBootstrap` →
    per-kind natives subfolders writable.
 3. Forge `ResolutionException: Module minecraft contains package net.minecraft.server, module
    _1._20._1 exports...` → no vanilla jar on the classpath for modern Forge/NeoForge.
+4. Controlify (Fabric 1.21.1): `UnsatisfiedLinkError: ... Failed to create temporary file for SDL3
+   library: The directory is not a subdirectory of the root directory` (same for `hidapi`). Two
+   causes: (a) since JDK 21.0.2, `java.io.File.createTempFile` calls
+   `GetVolumeInformationW("Z:\")` (`WinNTFileSystem.getNameMax`), which fails inside the
+   AppContainer with `ERROR_DIR_NOT_ROOT` unless the container may query the DOS device link →
+   `hermes-sandbox` grants the container SID `SYMBOLIC_LINK_QUERY` on the drive's link at spawn;
+   (b) `jna.tmpdir` pointed at the read-only `natives/` root → `natives/runtime` (step 5).
+   Measured with a probe mod: `File.createTempFile` failed on every drive folder (also the
+   writable `tmp/`), `Files.createTempFile` worked; with the grant `GetVolumeInformationW`
+   succeeds and Controlify logs `Successfully loaded SDL3 natives`.
 
 Harmless warnings seen in every sandboxed run: oshi WMI/PDH queries denied
-(`COM exception querying Win32_Processor ... Access is denied`), `Failed retrieving storage space
-for jna.tmpdir/...` (free-space query on read-only folders), `Could not authorize you against
+(`COM exception querying Win32_Processor ... Access is denied`), `Could not authorize you against
 Realms server: Failed to parse into SignedJWT: 0` (offline token). First launch of a version
 downloads Java + assets (1.21.1: ~63 s; 26.3: ~70 s; Forge install with processors: ~90 s);
 later launches prepare in < 1 s.

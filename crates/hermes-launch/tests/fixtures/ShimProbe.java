@@ -76,6 +76,18 @@ public class ShimProbe {
             }
         }
         System.out.println("tempFile=" + Files.deleteIfExists(Files.createTempFile("probe", ".tmp")));
+        // java.io (JNA's native extraction): needs GetVolumeInformationW on the drive root on
+        // JDK 21.0.2+ (`WinNTFileSystem.getNameMax`).
+        try {
+            System.out.println("ioTempFile=" + File.createTempFile("probe", ".tmp", dir.toFile()).delete());
+        } catch (Exception e) {
+            System.out.println("ioTempFile=FAILED " + e);
+        }
+        try {
+            System.out.println("fileStore=" + (Files.getFileStore(dir).getUsableSpace() > 0));
+        } catch (Exception e) {
+            System.out.println("fileStore=FAILED " + e);
+        }
         System.out.println("walk=" + countEntries(dir));
 
         WatchService ws = FileSystems.getDefault().newWatchService();

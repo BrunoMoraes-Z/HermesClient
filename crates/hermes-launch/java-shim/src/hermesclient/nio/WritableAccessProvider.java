@@ -1,5 +1,6 @@
 package hermesclient.nio;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -323,7 +324,33 @@ public final class WritableAccessProvider extends FileSystemProvider {
 
     @Override
     public FileStore getFileStore(Path path) throws IOException {
-        return delegate.getFileStore(unwrap(path));
+        Path p = unwrap(path);
+        try {
+            return delegate.getFileStore(p);
+        } catch (NoSuchFileException missing) {
+            throw missing;
+        } catch (FileSystemException denied) {
+            // The platform resolves the final path (GetFinalPathNameByHandle), which an
+            // AppContainer is denied on the virtual drive (AccessDeniedException; Java 8u51:
+            // "not a subdirectory of the root directory"); the folder itself is readable.
+            BasicFileAttributes attrs;
+            try {
+                attrs = delegate.readAttributes(p, BasicFileAttributes.class);
+            } catch (IOException e) {
+                throw denied;
+            }
+            Path abs = p.toAbsolutePath();
+            Path dir = attrs.isDirectory() ? abs : abs.getParent();
+            Path root = abs.getRoot();
+            if (dir == null || root == null) {
+                throw denied;
+            }
+            if (DEBUG) {
+                System.err.println("[hermesclient.nio] file store of " + p + " answered from " + dir + ": " + denied);
+            }
+            // Not `dir.toFile()`: `dir` is a platform path and this provider is the default.
+            return new DriveFileStore(new File(dir.toString()), root.toString());
+        }
     }
 
     @Override

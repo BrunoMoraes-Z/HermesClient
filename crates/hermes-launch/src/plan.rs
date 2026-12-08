@@ -123,6 +123,9 @@ pub struct PreparedLaunch {
     pub(crate) lwjgl_library_path: Option<PathBuf>,
     /// Natives subfolders the game may write (26.x per-kind folders).
     pub(crate) natives_writable: Vec<PathBuf>,
+    /// Run-time native extraction properties (`jna.tmpdir`, ...) the version does not point at a
+    /// writable natives subfolder; set to `natives/runtime` (see `prepare::redirect_runtime_extraction`).
+    pub(crate) runtime_extract_properties: Vec<&'static str>,
     pub(crate) user_env: BTreeMap<String, String>,
     /// Legacy (≤ 1.5.2) Windows: `APPDATA` pointing at the instance folder, so that the game's
     /// and FML's own `%APPDATA%\.minecraft` is the instance's game directory.
@@ -237,6 +240,10 @@ impl PreparedLaunch {
             // Load LWJGL natives straight from our folder: LWJGL's own extraction writes
             // Low-labelled DLLs that the sandbox mitigation refuses to load.
             jvm.push(Arg::Plain(format!("-Dorg.lwjgl.librarypath={}", m(dir))));
+        }
+        if !self.runtime_extract_properties.is_empty() {
+            let dir = m(&l.natives.join(crate::prepare::RUNTIME_NATIVES_DIR));
+            jvm.extend(self.runtime_extract_properties.iter().map(|p| Arg::Plain(format!("-D{p}={dir}"))));
         }
         if self.jna_boot_path {
             jvm.push(Arg::Plain(format!("-Djna.boot.library.path={}", m(&l.natives))));

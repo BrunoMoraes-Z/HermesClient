@@ -161,6 +161,7 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
                 get("probeLeftovers"),
             );
             eprintln!("    toRealPath file: {} / jar: {}", get("toRealPath.2"), get("toRealPath.3"));
+            eprintln!("    java.io temp file: {} / file store: {}", get("ioTempFile"), get("fileStore"));
             if !stderr.trim().is_empty() {
                 eprintln!("{}", stderr.trim_end());
             }
@@ -176,6 +177,10 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
                     ("zipfs.written", "true"),
                     ("probeLeftovers", "true"),
                     ("watch", "true"),
+                    // The launcher lets the container query the drive link (hermes-sandbox
+                    // `allow_query`) and the shim answers `getFileStore` on the drive.
+                    ("ioTempFile", "true"),
+                    ("fileStore", "true"),
                     ("done", "true"),
                 ]
             } else {

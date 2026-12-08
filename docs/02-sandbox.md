@@ -167,6 +167,7 @@ Proposed on-disk layout (Hermes root under `%LOCALAPPDATA%\Hermes`, never under 
   instances\<id>\
     .hermes\            ← launcher ONLY (integrity manifest, policy)
     natives\            ← RX for the instance SID (extracted by the launcher)
+      runtime\          ← RW: jna.tmpdir / LWJGL / Netty run-time extraction (loads in Balanced only)
     mods\               ← RX for the instance SID (RW only if the user allows it)
     minecraft\          ← RW for the instance SID (config, saves, logs, screenshots…)
     home\ tmp\          ← RW for the instance SID (user.home, java.io.tmpdir)
@@ -371,6 +372,7 @@ The `toRealPath` problem (§2.7) had three candidate fixes. **Decision (user): o
 - **Consequence: Hermes-managed Java by default.** Managed runtimes already live under `<data>/java/` (see `04-java-and-instances.md` §2.4), so they are reachable through the drive. Java installations detected elsewhere on the system (e.g. `C:\Program Files\Java`) remain selectable, but in Balanced/Strict they only work for JDK ≤ 23 and are marked as such in the UI; the default "Automatic" selection prefers the managed runtime.
 - **Lifetime:** the mapping exists only while at least one sandboxed session is running and is removed afterwards. The letter is chosen from free letters at session start (preferring a stable one per user); the cost is a drive letter visible in Explorer during play.
 - **Ownership across processes (implemented).** A `DefineDosDevice` mapping belongs to the logon session, not to a process, so two Hermes processes on the same data root (the app and a test, two app windows) share it, and a startup `cleanup_stale` or the last guard of one process must not remove a mapping another *live* process still uses. Each process that uses a mapping holds a **lease**: a named kernel event `Local\HermesClient.vdrive.<logon LUID>.<letter>.<hash of the NT target>`. A mapping is removed only when no other process holds its lease. Kernel objects live exactly as long as some process has a handle to them, and Windows closes every handle of a process that exits or crashes, so a crashed launcher cannot leave a lease behind and PID reuse cannot fake ownership (we rejected a ledger file of PID + process start time: it needs a writable shared location, liveness checks and its own crash recovery, all of which the kernel gives for free). Map/lease and unlease/unmap/cleanup are serialized across processes by a named mutex `Local\HermesClient.vdrive-lock.<logon LUID>` (abandoned → taken over). The game process needs no lease: it is in the launcher's kill-on-close Job Object and never outlives it. If the lock cannot be taken on release, the mapping is left in place (the safe side) for the next `cleanup_stale`/`acquire`.
+- **Volume queries (implemented).** `GetVolumeInformationW` on the drive root needs to query the DOS device link (`\??\Z:`), whose default DACL denies AppContainers; inside the container it failed with `ERROR_DIR_NOT_ROOT` ("The directory is not a subdirectory of the root directory"). JDK 21.0.2+ calls it in every `java.io.File.createTempFile` (`WinNTFileSystem.getNameMax`), so JNA's native extraction (Controlify's SDL3/hidapi) failed. `spawn` grants the container SID `SYMBOLIC_LINK_QUERY` on the link (reveals only the drive's target path; the ACE disappears with the mapping). `Files.getFileStore` still fails at `GetFinalPathNameByHandle` (access denied); the writability shim (§2.9) answers it from the folder itself.
 - **To be validated with a prototype:** interaction with Defender/OneDrive and with a letter taken by another device mid-session, and whether `DefineDosDevice` per logon session is visible to the AppContainer exactly like `subst` in the test.
 
 **B — Elevated "list folder" grants (alternative).** A one-time elevated step grants "list folder, this folder only" to a custom capability SID on `C:\`, `C:\Users`, the profile folder and the other ancestors of the data root. Leaks folder *names* (not contents) and requires elevation once; it would also make system-installed JDK 24+ usable.
@@ -386,7 +388,7 @@ Until option A is implemented in `hermes-launch`, Balanced works for vanilla-sty
 evaluates a security descriptor read without the mandatory label, Windows assumes Medium, and the
 Low-IL token fails no-write-up. `jdk.zipfs` then opens new jars read-only and Fabric/Quilt fail to
 remap the game jar (`client-intermediary.jar.tmp can't be written`). Fix: a launcher-owned
-default `FileSystemProvider` (`crates/hermes-launch/java-shim/`, our own Apache-2.0 code, 11 small
+default `FileSystemProvider` (`crates/hermes-launch/java-shim/`, our own Apache-2.0 code, a few small
 classes compiled for Java 8) that delegates everything and, only when the platform denies
 `WRITE`, tests a real open (existing file, no truncation) or create+delete (directory). Installed
 only for sandboxed launches with `-Xbootclasspath/a:<jar>` +
@@ -400,7 +402,13 @@ directory`); the shim then answers READ and WRITE by real opens. Results: Fabric
 API, Quilt 1.21.1 and Fabric 26.3 reach the main menu in Balanced (see the hermes-launch README).
 
 **Low-label images (decision 2).** `IMAGE_LOAD_NO_LOW_LABEL` is on for Strict and off for
-Balanced (§2.1.6). Validated by `hermes-sandbox/tests/windows_sandbox.rs`
+Balanced (§2.1.6). Run-time extraction goes to `natives\runtime\` (RW; the natives root stays
+RO so the launcher's DLLs cannot be replaced): the launcher sets `jna.tmpdir`,
+`org.lwjgl.system.SharedLibraryExtractPath` and `io.netty.native.workdir` there unless the
+version points them at a writable natives subfolder (Mojang's 1.19–1.21 arguments used the RO
+root). Measured with Controlify 3.0.1 (Fabric 1.21.1): Balanced loads SDL3 and hidapi; Strict
+writes them but `LoadLibrary` refuses them ("Access is denied"), Controlify reports no SDL and
+the game reaches the main menu. Validated by `hermes-sandbox/tests/windows_sandbox.rs`
 (`low_label_dll_loads_in_balanced_and_is_refused_in_strict`): a DLL copied by the container
 itself (Low label confirmed with `icacls`) loads under Balanced and is refused by `LoadLibrary`
 under Strict, while a launcher-written copy loads under both.

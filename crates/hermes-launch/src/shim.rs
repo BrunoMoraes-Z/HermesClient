@@ -26,7 +26,7 @@ use crate::error::{LaunchError, Result, io_err};
 /// The jar built by `java-shim/build.ps1` (JDK 17 javac, `--release 8`).
 pub const SHIM_JAR: &[u8] = include_bytes!("../java-shim/hermes-nio-shim.jar");
 /// SHA-256 of [`SHIM_JAR`] (printed by `build.ps1`).
-pub const SHIM_SHA256: &str = "182e51b80bef453eb0aa62d9dc2ec05bb865ca7e4f950ea8cebb04b7f5632d24";
+pub const SHIM_SHA256: &str = "22bea2e64b222a485b1715ac97145c48944f9d9da527ed4c6f3bb16d7979db98";
 /// Provider class passed to `java.nio.file.spi.DefaultFileSystemProvider`.
 pub const SHIM_PROVIDER_CLASS: &str = "hermesclient.nio.WritableAccessProvider";
 

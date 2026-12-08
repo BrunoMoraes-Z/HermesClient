@@ -1,6 +1,6 @@
 //! Step 1 of the pipeline: resolve, download, verify and extract (docs/01 §6).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hermes_core::instance::InstanceConfig;
@@ -125,6 +125,38 @@ fn natives_dirs(raw_jvm: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
         }
     }
     (targets, subdirs)
+}
+
+/// Subfolder of the natives root where the game itself may unpack native libraries at run time.
+pub(crate) const RUNTIME_NATIVES_DIR: &str = "runtime";
+
+/// System properties naming a folder where libraries unpack their own natives at run time:
+/// JNA (`Native.extractFromResourcePath`, used by SDL/hidapi bindings, OSHI, Discord RPC...),
+/// LWJGL 3's `SharedLibraryLoader` (LWJGL modules a mod bundles that we did not pre-extract)
+/// and Netty's native transports.
+pub(crate) const RUNTIME_EXTRACT_PROPERTIES: &[&str] = &["jna.tmpdir", "org.lwjgl.system.SharedLibraryExtractPath", "io.netty.native.workdir"];
+
+/// Redirects the run-time extraction folders away from the read-only natives root.
+///
+/// Mojang's 1.19+ arguments set [`RUNTIME_EXTRACT_PROPERTIES`] to `${natives_directory}` itself,
+/// which the sandbox keeps read-only (the launcher's DLLs must not be replaceable), so every
+/// run-time extraction failed there (`Failed to create temporary file for SDL3 library`). Those
+/// arguments are dropped; [`PreparedLaunch::build_plan`](crate::plan::PreparedLaunch::build_plan)
+/// then points every property not set to a natives subfolder (26.x: `${natives_directory}/jna`,
+/// already writable) at [`RUNTIME_NATIVES_DIR`]. Returns the properties left for the plan to set.
+fn redirect_runtime_extraction(raw_jvm: &mut Vec<String>) -> Vec<&'static str> {
+    const ROOT: &str = "${natives_directory}";
+    let root_value = |v: &str| matches!(v.strip_prefix(ROOT), Some("" | "/" | "\\"));
+    raw_jvm.retain(|a| {
+        !RUNTIME_EXTRACT_PROPERTIES
+            .iter()
+            .any(|p| a.strip_prefix("-D").and_then(|a| a.strip_prefix(p)).and_then(|a| a.strip_prefix('=')).is_some_and(root_value))
+    });
+    RUNTIME_EXTRACT_PROPERTIES
+        .iter()
+        .copied()
+        .filter(|p| !raw_jvm.iter().any(|a| a.strip_prefix("-D").and_then(|a| a.strip_prefix(p)).is_some_and(|a| a.starts_with('='))))
+        .collect()
 }
 
 /// Resolves and prepares everything for a launch (see the crate docs). Holds
@@ -255,7 +287,11 @@ pub async fn prepare(
 
     // ---- natives
     progress.stage(Stage::ExtractingNatives);
-    let (targets, subdirs) = natives_dirs(&raw_jvm);
+    let runtime_extract_properties = redirect_runtime_extraction(&mut raw_jvm);
+    let (targets, mut subdirs) = natives_dirs(&raw_jvm);
+    if !runtime_extract_properties.is_empty() && !subdirs.iter().any(|d| d == Path::new(RUNTIME_NATIVES_DIR)) {
+        subdirs.push(PathBuf::from(RUNTIME_NATIVES_DIR));
+    }
     // 26.x: Mojang's `NativeLibrariesBootstrap` creates and checks `natives/<kind>/<version>`
     // itself, so the per-kind subfolders (never the root) are writable for the game.
     let natives_rw: Vec<PathBuf> = subdirs.iter().map(|d| layout.natives.join(d)).collect();
@@ -338,6 +374,7 @@ pub async fn prepare(
         jna_boot_path: natives.jna_dispatch,
         lwjgl_library_path,
         natives_writable: natives_rw,
+        runtime_extract_properties,
         user_env: cfg.launch.env.clone(),
         appdata_override,
         policy,
@@ -369,6 +406,34 @@ mod tests {
         assert_eq!(s, ["java", "jna", "lwjgl", "netty"].map(PathBuf::from).to_vec());
         let (t, s) = natives_dirs(&["-Djava.library.path=${natives_directory}".to_string()]);
         assert!(t.is_empty() && s.is_empty());
+    }
+
+    #[test]
+    fn runtime_extraction_leaves_the_read_only_natives_root() {
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // 1.19-1.21: all three at the natives root (read-only in the sandbox): dropped.
+        let mut raw = strings(&[
+            "-Djava.library.path=${natives_directory}",
+            "-Djna.tmpdir=${natives_directory}",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives_directory}",
+            "-Dio.netty.native.workdir=${natives_directory}/",
+            "-cp",
+        ]);
+        assert_eq!(redirect_runtime_extraction(&mut raw), RUNTIME_EXTRACT_PROPERTIES);
+        assert_eq!(raw, strings(&["-Djava.library.path=${natives_directory}", "-cp"]));
+        // 26.x: per-kind subfolders are writable already and stay.
+        let mut raw = strings(&[
+            "-Djna.tmpdir=${natives_directory}/jna",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives_directory}/lwjgl",
+            "-Dio.netty.native.workdir=${natives_directory}/netty",
+        ]);
+        let before = raw.clone();
+        assert!(redirect_runtime_extraction(&mut raw).is_empty());
+        assert_eq!(raw, before);
+        // Legacy / pre-1.19 versions set none of them; a prefix-sharing property is not one.
+        let mut raw = strings(&["-Djna.tmpdirx=${natives_directory}", "-Dio.netty.native.workdir=${natives_directory}/netty"]);
+        assert_eq!(redirect_runtime_extraction(&mut raw), ["jna.tmpdir", "org.lwjgl.system.SharedLibraryExtractPath"]);
+        assert_eq!(raw.len(), 2);
     }
 
     #[test]
