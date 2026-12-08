@@ -44,9 +44,9 @@ pub struct VersionJson {
     pub release_time: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_u32")]
     pub minimum_launcher_version: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_u32")]
     pub compliance_level: Option<u32>,
     /// Some old loader profiles name the version jar to use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,4 +290,34 @@ pub fn required_java_major(version: &VersionJson) -> u32 {
         .java_version
         .as_ref()
         .map_or(DEFAULT_JAVA_MAJOR, |j| j.major_version)
+}
+
+/// Accepts integers, whole floats (`14.0`, written by some third-party tools such as old
+/// Technic packs) and numeric strings; anything else is treated as absent.
+fn lenient_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(match v {
+        Some(serde_json::Value::Number(n)) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64))
+            .and_then(|n| u32::try_from(n).ok()),
+        Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    #[test]
+    fn minimum_launcher_version_accepts_float_and_string() {
+        for raw in [r#"14"#, r#"14.0"#, r#""14""#] {
+            let json = format!(r#"{{"id":"x","minimumLauncherVersion":{raw}}}"#);
+            let v: VersionJson = serde_json::from_str(&json).unwrap();
+            assert_eq!(v.minimum_launcher_version, Some(14), "{raw}");
+        }
+        let v: VersionJson = serde_json::from_str(r#"{"id":"x","minimumLauncherVersion":"abc"}"#).unwrap();
+        assert_eq!(v.minimum_launcher_version, None);
+    }
 }
