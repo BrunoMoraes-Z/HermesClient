@@ -23,7 +23,7 @@
 ---
 
 > [!WARNING]
-> Hermes Client is in **early development (pre-alpha)**. Minecraft already launches inside the sandbox on Windows (vanilla from 1.2.5 to 26.x, Forge from 1.2.5 to 1.20.1, NeoForge), but Fabric/Quilt are not yet supported sandboxed, Microsoft login awaits Mojang's approval of the app, and there are no installers yet. See [Roadmap](#roadmap).
+> Hermes Client is in **early development (pre-alpha)**. Minecraft already launches inside the sandbox on Windows: vanilla from beta 1.7.3 to 26.x, Fabric, Quilt, Forge (1.2.5 to 1.20.1), NeoForge, ModLoader, and old Technic/MultiMC packs such as Tekkit Classic. Microsoft login is waiting for Mojang to approve the app, and there are no installers yet. See [Roadmap](#roadmap).
 
 ## Why Hermes?
 
@@ -41,9 +41,9 @@ Compromised mods (for example *fractureiser*) and malicious resource packs (for 
 
 | Area | What you get | Status |
 |---|---|---|
-| Instances | Create any version (alpha/beta to latest) with Fabric, Quilt, Forge or NeoForge; groups; duplicate; play time per instance and in total | Done (Fabric/Quilt not yet sandboxed) |
+| Instances | Create any version (alpha/beta to latest) with Fabric, Quilt, Forge or NeoForge; groups; duplicate; play time per instance and in total | Done |
 | Content | Enable/disable/update/remove mods, change versions, batch actions, hash verification, Modrinth update checks | Done |
-| Modpacks | Modrinth (`.mrpack`), CurseForge, Technic, FTB (import) with zip-slip-safe extraction | `.mrpack`/CurseForge import done; Technic/FTB in progress |
+| Modpacks | Modrinth (`.mrpack`), CurseForge, Technic, FTB (import) with zip-slip-safe extraction | `.mrpack`, CurseForge, Technic (incl. Solder) and MultiMC/Prism imports done; FTB browse only |
 | Discover | Search mods, modpacks, resource packs, shaders and data packs on Modrinth and CurseForge, with dependency resolution | Done (CurseForge needs an API key) |
 | Servers | Edit `servers.dat`, ping servers (modern and legacy protocol), join directly | Done |
 | Controls | Remap vanilla keybinds in `options.txt` (pre-1.13 and modern formats) with conflict detection | Done |
@@ -123,8 +123,9 @@ Design documents:
 - [x] Sandbox virtual drive: JDK 24+ (managed or system) and `toRealPath()` inside the AppContainer
 - [x] Legacy versions: 1.2.5–1.5.2 jar-mod Forge, FML runtime libraries, Forge 1.6–1.12.2, library corrections
 - [x] UI wired to the domain crates: library, instance tabs, discover, new instance, accounts and skins, settings
-- [ ] Fabric/Quilt inside the sandbox (JDK writability check in AppContainers)
-- [ ] Technic/FTB modpack install flows in the UI, worlds tab, legacy skin/sound fixes
+- [x] Fabric/Quilt inside the sandbox (launcher-owned NIO writability shim)
+- [x] ModLoader, legacy skin/cape/sound fixes (launcher-owned Java agent), MultiMC/Prism and Technic imports, worlds tab
+- [ ] UI for adding ModLoader jars; Strict network allow-list for legacy skin hosts
 - [ ] Network allow-list for servers (WFP), Linux (bubblewrap/Landlock) and macOS sandboxes
 - [ ] Installers and signed auto-update
 
