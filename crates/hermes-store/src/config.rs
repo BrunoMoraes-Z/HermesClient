@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use hermes_core::instance::GcPreset;
-use hermes_core::{Locale, SandboxProfile};
+use hermes_core::{Locale, SandboxProfile, UpdateChannel};
 use serde::{Deserialize, Serialize};
 
 use crate::DataDirs;
@@ -23,6 +23,7 @@ pub struct GlobalConfig {
     pub java: JavaDefaults,
     pub sandbox: SandboxDefaults,
     pub downloads: DownloadConfig,
+    pub updates: UpdatesConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +64,21 @@ pub struct DownloadConfig {
     pub max_per_host: usize,
 }
 
+/// Launcher self-update preferences (`hermes-update`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Check for a new version at startup.
+    pub auto_check: bool,
+    pub channel: UpdateChannel,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { auto_check: true, channel: UpdateChannel::Stable }
+    }
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
@@ -72,6 +88,7 @@ impl Default for GlobalConfig {
             java: JavaDefaults::default(),
             sandbox: SandboxDefaults::default(),
             downloads: DownloadConfig::default(),
+            updates: UpdatesConfig::default(),
         }
     }
 }
@@ -183,6 +200,7 @@ mod tests {
         cfg.sandbox.profile = SandboxProfile::Strict;
         cfg.downloads.max_parallel = 32;
         cfg.language = Some(Locale::PtBr);
+        cfg.updates = UpdatesConfig { auto_check: false, channel: UpdateChannel::Prerelease };
         cfg.save(&dirs).unwrap();
 
         let text = std::fs::read_to_string(GlobalConfig::path(&dirs)).unwrap();

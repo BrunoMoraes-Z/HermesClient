@@ -16,7 +16,7 @@ pub mod migrate;
 pub mod secrets;
 
 pub use cas::{Cas, CasError, MaterializeMethod};
-pub use config::GlobalConfig;
+pub use config::{GlobalConfig, UpdatesConfig};
 pub use migrate::{Migrated, MigrationError, MigrationFn};
 pub use secrets::{KeyringStore, MemorySecretStore, SecretError, SecretStore, VaultStore};
 

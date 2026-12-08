@@ -15,6 +15,7 @@ pub mod loader;
 pub mod progress;
 pub mod sandbox;
 pub mod secret;
+pub mod update;
 
 pub use account::{AccountKind, AccountRef, PlayerProfile};
 pub use i18n::{Locale, Localize, Message, MessageArg};
@@ -25,3 +26,4 @@ pub use loader::LoaderKind;
 pub use progress::{LogLevel, NullProgress, ProgressSink, Stage};
 pub use sandbox::{Permission, SandboxPolicy, SandboxProfile};
 pub use secret::SecretString;
+pub use update::UpdateChannel;

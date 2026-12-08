@@ -22,6 +22,7 @@ hermes-instance = { path = "crates/hermes-instance" }
 hermes-launch = { path = "crates/hermes-launch" }
 hermes-sandbox = { path = "crates/hermes-sandbox" }
 hermes-theme = { path = "crates/hermes-theme" }
+hermes-update = { path = "crates/hermes-update" }
 
 # common third-party (agents: prefer these versions; add new ones in your crate's Cargo.toml)
 serde = { version = "1", features = ["derive"] }

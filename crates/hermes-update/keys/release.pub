@@ -1,0 +1,10 @@
+# Hermes Client release public key (minisign format), embedded in the launcher at build time.
+#
+# No key has been configured yet, so self-update is disabled in builds made from this tree.
+# The maintainer generates the key pair OUTSIDE the repository and replaces these comments with
+# the two lines of the generated `.pub` file (see docs/06-release.md, "Signing key"):
+#
+#   cargo run -p hermes-update --bin hermes-release -- keygen --out-dir <folder outside the repo>
+#
+# Only the PUBLIC key goes here. The secret key lives only in the HERMES_UPDATE_SIGNING_KEY
+# GitHub Actions secret.
