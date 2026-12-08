@@ -3,6 +3,7 @@
 //! Every field has `#[serde(default)]`: a partial or old file loads with defaults for whatever
 //! is missing. Incompatible changes go in as steps in [`GlobalConfig::MIGRATIONS`].
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use hermes_core::instance::GcPreset;
@@ -25,6 +26,15 @@ pub struct GlobalConfig {
     pub downloads: DownloadConfig,
     pub updates: UpdatesConfig,
     pub library: LibraryConfig,
+    /// Opt-in features (all off by default).
+    pub features: FeaturesConfig,
+    /// Window and process behaviour (close button, system tray).
+    pub behavior: BehaviorConfig,
+    /// Launcher keyboard shortcuts changed by the user (`[shortcuts]`): action id → chords in GPUI
+    /// keystroke format (`"ctrl-k"`, `"alt-left"`). Actions not listed keep their defaults; an empty
+    /// list unbinds the action. Ids and chords are validated by the app (unknown ones are ignored).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "lenient_shortcuts")]
+    pub shortcuts: BTreeMap<String, Vec<String>>,
 }
 
 /// How the library groups its instances.
@@ -86,6 +96,40 @@ where
     Ok(T::deserialize(v).unwrap_or_default())
 }
 
+/// Deserializes `[shortcuts]` leniently: a single string counts as a one-chord list, and entries of
+/// any other shape (or non-string chords) are dropped with a warning instead of failing the file.
+fn lenient_shortcuts<'de, D>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut out = BTreeMap::new();
+    let toml::Value::Table(table) = toml::Value::deserialize(d)? else {
+        tracing::warn!("config: [shortcuts] is not a table; ignored");
+        return Ok(out);
+    };
+    for (action, value) in table {
+        let chords = match value {
+            toml::Value::String(s) => vec![s],
+            toml::Value::Array(items) => items
+                .into_iter()
+                .filter_map(|i| match i {
+                    toml::Value::String(s) => Some(s),
+                    other => {
+                        tracing::warn!("config: shortcut '{action}': ignored non-string chord {other}");
+                        None
+                    }
+                })
+                .collect(),
+            other => {
+                tracing::warn!("config: shortcut '{action}': ignored value {other}");
+                continue;
+            }
+        };
+        out.insert(action, chords);
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
@@ -139,6 +183,26 @@ impl Default for UpdatesConfig {
     }
 }
 
+/// Opt-in features. Every flag defaults to off, and a missing `[features]` table (files written
+/// by older versions) loads as all-off.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeaturesConfig {
+    /// "Server Hub": administer Minecraft servers through RCON and the Pterodactyl/Pelican
+    /// panel (`hermes-servers`).
+    pub server_hub: bool,
+}
+
+/// Window and process behaviour (`[behavior]`). A missing table loads as the defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BehaviorConfig {
+    /// The window's close button hides the launcher to the system tray (notification area)
+    /// instead of closing it. Off by default: closing the window then closes the launcher, but
+    /// running games keep running (the process stays alive without a window until they exit).
+    pub close_to_tray: bool,
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
@@ -150,6 +214,9 @@ impl Default for GlobalConfig {
             downloads: DownloadConfig::default(),
             updates: UpdatesConfig::default(),
             library: LibraryConfig::default(),
+            features: FeaturesConfig::default(),
+            behavior: BehaviorConfig::default(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -295,6 +362,8 @@ descending = true
         cfg.downloads.max_parallel = 32;
         cfg.language = Some(Locale::PtBr);
         cfg.updates = UpdatesConfig { auto_check: false, channel: UpdateChannel::Prerelease };
+        cfg.features.server_hub = true;
+        cfg.behavior.close_to_tray = true;
         cfg.save(&dirs).unwrap();
 
         let text = std::fs::read_to_string(GlobalConfig::path(&dirs)).unwrap();
@@ -322,6 +391,65 @@ descending = true
         assert_eq!(c.java.min_memory_mb, 2048);
         assert_eq!(c.sandbox.profile, SandboxProfile::Balanced);
         assert_eq!(c.language, None);
+        assert!(!c.features.server_hub, "opt-in features default to off");
+        assert!(!c.behavior.close_to_tray, "closing the window does not hide to the tray by default");
+    }
+
+    #[test]
+    fn shortcuts_roundtrip_and_old_files_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::at(dir.path());
+        // A file written before `[shortcuts]` existed: no overrides.
+        let path = GlobalConfig::path(&dirs);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "schema_version = 1
+[appearance]
+theme = \"light\"
+",
+        )
+        .unwrap();
+        let old = GlobalConfig::load(&dirs).unwrap().value;
+        assert!(old.shortcuts.is_empty());
+        assert_eq!(old.appearance.theme, "light");
+
+        // Defaults are not written.
+        GlobalConfig::default().save(&dirs).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("[shortcuts]"));
+
+        let mut cfg = GlobalConfig::default();
+        cfg.shortcuts.insert("go-back".into(), vec!["alt-left".into(), "escape".into()]);
+        cfg.shortcuts.insert("new-instance".into(), Vec::new());
+        cfg.save(&dirs).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[shortcuts]"), "{text}");
+        assert_eq!(GlobalConfig::load(&dirs).unwrap().value.shortcuts, cfg.shortcuts);
+    }
+
+    #[test]
+    fn malformed_shortcuts_are_dropped_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        std::fs::write(
+            &p,
+            "[shortcuts]
+command-palette = \"ctrl-p\"
+go-back = [\"alt-left\", 3, \"ctrl-escape\"]
+bad = 7
+future-action = [\"f6\"]
+[downloads]
+max_parallel = 4
+",
+        )
+        .unwrap();
+        let c = GlobalConfig::load_from(&p).unwrap().value;
+        assert_eq!(c.shortcuts["command-palette"], vec!["ctrl-p".to_owned()]);
+        assert_eq!(c.shortcuts["go-back"], vec!["alt-left".to_owned(), "ctrl-escape".to_owned()]);
+        assert!(!c.shortcuts.contains_key("bad"));
+        // Unknown ids are kept here (the app ignores them) so a newer launcher's entries survive.
+        assert_eq!(c.shortcuts["future-action"], vec!["f6".to_owned()]);
+        assert_eq!(c.downloads.max_parallel, 4);
     }
 
     #[test]

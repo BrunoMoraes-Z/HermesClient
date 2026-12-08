@@ -19,7 +19,9 @@ pub mod migrate;
 pub mod secrets;
 
 pub use cas::{Cas, CasError, MaterializeMethod};
-pub use config::{GlobalConfig, LibraryConfig, LibraryGroupBy, LibrarySort, UpdatesConfig};
+pub use config::{
+    BehaviorConfig, FeaturesConfig, GlobalConfig, LibraryConfig, LibraryGroupBy, LibrarySort, UpdatesConfig,
+};
 pub use location::{Bootstrap, Location, Resolved};
 pub use migrate::{Migrated, MigrationError, MigrationFn};
 pub use secrets::{KeyringStore, MemorySecretStore, SecretError, SecretStore, VaultStore};
