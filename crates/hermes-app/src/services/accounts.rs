@@ -63,10 +63,15 @@ impl AccountStore {
         self.accounts.iter().find(|a| a.id == id)
     }
 
+    /// Makes `id` the default account (the one Play uses everywhere). The change shows at once; the
+    /// registry write happens off the UI thread.
     pub fn set_default(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.accounts.iter().any(|a| a.id == id) {
+            return;
+        }
+        self.default = Some(id.to_owned());
+        cx.notify();
         if self.mock {
-            self.default = Some(id.to_owned());
-            cx.notify();
             return;
         }
         let Some(m) = Self::manager(cx) else { return };
@@ -76,9 +81,35 @@ impl AccountStore {
 
     /// Adds an offline account (name validated by `hermes-auth`).
     pub fn add_offline(&mut self, name: &str, allow_nonstandard: bool, cx: &mut Context<Self>) {
+        self.add_offline_profile(name, allow_nonstandard, false, cx);
+    }
+
+    /// Adds an offline profile (an existing profile with the same name is reused) and, with
+    /// `make_default`, switches to it.
+    pub fn add_offline_profile(
+        &mut self,
+        name: &str,
+        allow_nonstandard: bool,
+        make_default: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mock {
+            let id = upsert_offline(&mut self.accounts, name);
+            if make_default || self.default.is_none() {
+                self.default = Some(id);
+            }
+            cx.notify();
+            return;
+        }
         let Some(m) = Self::manager(cx) else { return };
         let name = name.to_owned();
-        self.run(cx, move || m.add_offline(&name, allow_nonstandard).map(|_| ()).map_err(|e| user_error(&e)));
+        self.run(cx, move || {
+            let r = m.add_offline(&name, allow_nonstandard).map_err(|e| user_error(&e))?;
+            if make_default {
+                m.set_default(&r.id).map_err(|e| user_error(&e))?;
+            }
+            Ok(())
+        });
     }
 
     pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -112,9 +143,8 @@ impl AccountStore {
     }
 }
 
-fn mock_accounts() -> Vec<AccountInfo> {
-    let now = time::OffsetDateTime::now_utc();
-    let mk = |id: &str, name: &str, kind: AccountKind| AccountInfo {
+fn mock_account(id: &str, name: &str, kind: AccountKind) -> AccountInfo {
+    AccountInfo {
         id: id.into(),
         kind,
         profile: PlayerProfile { uuid: hermes_auth::offline_uuid(name), name: name.into() },
@@ -122,14 +152,47 @@ fn mock_accounts() -> Vec<AccountInfo> {
         owns_game: kind == AccountKind::Microsoft,
         ownership_checked_at: None,
         token_expires_at: None,
-        added_at: now,
+        added_at: time::OffsetDateTime::now_utc(),
         last_used: None,
         skin_url: None,
         skin_variant: None,
-    };
-    vec![
-        mk("mock-1", "Bruno_MC", AccountKind::Microsoft),
-        mk("mock-2", "brunoAlt", AccountKind::Microsoft),
-        mk("mock-3", "Jogador", AccountKind::Offline),
-    ]
+    }
+}
+
+/// Mock registry: adds an offline account named `name` unless one exists; returns its id (the same
+/// rule as `AccountManager::add_offline`).
+fn upsert_offline(accounts: &mut Vec<AccountInfo>, name: &str) -> String {
+    if let Some(a) = accounts.iter().find(|a| a.kind == AccountKind::Offline && a.profile.name == name) {
+        return a.id.clone();
+    }
+    let id = format!("mock-offline-{}", accounts.len() + 1);
+    accounts.push(mock_account(&id, name, AccountKind::Offline));
+    id
+}
+
+fn mock_accounts() -> Vec<AccountInfo> {
+    let mk = mock_account;
+    let mut main = mk("mock-1", "Bruno_MC", AccountKind::Microsoft);
+    // Original test skin drawn by `ui::skin_art` (mock mode only).
+    main.skin_url = Some("mock:skin/courier".into());
+    vec![main, mk("mock-2", "brunoAlt", AccountKind::Microsoft), mk("mock-3", "Jogador", AccountKind::Offline)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mock_offline_profiles_are_unique_by_name() {
+        let mut accounts = mock_accounts();
+        let before = accounts.len();
+        let id = upsert_offline(&mut accounts, "Steve_2");
+        assert_eq!(accounts.len(), before + 1);
+        assert_eq!(upsert_offline(&mut accounts, "Steve_2"), id, "the same name reuses the profile");
+        assert_eq!(accounts.len(), before + 1);
+        // Names are case-sensitive (different offline UUIDs).
+        assert_ne!(upsert_offline(&mut accounts, "steve_2"), id);
+        // The existing mock offline account is found too.
+        assert_eq!(upsert_offline(&mut accounts, "Jogador"), "mock-3");
+    }
 }

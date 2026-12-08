@@ -1,8 +1,9 @@
 //! Accounts & skins (prototype frames "Contas e skins" and "Adicionar conta Microsoft"): account
 //! list (Microsoft/offline, active, status, remove), Microsoft login modal (system browser with the
 //! loopback flow plus a device code + QR alternative, steps Browser → Xbox Live → Minecraft →
-//! Profile), offline account creation with name validation, 2D skin viewer (front/back, classic/slim,
-//! second layer, cape), local skin library (`<data>/skins`), upload/apply and cape selection.
+//! Profile), offline account creation with name validation, 3D skin viewer (drag to rotate, idle
+//! animation, classic/slim, second layer, cape), local skin library (`<data>/skins`), upload/apply and
+//! cape selection with the real cape textures.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -15,7 +16,10 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
-use hermes_auth::{AccountInfo, AccountManager, AccountStatus, AuthError, LoginStep, MinecraftProfile, SkinVariant};
+use hermes_auth::{
+    AccountInfo, AccountManager, AccountStatus, AuthError, Cape, LoginStep, MinecraftProfile, Skin, SkinVariant,
+    TextureKind, TextureState,
+};
 use hermes_core::jobs::{ErrorAction, UserFacingError};
 use hermes_core::{AccountKind, Locale, Localize as _};
 use tokio_util::sync::CancellationToken;
@@ -25,8 +29,9 @@ use crate::services::{AppModels, Services};
 use crate::theme::colors;
 use crate::ui::kit::{Tone, activatable, banner, modal, pill, segmented};
 use crate::ui::qr::{QrMatrix, qr_view};
-use crate::ui::remote_image::remote_bytes;
-use crate::ui::skin_view::{Facing, SkinTexture, head_canvas, skin_canvas};
+use crate::ui::skin_art::MOCK_CAPES;
+use crate::ui::skin_store::{self, MOCK_CAPE_PREFIX, MOCK_SKIN_PREFIX};
+use crate::ui::skin_view::{SkinPreview, SkinTexture, account_head, cape_thumbnail, skin_thumbnail};
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label, spinner};
 
 /// A skin in the local library.
@@ -67,12 +72,11 @@ pub struct AccountsState {
     remove_target: Option<String>,
     profiles: HashMap<String, Arc<MinecraftProfile>>,
     profile_errors: HashMap<String, SharedString>,
-    textures: HashMap<String, Arc<SkinTexture>>,
     library: Vec<LibrarySkin>,
     picked_skin: Option<usize>,
     picked_cape: Option<Option<String>>,
     slim: Option<bool>,
-    facing: Facing,
+    preview: Entity<SkinPreview>,
     overlay: bool,
     show_cape: bool,
     applying: bool,
@@ -133,12 +137,11 @@ impl AccountsState {
             remove_target: None,
             profiles: HashMap::new(),
             profile_errors: HashMap::new(),
-            textures: HashMap::new(),
             library: Vec::new(),
             picked_skin: None,
             picked_cape: None,
             slim: None,
-            facing: Facing::Front,
+            preview: cx.new(|_| SkinPreview::new(Arc::new(SkinTexture::fallback()))),
             overlay: true,
             show_cape: true,
             applying: false,
@@ -179,6 +182,10 @@ impl AccountsState {
     }
 
     fn load_profile(&mut self, acc: &AccountInfo, cx: &mut Context<Self>) {
+        if acc.kind == AccountKind::Microsoft && Self::mock(cx) && !self.profiles.contains_key(&acc.id) {
+            self.profiles.insert(acc.id.clone(), Arc::new(mock_profile(acc)));
+            return;
+        }
         if acc.kind != AccountKind::Microsoft
             || Self::mock(cx)
             || self.profiles.contains_key(&acc.id)
@@ -213,25 +220,22 @@ impl AccountsState {
         .detach();
     }
 
-    fn texture_for_url(&mut self, url: &str, cape: bool, cx: &mut Context<Self>) -> Option<Arc<SkinTexture>> {
-        if let Some(t) = self.textures.get(url) {
-            return Some(t.clone());
+    /// The skin shown for an account and whether it is slim: its active skin when it has one
+    /// (Microsoft), else the default Steve/Alex-like skin derived from the UUID.
+    fn account_skin(&self, acc: &AccountInfo, cx: &mut Context<Self>) -> (Arc<SkinTexture>, Option<bool>) {
+        let url = if acc.kind == AccountKind::Microsoft {
+            self.profiles
+                .get(&acc.id)
+                .and_then(|p| p.active_skin().map(|s| s.url.clone()))
+                .or_else(|| acc.skin_url.clone())
+        } else {
+            None
+        };
+        if let Some(skin) = url.and_then(|u| skin_store::skin(&u, cx)) {
+            return (skin, None);
         }
-        let bytes = remote_bytes(url, cx)?;
-        let tex = if cape { SkinTexture::decode_cape(&bytes) } else { SkinTexture::decode(&bytes) }?;
-        let tex = Arc::new(tex);
-        self.textures.insert(url.to_owned(), tex.clone());
-        Some(tex)
-    }
-
-    fn account_skin(&mut self, acc: &AccountInfo, cx: &mut Context<Self>) -> Arc<SkinTexture> {
-        let url = self
-            .profiles
-            .get(&acc.id)
-            .and_then(|p| p.active_skin().map(|s| s.url.clone()))
-            .or_else(|| acc.skin_url.clone());
-        url.and_then(|u| self.texture_for_url(&u.replace("http://", "https://"), false, cx))
-            .unwrap_or_else(|| Arc::new(SkinTexture::fallback()))
+        let (skin, slim) = SkinTexture::default_for(acc.profile.uuid);
+        (skin, Some(slim))
     }
 
     // ------------------------------------------------------------------ skin library
@@ -251,7 +255,12 @@ impl AccountsState {
                 .map(|(n, c)| LibrarySkin {
                     name: n.into(),
                     png: None,
-                    texture: Arc::new(SkinTexture::fallback_with(c)),
+                    texture: Arc::new(if n == "Current" {
+                        SkinTexture::from_skin_texture(&crate::ui::skin_art::courier_skin())
+                            .unwrap_or_else(SkinTexture::fallback)
+                    } else {
+                        SkinTexture::fallback_with(c)
+                    }),
                     slim: false,
                 })
                 .collect();
@@ -378,7 +387,7 @@ impl AccountsState {
 
     // ------------------------------------------------------------------ Microsoft login
 
-    fn start_microsoft(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_microsoft(&mut self, cx: &mut Context<Self>) {
         self.modal = Modal::Microsoft;
         let cancel = CancellationToken::new();
         let mut flow = LoginFlow {
@@ -581,7 +590,7 @@ impl AccountsState {
             .map(|(i, a)| {
                 let active = current.as_deref() == Some(a.id.as_str());
                 let is_default = default.as_deref() == Some(a.id.as_str());
-                let skin = self.account_skin(a, cx);
+                let head = account_head(a, 32., cx);
                 let (status_text, status_icon, status_color) = account_status(a, cx);
                 let id = a.id.clone();
                 let rid = a.id.clone();
@@ -599,7 +608,7 @@ impl AccountsState {
                     .when(active, |d| d.bg(c.surface2))
                     .when(!active, |d| d.hover(move |s| s.bg(c.surface2)))
                     .cursor_pointer()
-                    .child(div().size(px(32.)).rounded(px(4.)).overflow_hidden().child(head_canvas(skin, 32.)))
+                    .child(div().size(px(32.)).rounded(px(4.)).overflow_hidden().child(head))
                     .child(
                         div()
                             .flex()
@@ -697,16 +706,6 @@ impl AccountsState {
                     cx.notify();
                 },
             ))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .text_size(px(11.))
-                    .text_color(c.subtle)
-                    .child(icon(IconName::KeyRound, 13., c.subtle))
-                    .child(div().flex_1().min_w_0().child(t(cx, "accounts-token-note"))),
-            )
             .into_any_element()
     }
 
@@ -725,13 +724,15 @@ impl AccountsState {
         };
         self.load_profile(&acc, cx);
         let picked = self.picked_skin.and_then(|i| self.library.get(i)).cloned();
-        let skin = picked.as_ref().map(|s| s.texture.clone()).unwrap_or_else(|| self.account_skin(&acc, cx));
-        let account_slim = self
-            .profiles
-            .get(&acc.id)
-            .and_then(|p| p.active_skin().and_then(|s| s.variant))
-            .or(acc.skin_variant)
-            .is_some_and(|v| v == SkinVariant::Slim);
+        let (account_skin, default_slim) = self.account_skin(&acc, cx);
+        let skin = picked.as_ref().map(|s| s.texture.clone()).unwrap_or(account_skin);
+        let account_slim = default_slim.unwrap_or_else(|| {
+            self.profiles
+                .get(&acc.id)
+                .and_then(|p| p.active_skin().and_then(|s| s.variant))
+                .or(acc.skin_variant)
+                .is_some_and(|v| v == SkinVariant::Slim)
+        });
         let slim = self.slim.unwrap_or_else(|| picked.as_ref().map_or(account_slim, |s| s.slim));
         let cape_url = match &self.picked_cape {
             Some(Some(id)) => {
@@ -740,11 +741,9 @@ impl AccountsState {
             Some(None) => None,
             None => self.profiles.get(&acc.id).and_then(|p| p.active_cape().map(|c| c.url.clone())),
         };
-        let cape = if self.show_cape {
-            cape_url.and_then(|u| self.texture_for_url(&u.replace("http://", "https://"), true, cx))
-        } else {
-            None
-        };
+        let cape = if self.show_cape { cape_url.and_then(|u| skin_store::cape(&u, cx)) } else { None };
+        let overlay = self.overlay;
+        self.preview.update(cx, |p, cx| p.set_model(skin, cape, slim, overlay, cx));
         let variant = segmented(
             "accounts-variant",
             vec![(t(cx, "accounts-variant-classic"), !slim, true), (t(cx, "accounts-variant-slim"), slim, true)],
@@ -781,7 +780,25 @@ impl AccountsState {
                 cx.notify();
             })
         };
-        let facing_back = self.facing == Facing::Back;
+        let facing_back = self.preview.read(cx).facing_back();
+        let facing = {
+            let el = div()
+                .id("accounts-facing")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(30.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .cursor_pointer()
+                .when(facing_back, |d| d.bg(c.surface3).text_color(c.text))
+                .when(!facing_back, |d| d.text_color(c.muted))
+                .child(icon(IconName::RefreshCw, 14., if facing_back { c.accent } else { c.muted }))
+                .child(if facing_back { t(cx, "accounts-back") } else { t(cx, "accounts-front") });
+            activatable(el, cx, |this, _, cx| this.preview.update(cx, |p, cx| p.toggle_facing(cx)))
+        };
         let controls = div()
             .flex()
             .gap(px(4.))
@@ -793,14 +810,7 @@ impl AccountsState {
             .child(toggle("accounts-layer", IconName::Layers, t(cx, "accounts-second-layer"), self.overlay, cx, |s| {
                 s.overlay = !s.overlay
             }))
-            .child(toggle(
-                "accounts-facing",
-                IconName::RefreshCw,
-                if facing_back { t(cx, "accounts-back") } else { t(cx, "accounts-front") },
-                facing_back,
-                cx,
-                |s| s.facing = if s.facing == Facing::Front { Facing::Back } else { Facing::Front },
-            ))
+            .child(facing)
             .child(toggle("accounts-cape", IconName::Sparkles, t(cx, "accounts-cape"), self.show_cape, cx, |s| {
                 s.show_cape = !s.show_cape
             }));
@@ -832,15 +842,16 @@ impl AccountsState {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_h_0()
                     .items_center()
-                    .justify_center()
-                    .gap(px(18.))
+                    .pb(px(18.))
+                    .gap(px(12.))
                     .rounded(px(14.))
                     .bg(c.rail)
                     .border_1()
                     .border_color(c.border)
-                    .child(skin_canvas(skin, cape, self.facing, slim, self.overlay, 12.))
-                    .child(div().w(px(150.)).h(px(12.)).rounded(px(75.)).bg(c.surface3))
+                    .overflow_hidden()
+                    .child(div().flex_1().min_h_0().w_full().child(self.preview.clone()))
                     .child(controls),
             )
             .into_any_element()
@@ -875,7 +886,7 @@ impl AccountsState {
                             .justify_center()
                             .rounded(px(6.))
                             .bg(c.rail)
-                            .child(skin_canvas(s.texture.clone(), None, Facing::Front, s.slim, true, 2.6)),
+                            .child(skin_thumbnail(s.texture.clone(), s.slim, 64., 86.)),
                     )
                     .child(
                         div()
@@ -900,12 +911,6 @@ impl AccountsState {
                         (Some(c.id.clone()), c.alias.clone().unwrap_or_else(|| c.id.clone()), Some(c.url.clone()))
                     }))
                     .collect(),
-                None if Self::mock(cx) => vec![
-                    (None, t(cx, "accounts-cape-none").to_string(), None),
-                    (Some("migrator".into()), "Migrator".into(), None),
-                    (Some("vanilla".into()), "Vanilla".into(), None),
-                    (Some("15th".into()), "15th Anniversary".into(), None),
-                ],
                 None => Vec::new(),
             };
         let active_cape: Option<String> = match &self.picked_cape {
@@ -914,12 +919,13 @@ impl AccountsState {
                 acc.as_ref().and_then(|a| self.profiles.get(&a.id)).and_then(|p| p.active_cape().map(|c| c.id.clone()))
             }
         };
-        let cape_colors = [c.surface3, c.accent, c.success, c.warning];
         let cape_tiles: Vec<AnyElement> = capes
             .iter()
             .enumerate()
-            .map(|(i, (id, label, _))| {
+            .map(|(i, (id, label, url))| {
                 let active = &active_cape == id;
+                let texture = url.as_deref().and_then(|u| skin_store::cape(u, cx));
+                let loading = url.as_deref().is_some_and(|u| skin_store::is_loading(u, TextureKind::Cape, cx));
                 let id2 = id.clone();
                 let el = div()
                     .id(("cape-tile", i))
@@ -936,12 +942,17 @@ impl AccountsState {
                     .cursor_pointer()
                     .child(
                         div()
-                            .w(px(30.))
-                            .h(px(48.))
+                            .w(px(36.))
+                            .h(px(52.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .rounded(px(4.))
-                            .bg(cape_colors[i % cape_colors.len()])
+                            .bg(c.rail)
                             .border_1()
-                            .border_color(c.border),
+                            .border_color(c.border)
+                            .when_some(texture, |d, tex| d.child(cape_thumbnail(&tex, 30., 48.)))
+                            .when(loading, |d| d.child(spinner(14., c.muted))),
                     )
                     .child(
                         div()
@@ -1539,6 +1550,33 @@ impl AccountsState {
                     )),
             )
             .into_any_element()
+    }
+}
+
+/// Mock mode: a profile with the account's mock skin and the three original mock capes (the first
+/// account wears the first cape).
+fn mock_profile(acc: &AccountInfo) -> MinecraftProfile {
+    let skin_url = acc.skin_url.clone().unwrap_or_else(|| format!("{MOCK_SKIN_PREFIX}steve"));
+    let wears_cape = acc.id == "mock-1";
+    MinecraftProfile {
+        id: acc.profile.uuid,
+        name: acc.profile.name.clone(),
+        skins: vec![Skin {
+            id: "mock-skin".into(),
+            state: TextureState::Active,
+            url: skin_url,
+            variant: acc.skin_variant.or(Some(SkinVariant::Classic)),
+        }],
+        capes: MOCK_CAPES
+            .iter()
+            .enumerate()
+            .map(|(i, (id, alias))| Cape {
+                id: (*id).into(),
+                state: if wears_cape && i == 0 { TextureState::Active } else { TextureState::Inactive },
+                url: format!("{MOCK_CAPE_PREFIX}{id}"),
+                alias: Some((*alias).into()),
+            })
+            .collect(),
     }
 }
 

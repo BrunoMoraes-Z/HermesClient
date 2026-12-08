@@ -186,7 +186,6 @@ accounts-select = Select an account.
 accounts-add-microsoft = Add Microsoft account
 accounts-add-offline = Create offline account
 accounts-microsoft-unavailable-hint = Microsoft login is not configured in this build.
-accounts-token-note = Tokens are kept in the system credential vault. The game only receives the session token.
 accounts-remove = Remove account
 accounts-remove-title = Remove { $name }?
 accounts-remove-body = The account and its saved tokens are removed from this computer. You can sign in again at any time.

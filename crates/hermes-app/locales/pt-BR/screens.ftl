@@ -186,7 +186,6 @@ accounts-select = Selecione uma conta.
 accounts-add-microsoft = Adicionar conta Microsoft
 accounts-add-offline = Criar conta offline
 accounts-microsoft-unavailable-hint = O login Microsoft não está configurado nesta versão.
-accounts-token-note = Tokens guardados no cofre de credenciais do sistema. O jogo recebe apenas o token de sessão.
 accounts-remove = Remover conta
 accounts-remove-title = Remover { $name }?
 accounts-remove-body = A conta e seus tokens salvos são removidos deste computador. Você pode entrar de novo a qualquer momento.
