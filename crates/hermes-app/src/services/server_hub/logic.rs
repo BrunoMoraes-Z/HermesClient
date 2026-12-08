@@ -342,6 +342,20 @@ pub fn parse_player_list(plain: &str) -> Option<PlayerList> {
 }
 
 // ---------------------------------------------------------------------------
+// Panel server icons
+
+/// Disk cache file name of a panel server's icon (no user text in file names).
+pub fn icon_cache_name(connection: &str, identifier: &str) -> String {
+    use sha2::Digest as _;
+    format!("{}.png", hex::encode(sha2::Sha256::digest(format!("{connection}/{identifier}").as_bytes())))
+}
+
+/// Cheap sanity check of untrusted icon bytes (PNG signature, at most 256 KiB).
+pub fn is_icon_png(bytes: &[u8]) -> bool {
+    bytes.len() <= 256 * 1024 && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+}
+
+// ---------------------------------------------------------------------------
 // RCON on public addresses
 
 /// Whether connecting needs the extra "send the password in clear text over the internet?"
@@ -627,6 +641,16 @@ pub fn usage_fraction(used: f64, limit: f64) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_icon_cache_names_and_png_check() {
+        let a = icon_cache_name("conn-1", "abc123");
+        assert!(a.ends_with(".png") && a.len() == 68);
+        assert_ne!(a, icon_cache_name("conn-1", "abc124"));
+        assert!(is_icon_png(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]));
+        assert!(!is_icon_png(b"GIF89a"));
+        assert!(!is_icon_png(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A].repeat(40_000)), "too large");
+    }
 
     #[test]
     fn named_colours_map_to_semantic_tokens() {

@@ -240,7 +240,7 @@ fn host_of(url: &str) -> String {
 
 // ---------------------------------------------------------------------------
 
-fn close(app: &mut HermesApp, cx: &mut Context<HermesApp>) {
+pub(super) fn close(app: &mut HermesApp, cx: &mut Context<HermesApp>) {
     if let Some(st) = super::hub_ui(app, cx) {
         st.update(cx, |s, cx| {
             s.dialog = None;
@@ -264,6 +264,7 @@ pub fn render(
             Some(form) => connection_dialog(app, &form, window, cx),
             None => div().into_any_element(),
         },
+        Dialog::Local(d) => super::local::render_dialog(app, st, d, window, cx),
         other => confirmation(app, st, other, window, cx),
     }
 }
@@ -804,17 +805,17 @@ fn save(app: &mut HermesApp, form: &Entity<ConnForm>, cx: &mut Context<HermesApp
 // ---------------------------------------------------------------------------
 // Confirmations
 
-struct Confirm {
-    glyph: IconName,
-    fg: Hsla,
-    bg: Hsla,
-    title: SharedString,
-    text: SharedString,
-    extra: Option<AnyElement>,
-    buttons: Vec<AnyElement>,
+pub(super) struct Confirm {
+    pub glyph: IconName,
+    pub fg: Hsla,
+    pub bg: Hsla,
+    pub title: SharedString,
+    pub text: SharedString,
+    pub extra: Option<AnyElement>,
+    pub buttons: Vec<AnyElement>,
 }
 
-fn confirm_frame(id: &'static str, k: Confirm, cx: &mut Context<HermesApp>) -> AnyElement {
+pub(super) fn confirm_frame(id: &'static str, k: Confirm, cx: &mut Context<HermesApp>) -> AnyElement {
     let c = colors(cx);
     let content = div().flex().gap(px(14.)).p(px(22.)).child(tile(k.glyph, 40., k.fg, k.bg).rounded(px(20.))).child(
         div()
@@ -850,7 +851,7 @@ fn confirm_frame(id: &'static str, k: Confirm, cx: &mut Context<HermesApp>) -> A
     modal(id, 500., content, cx, |this, _, cx| close(this, cx))
 }
 
-fn info_box(rows: Vec<(IconName, SharedString, Hsla)>, c: &Palette) -> AnyElement {
+pub(super) fn info_box(rows: Vec<(IconName, SharedString, Hsla)>, c: &Palette) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -895,7 +896,7 @@ fn confirmation(
             .into_any_element()
     };
     match d {
-        Dialog::Connection => div().into_any_element(),
+        Dialog::Connection | Dialog::Local(_) => div().into_any_element(),
         Dialog::DeleteConnection(id) => {
             let name = HubModel::get(cx).read(cx).connection(id).map(|c| c.name.clone()).unwrap_or_default();
             let k = Confirm {

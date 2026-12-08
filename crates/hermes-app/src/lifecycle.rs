@@ -13,6 +13,9 @@
 //!   ([`crate::single_instance`]).
 //! - **Quit** (tray menu): asks for confirmation when games are running, stops them (so their play
 //!   time is recorded) and quits.
+//! - **Local servers** (Server Hub) count like games: a running server keeps the process alive
+//!   headless when the window closes (unless its "When Hermes closes" setting stops it), is listed
+//!   in the tray, and Quit stops it gracefully.
 
 use std::time::Duration;
 
@@ -33,6 +36,12 @@ const WINDOW_MIN_SIZE: (f32, f32) = (1024., 640.);
 const HEADLESS_QUIT_GRACE: Duration = Duration::from_secs(2);
 /// Quit: how long to wait for stopped games to report their exit before quitting anyway.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Quit with local servers running: they save their worlds before exiting.
+const SERVER_STOP_TIMEOUT: Duration = Duration::from_secs(75);
+
+fn servers_alive(cx: &App) -> bool {
+    crate::services::server_hub::local::LocalServers::existing(cx).is_some_and(|s| s.read(cx).keeps_process_alive())
+}
 
 /// What the window's close button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +99,10 @@ pub fn init(cx: &mut App) {
     cx.set_global(Lifecycle::default());
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
+            // Servers set to "Stop when Hermes closes" stop now (gracefully; the process waits).
+            if let Some(m) = crate::services::server_hub::local::LocalServers::existing(cx) {
+                m.update(cx, |m, cx| m.on_window_closed(cx));
+            }
             match after_last_window(keeps_process_alive(cx)) {
                 AfterClose::Quit => cx.quit(),
                 AfterClose::StayHeadless => {
@@ -116,12 +129,29 @@ pub fn running_games(cx: &App) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether the process must stay alive without a window: a game runs or is being launched (its
-/// Job Object dies with this process). Mock sessions have no process and never keep it alive.
+/// Running local servers (`(server id, name)`), real or mock.
+pub fn running_servers(cx: &App) -> Vec<(String, String)> {
+    crate::services::server_hub::local::LocalServers::existing(cx)
+        .map(|m| m.read(cx).running().into_iter().map(|(id, name)| (id.to_string(), name)).collect())
+        .unwrap_or_default()
+}
+
+/// Whether the process must stay alive without a window: a game runs or is being launched, or a
+/// local server runs (their Job Objects die with this process). Mock sessions have no process and
+/// never keep it alive.
 pub fn keeps_process_alive(cx: &App) -> bool {
     let m = AppModels::get(cx);
     let launching = m.jobs.read(cx).jobs().any(|j| j.is_active() && j.request.kind == JobKind::Launch);
-    needs_process(Services::get(cx).mock, running_games(cx).len(), launching)
+    let servers = crate::services::server_hub::local::LocalServers::existing(cx)
+        .is_some_and(|s| s.read(cx).keeps_process_alive());
+    needs_process(Services::get(cx).mock, running_games(cx).len(), launching) || servers
+}
+
+/// The local servers changed (one started or exited): headless, quit once nothing runs.
+pub fn on_servers_changed(cx: &mut App) {
+    if cx.try_global::<Lifecycle>().is_some() {
+        maybe_quit_headless(cx);
+    }
 }
 
 /// Headless: quits (after a short grace period) once nothing needs the process any more.
@@ -225,7 +255,9 @@ pub fn request_quit(cx: &mut App) {
     if cx.global::<Lifecycle>().quitting {
         return;
     }
-    let running = running_games(cx);
+    let mut running = running_games(cx);
+    let servers = if Services::get(cx).mock { Vec::new() } else { running_servers(cx) };
+    running.extend(servers);
     if running.is_empty() {
         cx.quit();
         return;
@@ -260,10 +292,16 @@ fn stop_all_and_quit(cx: &mut App) {
             s.stop(id, cx);
         }
     });
+    if let Some(local) = crate::services::server_hub::local::LocalServers::existing(cx) {
+        local.update(cx, |l, cx| l.stop_all(cx));
+    }
     cx.spawn(async move |cx: &mut AsyncApp| {
         let step = Duration::from_millis(100);
         let mut waited = Duration::ZERO;
-        while waited < STOP_TIMEOUT && !cx.update(|cx| running_games(cx).is_empty() || Services::get(cx).mock) {
+        // Servers save their worlds on `stop`: give them their own (longer) timeout.
+        let done = |cx: &App| Services::get(cx).mock || (running_games(cx).is_empty() && !servers_alive(cx));
+        let timeout = if cx.update(|cx| servers_alive(cx)) { SERVER_STOP_TIMEOUT } else { STOP_TIMEOUT };
+        while waited < timeout && !cx.update(|cx| done(cx)) {
             cx.background_executor().timer(step).await;
             waited += step;
         }

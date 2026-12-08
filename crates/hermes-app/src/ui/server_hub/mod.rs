@@ -6,9 +6,11 @@
 //! the route, the palette commands and the shortcut only exist then, and no connection is opened
 //! before the Hub is shown.
 
+pub mod console;
 pub mod dialog;
 pub mod files;
 pub mod home;
+pub mod local;
 pub mod panel;
 pub mod rcon;
 pub mod tabs;
@@ -40,7 +42,16 @@ gpui_kit::actions!(hermes, [OpenServerHub]);
 pub enum HubRoute {
     Home,
     Rcon(ConnectionId),
-    Panel { conn: ConnectionId, server: String, tab: PanelTab },
+    Panel {
+        conn: ConnectionId,
+        server: String,
+        tab: PanelTab,
+    },
+    /// A local server's page (`id`: the server folder id).
+    Local {
+        id: String,
+        tab: local::LocalTab,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +127,10 @@ impl HubRoute {
                 },
                 None => HubRoute::Home,
             },
+            ["local", id, rest @ ..] => HubRoute::Local {
+                id: (*id).to_owned(),
+                tab: rest.first().map(|s| local::LocalTab::parse(s)).unwrap_or(local::LocalTab::Console),
+            },
             _ => HubRoute::Home,
         }
     }
@@ -150,6 +165,8 @@ pub enum Dialog {
     /// The editor has unsaved changes.
     Unsaved(Pending),
     RemoveCredentials,
+    /// Local servers: wizard, icon picker, power and delete confirmations.
+    Local(local::LocalDialog),
 }
 
 /// Text prompts (one input).
@@ -175,6 +192,18 @@ pub enum Pending {
     Tab(PanelTab),
 }
 
+/// Screen state of the local server pages and dialogs (one page at a time).
+#[derive(Default)]
+pub struct LocalUi {
+    pub page: Option<Entity<local::page::LocalPage>>,
+    pub wizard: Option<Entity<local::create::Wizard>>,
+    pub icon: Option<Entity<local::icon::ServerIconPicker>>,
+    /// Redraw the shell when the wizard / picker / page change.
+    pub subs: Vec<Subscription>,
+    pub icon_sub: Option<Subscription>,
+    pub page_sub: Option<Subscription>,
+}
+
 pub struct HubUi {
     pub filter: Entity<InputState>,
     pub collapsed: HashSet<ConnectionId>,
@@ -191,6 +220,7 @@ pub struct HubUi {
     pub rcon_subs: Vec<Subscription>,
     pub panel_subs: Vec<Subscription>,
     pub form_subs: Vec<Subscription>,
+    pub local: LocalUi,
     mock_done: bool,
     locale: Option<Locale>,
     _subs: Vec<Subscription>,
@@ -217,6 +247,7 @@ impl HubUi {
             rcon_subs: Vec::new(),
             panel_subs: Vec::new(),
             form_subs: Vec::new(),
+            local: LocalUi::default(),
             mock_done: false,
             locale: None,
             _subs: subs,
@@ -270,6 +301,7 @@ pub fn render(app: &mut HermesApp, route: HubRoute, window: &mut Window, cx: &mu
         HubRoute::Home => home::render(app, window, cx),
         HubRoute::Rcon(id) => rcon::render(app, id, window, cx),
         HubRoute::Panel { conn, server, tab } => panel::render(app, conn, &server, tab, window, cx),
+        HubRoute::Local { id, tab } => local::page::render(app, &id, tab, window, cx),
     }
 }
 
@@ -307,7 +339,7 @@ fn mock_startup(app: &mut HermesApp, route: &HubRoute, window: &mut Window, cx: 
                 dialog::ask(app, Dialog::PublicRcon(*id), window, cx);
             }
         }
-        _ => {}
+        other => local::mock_dialog(app, other, route, window, cx),
     }
 }
 
@@ -334,6 +366,12 @@ pub fn breadcrumb(route: &HubRoute, cx: &App) -> Vec<(SharedString, Route)> {
                 (server_name.into(), Route::ServerHub(route.clone())),
             ]
         }
+        HubRoute::Local { id, .. } => {
+            let name = crate::services::server_hub::local::LocalServers::existing(cx)
+                .and_then(|m| m.read(cx).find(id).map(|s| s.config.name.clone()))
+                .unwrap_or_else(|| id.clone());
+            vec![home, (name.into(), Route::ServerHub(route.clone()))]
+        }
     }
 }
 
@@ -359,8 +397,11 @@ pub fn dismiss(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> bool {
         }
         return false;
     }
+    let reopen_wizard =
+        matches!(st.read(cx).dialog, Some(Dialog::Local(local::LocalDialog::Icon(local::IconTarget::Wizard))));
     st.update(cx, |s, cx| {
-        s.dialog = None;
+        // Esc in the wizard's icon picker goes back to the wizard.
+        s.dialog = reopen_wizard.then_some(Dialog::Local(local::LocalDialog::Create));
         s.form = None;
         cx.notify();
     });
@@ -371,6 +412,20 @@ pub fn dismiss(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> bool {
 /// `true` when the navigation was held back).
 pub fn guard_navigation(app: &mut HermesApp, pending: Pending, cx: &mut Context<HermesApp>) -> bool {
     let Some(st) = hub_ui(app, cx) else { return false };
+    // Local server Properties with unsaved edits: leaving the tab or the page asks first.
+    if let Route::ServerHub(HubRoute::Local { id, tab: local::LocalTab::Properties }) = app.history.current.clone() {
+        let staying = matches!(&pending, Pending::Navigate(r) if *r == app.history.current);
+        if !staying
+            && let Some(sid) = hermes_core::InstanceId::parse(&id)
+            && local::properties::is_dirty(app, &sid, cx)
+        {
+            st.update(cx, |s, cx| {
+                s.dialog = Some(Dialog::Unsaved(pending));
+                cx.notify();
+            });
+            return true;
+        }
+    }
     if let Pending::Navigate(Route::ServerHub(HubRoute::Panel { tab: PanelTab::Files, .. })) = &pending {
         // Moving inside the same page keeps the editor.
         if matches!(app.history.current, Route::ServerHub(HubRoute::Panel { tab: PanelTab::Files, .. })) {

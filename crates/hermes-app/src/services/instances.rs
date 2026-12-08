@@ -415,7 +415,8 @@ const GLYPHS: [IconName; 12] = [
     IconName::Factory,
 ];
 
-const GRADIENTS: [(u32, u32); 10] = [
+/// Icon art gradients (from, to), shared with the local server icons.
+pub const GRADIENTS: [(u32, u32); 10] = [
     (0xF2B33D, 0xC97A1A),
     (0xE07B2E, 0xB4521A),
     (0x4A63E0, 0x2F3FB0),

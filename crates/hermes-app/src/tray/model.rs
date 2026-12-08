@@ -35,6 +35,8 @@ pub struct TrayState {
     pub active_account: Option<String>,
     /// Running games: `(instance id, name)`.
     pub running: Vec<(String, String)>,
+    /// Running local servers: `(server id, name)`.
+    pub servers: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub enum TrayAction {
     UseAccount(String),
     /// Stop a running game.
     Stop(String),
+    /// Stop a running local server (gracefully).
+    StopServer(String),
     /// Quit the launcher (confirms when games run).
     Quit,
 }
@@ -126,6 +130,16 @@ pub fn build_menu(state: &TrayState, tx: &dyn TrayText) -> Vec<TrayEntry> {
             });
         }
     }
+    if !state.servers.is_empty() {
+        menu.push(TrayEntry::Separator);
+        for (id, name) in &state.servers {
+            menu.push(TrayEntry::Item {
+                label: tx.text_name("tray-stop-server", name),
+                action: TrayAction::StopServer(id.clone()),
+                enabled: true,
+            });
+        }
+    }
     menu.push(TrayEntry::Separator);
     menu.push(TrayEntry::Item { label: tx.text("tray-quit"), action: TrayAction::Quit, enabled: true });
     menu
@@ -137,6 +151,10 @@ pub fn tooltip(state: &TrayState, tx: &dyn TrayText) -> String {
     for (_, name) in &state.running {
         tip.push('\n');
         tip.push_str(&tx.text_name("tray-tooltip-playing", name));
+    }
+    for (_, name) in &state.servers {
+        tip.push('\n');
+        tip.push_str(&tx.text_name("tray-tooltip-server", name));
     }
     if tip.chars().count() > MAX_TOOLTIP_CHARS {
         tip = tip.chars().take(MAX_TOOLTIP_CHARS - 1).collect::<String>() + "…";
@@ -275,6 +293,24 @@ mod tests {
         }));
         assert_eq!(tooltip(&state, &Ids), "app-title\ntray-tooltip-playing(Create: Above & Beyond)");
         assert_eq!(tooltip(&TrayState::default(), &Ids), "app-title");
+    }
+
+    #[test]
+    fn running_servers_get_stop_items_and_show_in_the_tooltip() {
+        let state = TrayState {
+            running: vec![("cab".into(), "Create".into())],
+            servers: vec![("survival-familia".into(), "Survival".into())],
+            ..Default::default()
+        };
+        let menu = build_menu(&state, &Ids);
+        assert!(menu.contains(&TrayEntry::Item {
+            label: "tray-stop-server(Survival)".into(),
+            action: TrayAction::StopServer("survival-familia".into()),
+            enabled: true
+        }));
+        assert_eq!(tooltip(&state, &Ids), "app-title\ntray-tooltip-playing(Create)\ntray-tooltip-server(Survival)");
+        // Quit stays the last entry.
+        assert!(matches!(menu.last(), Some(TrayEntry::Item { action: TrayAction::Quit, .. })));
     }
 
     #[test]

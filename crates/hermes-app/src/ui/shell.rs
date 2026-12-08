@@ -31,6 +31,11 @@ enum PaletteAction {
     DeleteGroup(String),
     /// Server Hub: "Add server connection".
     AddServerConnection,
+    /// Server Hub: "New local server" (wizard).
+    NewLocalServer,
+    /// Start / stop a local server (id).
+    StartLocal(String),
+    StopLocal(String),
 }
 
 struct PaletteItem {
@@ -438,6 +443,49 @@ impl HermesApp {
                 hint: t(cx, "palette-kind-action"),
                 action: PaletteAction::AddServerConnection,
             });
+            // Local servers: new, start/stop and open each one.
+            items.push(PaletteItem {
+                icon: IconName::HardDriveDownload,
+                label: t(cx, "local-palette-new"),
+                hint: t(cx, "palette-kind-action"),
+                action: PaletteAction::NewLocalServer,
+            });
+            {
+                let local = crate::services::server_hub::local::LocalServers::get(cx);
+                local.update(cx, |m, cx| m.ensure_loaded(cx));
+                let servers: Vec<(String, String, bool)> = {
+                    let m = local.read(cx);
+                    m.servers
+                        .iter()
+                        .map(|s| (s.config.id.to_string(), s.config.name.clone(), m.state(&s.config.id).is_alive()))
+                        .collect()
+                };
+                for (id, name, alive) in servers {
+                    items.push(PaletteItem {
+                        icon: if alive { IconName::Square } else { IconName::Play },
+                        label: ta(
+                            cx,
+                            if alive { "local-palette-stop" } else { "local-palette-start" },
+                            crate::args![("name", name.clone())],
+                        ),
+                        hint: t(cx, "palette-kind-action"),
+                        action: if alive {
+                            PaletteAction::StopLocal(id.clone())
+                        } else {
+                            PaletteAction::StartLocal(id.clone())
+                        },
+                    });
+                    items.push(PaletteItem {
+                        icon: IconName::HardDrive,
+                        label: ta(cx, "local-palette-open", crate::args![("name", name)]),
+                        hint: t(cx, "palette-kind-screen"),
+                        action: PaletteAction::Go(crate::ui::server_hub::local::route(
+                            &id,
+                            crate::ui::server_hub::local::LocalTab::Console,
+                        )),
+                    });
+                }
+            }
             if let Some(hub) = crate::services::server_hub::HubModel::existing(cx) {
                 let hub = hub.read(cx);
                 for conn in &hub.connections {
@@ -598,6 +646,22 @@ impl HermesApp {
             PaletteAction::AddServerConnection => {
                 self.navigate(Route::ServerHub(crate::ui::server_hub::HubRoute::Home), cx);
                 crate::ui::server_hub::open_add_dialog(self, false, window, cx);
+            }
+            PaletteAction::NewLocalServer => {
+                self.navigate(Route::ServerHub(crate::ui::server_hub::HubRoute::Home), cx);
+                crate::ui::server_hub::local::open_wizard(self, window, cx);
+            }
+            PaletteAction::StartLocal(id) => {
+                if let Some(id) = hermes_core::InstanceId::parse(&id) {
+                    let m = crate::services::server_hub::local::LocalServers::get(cx);
+                    m.update(cx, |m, cx| m.start(&id, cx));
+                }
+            }
+            PaletteAction::StopLocal(id) => {
+                if let Some(id) = hermes_core::InstanceId::parse(&id) {
+                    let m = crate::services::server_hub::local::LocalServers::get(cx);
+                    m.update(cx, |m, cx| m.stop(&id, cx));
+                }
             }
         }
     }

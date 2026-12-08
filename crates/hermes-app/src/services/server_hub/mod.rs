@@ -9,6 +9,9 @@
 
 #![allow(clippy::result_large_err)]
 
+pub mod local;
+pub mod local_logic;
+mod local_mock;
 pub mod logic;
 pub mod mock;
 pub mod prefs;
@@ -231,6 +234,10 @@ pub struct HubModel {
     pub last_seen: Option<Instant>,
     /// Bumped by [`HubModel::shutdown`]: results of older requests are dropped.
     epoch: u64,
+    /// `server-icon.png` of panel servers (read-only, never uploaded), keyed by
+    /// `(connection, identifier)`; fetched once per session and cached on disk.
+    pub icons: HashMap<(ConnectionId, String), Arc<gpui_kit::Image>>,
+    icons_tried: std::collections::HashSet<(ConnectionId, String)>,
     /// The Hub home asked for the first status check (done once the list is loaded).
     check_requested: bool,
     checked: bool,
@@ -276,6 +283,8 @@ impl HubModel {
             refresh_timer: None,
             last_seen: None,
             epoch: 0,
+            icons: HashMap::new(),
+            icons_tried: std::collections::HashSet::new(),
             check_requested: false,
             checked: false,
             store_ready: false,
@@ -555,6 +564,7 @@ impl HubModel {
                             vm.account = Some(account);
                             vm.servers = servers;
                             vm.state = PanelState::Ready;
+                            h.fetch_icons(id, cx);
                         }
                         Err(e) => {
                             if e.kind == FailKind::Auth {
@@ -751,6 +761,67 @@ impl HubModel {
                 .await;
             joined.unwrap_or_else(|e| Err(HubError::internal(e)))
         })
+    }
+
+    /// Loads the `server-icon.png` of each server of a panel (disk cache first, then the
+    /// panel's file API, read-only). Missing icons are not retried in this session.
+    fn fetch_icons(&mut self, conn: ConnectionId, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .panels
+            .get(&conn)
+            .map(|p| p.servers.iter().map(|s| s.server.identifier.clone()).collect())
+            .unwrap_or_default();
+        let wanted: Vec<String> = ids.into_iter().filter(|i| self.icons_tried.insert((conn, i.clone()))).collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let cache_dir = Services::get(cx).dirs.cache.join("server-icons");
+        let client = self.panel_client(conn, cx);
+        let epoch = self.epoch;
+        cx.spawn(async move |this, cx| {
+            let Ok(client) = client.await else { return };
+            for ident in wanted {
+                let file = cache_dir.join(logic::icon_cache_name(&conn.to_string(), &ident));
+                let cached = std::fs::read(&file).ok().filter(|b| logic::is_icon_png(b));
+                let bytes = match cached {
+                    Some(b) => Some(b),
+                    None => {
+                        let (c, i) = (client.clone(), ident.clone());
+                        let r = cx
+                            .update(|cx| {
+                                crate::rt::spawn(cx, async move {
+                                    match hermes_servers::panel::ServerId::new(i) {
+                                        Ok(id) => c.server_icon(&id).await.ok().flatten(),
+                                        Err(_) => None,
+                                    }
+                                })
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                        if let Some(b) = &r {
+                            let _ = std::fs::create_dir_all(&cache_dir);
+                            let _ = hermes_store::write_atomic(&file, b);
+                        }
+                        r
+                    }
+                };
+                let Some(bytes) = bytes.filter(|b| logic::is_icon_png(b)) else { continue };
+                let image = Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes));
+                let _ = this.update(cx, |h, cx| {
+                    if h.epoch == epoch {
+                        h.icons.insert((conn, ident), image);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The panel server's own icon, when it has one.
+    pub fn server_icon(&self, conn: ConnectionId, identifier: &str) -> Option<Arc<gpui_kit::Image>> {
+        self.icons.get(&(conn, identifier.to_owned())).cloned()
     }
 
     /// Display name of a panel server: the local alias, else the panel's name.

@@ -31,6 +31,9 @@ pub fn stage_label(stage: &Stage, cx: &App) -> SharedString {
         Stage::DownloadingContent => "stage-downloading-content",
         Stage::Launching => "stage-launching",
         Stage::Custom(s) if s.is_empty() => "stage-preparing",
+        // Local server installs (`hermes-local-servers`).
+        Stage::Custom(s) if s == "server-download" => "stage-server-download",
+        Stage::Custom(s) if s == "server-extract" => "stage-server-extract",
         Stage::Custom(s) => return s.clone().into(),
     };
     t(cx, id)

@@ -44,7 +44,9 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
     let empty = connections.is_empty();
 
     let mut header_actions = div().flex().items_center().gap(px(10.));
-    if !empty {
+    let has_local =
+        crate::services::server_hub::local::LocalServers::existing(cx).is_some_and(|m| !m.read(cx).servers.is_empty());
+    if !empty || has_local {
         header_actions = header_actions
             .child(
                 div().w(px(240.)).child(
@@ -66,7 +68,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                 },
             ));
     }
-    header_actions = header_actions.child(btn(
+    header_actions = header_actions.child(super::local::home::new_button(cx)).child(btn(
         "hub-add",
         ButtonKind::Primary,
         Some(IconName::Plus),
@@ -131,6 +133,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         col.into_any_element()
     };
 
+    let local_section = super::local::home::section(app, &filter, window, cx);
     let shortcut = crate::services::shortcuts::primary_display(crate::shortcuts::ShortcutAction::OpenServerHub, cx);
     let footer = div()
         .flex()
@@ -156,7 +159,16 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                 .flex_1()
                 .min_h_0()
                 .child(
-                    div().flex().flex_col().gap(px(14.)).px(px(28.)).pt(px(24.)).pb(px(16.)).child(header).child(body),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .px(px(28.))
+                        .pt(px(24.))
+                        .pb(px(16.))
+                        .child(header)
+                        .child(local_section)
+                        .child(body),
                 )
                 .overflow_y_scrollbar(),
         )
@@ -495,7 +507,11 @@ fn server_row(conn: ConnectionId, s: &PanelServerVm, cx: &mut Context<HermesApp>
                 .min_w_0()
                 .items_center()
                 .gap(px(12.))
-                .child(tile(server_glyph(&s.server.name), 32., c.muted, c.surface2))
+                .child(super::local::icon::remote_tile(
+                    model.read(cx).server_icon(conn, &s.server.identifier),
+                    tile(server_glyph(&s.server.name), 32., c.muted, c.surface2).into_any_element(),
+                    32.,
+                ))
                 .child(
                     div()
                         .flex()

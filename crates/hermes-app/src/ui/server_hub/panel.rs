@@ -1,38 +1,31 @@
 //! Panel server page (frames 22, 31, 33): header with power buttons, tab strip, and the Console
-//! tab (live websocket log, command input, resource sparklines from `stats` events, uptime).
+//! tab (live websocket log, command input, resource sparklines from `stats` events, uptime). The
+//! console itself is the shared [`super::console`].
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity,
-    Window, div, list, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
-use hermes_core::LogLevel;
-use hermes_servers::log_line::{LineKind, LogLine, LogParser};
 use hermes_servers::panel::{ConsoleEvent, ConsoleSender, PowerSignal, PowerState, Server, ServerId};
 use hermes_servers::text::StyledText;
 use hermes_servers::{ConnectionId, ConnectionTarget, PanelClient, PanelError};
 
+use super::console::{self, ConsoleBuf, ConsoleHost};
+pub use super::console::{PanelLine, lines_text};
 use super::{Dialog, HubRoute, PanelTab, btn, btn_disabled, tile};
 use crate::app::{HermesApp, Route};
 use crate::i18n::{I18n, t, ta};
-use crate::services::server_hub::logic::{self, CommandHistory, LineLevel, RateMeter, Series};
+use crate::services::server_hub::logic::{LineLevel, RateMeter, Series};
 use crate::services::server_hub::{self as hub, HubError, HubModel, PingInfo};
 use crate::theme::colors;
-use crate::ui::instance_logs::{LineSelection, click_selection};
 use crate::ui::kit::activatable;
-use crate::ui::menu::MenuEntry;
 use crate::ui::widgets::{ButtonKind, icon, keycap};
 
-const MAX_LINES: usize = 3000;
 const SAMPLES: usize = 40;
 
 /// Loading state of a tab's data.
@@ -77,102 +70,6 @@ pub enum Live {
     Closed,
 }
 
-/// One row of the panel console.
-#[derive(Debug, Clone)]
-pub struct PanelLine {
-    /// Arrival order (stable across trimming; used to keep the virtual list in sync).
-    seq: u64,
-    /// `HH:MM:SS`: the server's own time when the line had a log prefix, else when it arrived.
-    pub time: String,
-    pub level: LineLevel,
-    /// Continuation of the previous line (stack trace, multi-line message): drawn without its
-    /// own time and badge, not counted in the WARN/ERROR chips.
-    pub continuation: bool,
-    pub text: StyledText,
-    plain: String,
-}
-
-impl PanelLine {
-    fn new(time: String, level: LineLevel, continuation: bool, text: StyledText) -> Self {
-        Self { seq: 0, time, level, continuation, plain: text.plain(), text }
-    }
-
-    /// A parsed server line (prefix removed, server time and level).
-    fn from_log(l: LogLine) -> Self {
-        let level = match l.kind {
-            LineKind::Daemon => LineLevel::Panel,
-            LineKind::Echo => LineLevel::Command,
-            _ => match l.level {
-                LogLevel::Warn => LineLevel::Warn,
-                LogLevel::Error => LineLevel::Error,
-                _ => LineLevel::Info,
-            },
-        };
-        let time = l.time.unwrap_or_else(super::clock_now);
-        Self::new(time, level, l.kind == LineKind::Continuation, l.text)
-    }
-
-    /// A command sent from Hermes.
-    fn command(cmd: &str) -> Self {
-        Self::new(super::clock_now(), LineLevel::Command, false, StyledText::parse(cmd))
-    }
-
-    /// A message of the panel/daemon or of Hermes itself.
-    fn panel(msg: String) -> Self {
-        let text = StyledText::parse(&hermes_servers::text::sanitize_terminal(&msg)).trim();
-        Self::new(super::clock_now(), LineLevel::Panel, false, text)
-    }
-
-    /// Plain text for the clipboard / saved logs: `time LEVEL message` (continuations as they
-    /// are, commands as `time > command`).
-    pub fn copy_text(&self) -> String {
-        match (self.continuation, self.level) {
-            (true, _) => self.plain.clone(),
-            (false, LineLevel::Command) => format!("{} > {}", self.time, self.plain),
-            (false, level) => format!("{} {} {}", self.time, level_label(level), self.plain),
-        }
-    }
-}
-
-/// Plain text of `lines[range]` (clamped), one line per row.
-pub fn lines_text(lines: &[PanelLine], range: std::ops::RangeInclusive<usize>) -> String {
-    let start = *range.start();
-    let end = (*range.end()).min(lines.len().saturating_sub(1));
-    if lines.is_empty() || start > end {
-        return String::new();
-    }
-    lines[start..=end].iter().map(PanelLine::copy_text).collect::<Vec<_>>().join("\n")
-}
-
-fn level_label(level: LineLevel) -> &'static str {
-    match level {
-        LineLevel::Info => "INFO",
-        LineLevel::Warn => "WARN",
-        LineLevel::Error => "ERROR",
-        LineLevel::Panel => "PANEL",
-        LineLevel::Command => "CMD",
-    }
-}
-
-/// Filter of the console view: text query (lowercase) and level chip.
-type ViewKey = (String, Option<LineLevel>);
-
-fn matches_view(line: &PanelLine, key: &ViewKey) -> bool {
-    key.1.is_none_or(|f| line.level == f) && (key.0.is_empty() || line.plain.to_lowercase().contains(&key.0))
-}
-
-/// Recently sent commands whose echo (`> command`) the server's console will print.
-const MAX_PENDING_ECHOES: usize = 16;
-
-/// The selection after `gone` rows left the top of the view (`None` when it left with them).
-fn shift_selection(sel: LineSelection, gone: usize) -> Option<LineSelection> {
-    let range = sel.range();
-    if *range.end() < gone {
-        return None;
-    }
-    Some(LineSelection { anchor: sel.anchor.saturating_sub(gone), head: sel.head.saturating_sub(gone) })
-}
-
 pub struct PanelPage {
     pub conn: ConnectionId,
     pub server_id: String,
@@ -185,25 +82,8 @@ pub struct PanelPage {
     step_started: Instant,
     pub live: Live,
     pub power: PowerState,
-    pub lines: Vec<PanelLine>,
-    parser: LogParser,
-    next_seq: u64,
-    /// `lines` filtered by the view key: the rows of the virtual list.
-    view: Vec<PanelLine>,
-    view_key: ViewKey,
-    pub list: ListState,
-    focus: FocusHandle,
-    selection: Option<LineSelection>,
-    /// The left button went down on a row and has not been released yet.
-    dragging: bool,
-    /// Commands sent from Hermes whose console echo is still expected (dropped when it comes).
-    echoes: VecDeque<String>,
-    copied: bool,
-    copied_task: Option<Task<()>>,
-    pub level_filter: Option<LineLevel>,
-    pub log_filter: Entity<InputState>,
-    pub input: Entity<InputState>,
-    pub history: CommandHistory,
+    /// Console lines, filters, selection and the command input.
+    pub con: ConsoleBuf,
     pub cpu: Series,
     pub mem: Series,
     pub net: Series,
@@ -229,33 +109,9 @@ pub struct PanelPage {
 
 impl PanelPage {
     pub fn new(conn: ConnectionId, server_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let log_filter = cx.new(|cx| InputState::new(window, cx));
-        let input = cx.new(|cx| InputState::new(window, cx));
-        let (ph1, ph2) = (t(cx, "hub-log-filter"), t(cx, "hub-command-placeholder"));
-        log_filter.update(cx, |i, cx| i.set_placeholder(ph1, window, cx));
-        input.update(cx, |i, cx| i.set_placeholder(ph2, window, cx));
-        let subs = vec![
-            cx.subscribe(&log_filter, |_, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.submit(window, cx);
-                }
-            }),
-        ];
+        let (con, subs) = ConsoleBuf::new("PANEL", window, cx);
         let files = super::files::FilesState::new(window, cx);
         let data = super::tabs::TabsData::new(window, cx);
-        // Every row is measured so the scrollbar thumb matches the content (rows wrap).
-        let list = ListState::new(0, ListAlignment::Top, px(400.)).measure_all();
-        list.set_follow_mode(FollowMode::Tail);
-        // Scrolling changes whether "Jump to latest" shows.
-        let weak = cx.entity().downgrade();
-        list.set_scroll_handler(move |_, _, cx| {
-            let _ = weak.update(cx, |_, cx| cx.notify());
-        });
         Self {
             conn,
             server_id,
@@ -268,22 +124,7 @@ impl PanelPage {
             step_started: Instant::now(),
             live: Live::Waiting,
             power: PowerState::Unknown,
-            lines: Vec::new(),
-            parser: LogParser::new(),
-            next_seq: 0,
-            view: Vec::new(),
-            view_key: ViewKey::default(),
-            list,
-            focus: cx.focus_handle(),
-            selection: None,
-            dragging: false,
-            echoes: VecDeque::new(),
-            copied: false,
-            copied_task: None,
-            level_filter: None,
-            log_filter,
-            input,
-            history: CommandHistory::default(),
+            con,
             cpu: Series::new(SAMPLES),
             mem: Series::new(SAMPLES),
             net: Series::new(SAMPLES),
@@ -538,7 +379,7 @@ impl PanelPage {
                     let mut command = PanelLine::command(cmd);
                     command.time = "22:06:02".into();
                     self.push_line(command);
-                    self.echoes.push_back(cmd.to_owned());
+                    self.con.expect_echo(cmd);
                 }
                 None => self.ingest(&raw),
             }
@@ -629,165 +470,23 @@ impl PanelPage {
         }
     }
 
-    /// One raw console line from the server: terminal noise and the log prefix are parsed away;
-    /// the console's echo of a command sent from Hermes is dropped (it is already shown).
+    /// One raw console line from the server (see [`ConsoleBuf::ingest`]).
     fn ingest(&mut self, raw: &str) {
-        let Some(parsed) = self.parser.push(raw) else { return };
-        if parsed.kind == LineKind::Echo {
-            let cmd = parsed.plain();
-            let cmd = cmd.trim_start_matches('/');
-            if let Some(pos) = self.echoes.iter().position(|c| c == cmd) {
-                self.echoes.remove(pos);
-                return;
-            }
-        }
-        self.push_line(PanelLine::from_log(parsed));
+        self.con.ingest(raw);
     }
 
-    fn push_line(&mut self, mut line: PanelLine) {
-        line.seq = self.next_seq;
-        self.next_seq += 1;
-        if line.level == LineLevel::Panel {
-            // Hermes/daemon messages interrupt a multi-line server message.
-            self.parser.reset();
-        }
-        let shown = matches_view(&line, &self.view_key);
-        self.lines.push(line.clone());
-        if self.lines.len() > MAX_LINES {
-            let extra = self.lines.len() - MAX_LINES;
-            self.lines.drain(..extra);
-            // Rows of the view that left the buffer.
-            let first = self.lines.first().map_or(u64::MAX, |l| l.seq);
-            let gone = self.view.iter().take_while(|l| l.seq < first).count();
-            if gone > 0 {
-                self.view.drain(..gone);
-                self.list.splice(0..gone, 0);
-                self.selection = self.selection.and_then(|s| shift_selection(s, gone));
-            }
-        }
-        if shown {
-            let at = self.view.len();
-            self.view.push(line);
-            self.list.splice(at..at, 1);
-        }
+    fn push_line(&mut self, line: PanelLine) {
+        self.con.push_line(line);
     }
 
     fn clear_lines(&mut self) {
-        self.lines.clear();
-        self.view.clear();
-        self.parser.reset();
-        self.selection = None;
-        self.list.reset(0);
-        self.list.set_follow_mode(FollowMode::Tail);
+        self.con.clear_lines();
     }
 
-    /// Rebuilds the view when the filters changed.
-    fn sync_view(&mut self, cx: &App) {
-        let key: ViewKey = (self.log_filter.read(cx).value().to_lowercase(), self.level_filter);
-        if key == self.view_key {
-            return;
-        }
-        self.view = self.lines.iter().filter(|l| matches_view(l, &key)).cloned().collect();
-        self.view_key = key;
-        self.selection = None;
-        let following = self.list.is_following_tail();
-        self.list.reset(self.view.len());
-        if following {
-            self.list.set_follow_mode(FollowMode::Tail);
-        }
-    }
-
-    pub fn following(&self) -> bool {
-        self.list.is_following_tail()
-    }
-
-    fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-        self.list.set_follow_mode(FollowMode::Tail);
-        cx.notify();
-    }
-
-    fn toggle_follow(&mut self, cx: &mut Context<Self>) {
-        if self.following() {
-            self.list.pause_following_tail();
-            cx.notify();
-        } else {
-            self.jump_to_latest(cx);
-        }
-    }
-
-    fn selection_text(&self) -> Option<String> {
-        self.selection.map(|s| lines_text(&self.view, s.range()))
-    }
-
-    fn all_text(&self) -> String {
-        lines_text(&self.view, 0..=usize::MAX)
-    }
-
-    /// Writes `text` to the clipboard and shows the "Copied" feedback for a moment.
-    fn copy(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied = true;
-        self.copied_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
-            let _ = this.update(cx, |s, cx| {
-                s.copied = false;
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn copy_selection(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.selection_text() {
-            self.copy(text, cx);
-        }
-    }
-
-    fn copy_all(&mut self, cx: &mut Context<Self>) {
-        let text = self.all_text();
-        self.copy(text, cx);
-    }
-
-    fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.selection = LineSelection::all(self.view.len());
-        cx.notify();
-    }
-
-    /// Ctrl+A / Ctrl+C / End / Esc on the console.
-    fn on_console_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        if ks.modifiers.secondary(cx) && !ks.modifiers.alt {
-            match ks.key.as_str() {
-                "a" => {
-                    self.select_all(cx);
-                    cx.stop_propagation();
-                }
-                "c" => {
-                    self.copy_selection(cx);
-                    cx.stop_propagation();
-                }
-                _ => {}
-            }
-        } else if ks.key == "end" {
-            self.jump_to_latest(cx);
-        } else if ks.key == "escape" && self.selection.is_some() {
-            self.selection = None;
-            cx.notify();
-        }
-    }
-
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().trim_start_matches('/').to_owned();
-        if text.is_empty() {
-            return;
-        }
-        self.input.update(cx, |i, cx| i.set_value("", window, cx));
-        self.history.push(&text);
+    fn do_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.con.take_command(window, cx) else { return };
         self.push_line(PanelLine::command(&text));
-        self.echoes.push_back(text.clone());
-        if self.echoes.len() > MAX_PENDING_ECHOES {
-            self.echoes.pop_front();
-        }
+        self.con.expect_echo(&text);
         if Self::mock(cx) {
             // What Wings forwards from a Paper console: the echo, then the reply lines, each
             // behind the redrawn prompt.
@@ -815,34 +514,6 @@ impl PanelPage {
             }
         }));
         cx.notify();
-    }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let ks = &ev.keystroke;
-        let plain = !(ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform || ks.modifiers.shift);
-        match ks.key.as_str() {
-            "up" if plain => {
-                let cur = self.input.read(cx).value().to_string();
-                if let Some(p) = self.history.older(&cur) {
-                    self.input.update(cx, |i, cx| i.set_value(p, window, cx));
-                }
-                true
-            }
-            "down" if plain => {
-                if let Some(n) = self.history.newer() {
-                    self.input.update(cx, |i, cx| i.set_value(n, window, cx));
-                }
-                true
-            }
-            "tab" if plain => {
-                let cur = self.input.read(cx).value().to_string();
-                if let Some(c) = logic::complete(&cur, &[], 1).into_iter().next() {
-                    self.input.update(cx, |i, cx| i.set_value(format!("{} ", c.line), window, cx));
-                }
-                true
-            }
-            _ => false,
-        }
     }
 
     /// Sends a power signal through the panel API.
@@ -1189,8 +860,13 @@ pub fn render(
             })
         });
     let glyph = srv.as_ref().map(|s| home_glyph(&s.name)).unwrap_or(IconName::Server);
-    let header =
-        super::page_header(tile(glyph, 44., c.muted, c.surface2), name, status, chips, actions.into_any_element(), &c);
+    // The server's own `server-icon.png` when the panel serves one (read-only).
+    let tile_el = div().child(super::local::icon::remote_tile(
+        model.read(cx).server_icon(conn, server),
+        tile(glyph, 44., c.muted, c.surface2).into_any_element(),
+        44.,
+    ));
+    let header = super::page_header(tile_el, name, status, chips, actions.into_any_element(), &c);
 
     // Tab strip.
     let (backups_badge, db_badge) = {
@@ -1300,406 +976,41 @@ pub fn home_glyph(name: &str) -> IconName {
     }
 }
 
-fn level_badge(level: LineLevel, c: &crate::theme::Palette) -> (SharedString, gpui_kit::Hsla) {
-    let color = match level {
-        LineLevel::Info => c.subtle,
-        LineLevel::Warn => c.warning,
-        LineLevel::Error => c.danger,
-        LineLevel::Panel => c.accent,
-        LineLevel::Command => c.text,
-    };
-    (level_label(level).into(), color)
-}
-
-/// One console row: time, level badge and the message (wrapped, colours kept). Rows are
-/// selectable like the instance Logs console (click, drag, Shift+click, right-click menu).
-fn console_row(p: &Entity<PanelPage>, app: &WeakEntity<HermesApp>, i: usize, cx: &mut App) -> AnyElement {
-    let c = colors(cx);
-    let (line, selected) = {
-        let s = p.read(cx);
-        (s.view.get(i).cloned(), s.selection.is_some_and(|sel| sel.contains(i)))
-    };
-    let Some(l) = line else { return div().into_any_element() };
-    let (badge, badge_color) = level_badge(l.level, &c);
-    let error = l.level == LineLevel::Error;
-    let text_color = match l.level {
-        LineLevel::Warn => c.warning,
-        LineLevel::Error => c.danger,
-        LineLevel::Panel => c.accent,
-        _ => c.text,
-    };
-    let (p_down, p_move, p_right) = (p.clone(), p.clone(), p.clone());
-    let app = app.clone();
-    div()
-        .id(("hub-panel-line", i))
-        .w_full()
-        .flex()
-        .items_start()
-        .gap(px(12.))
-        .px(px(10.))
-        .py(px(2.))
-        .rounded(px(4.))
-        .cursor_text()
-        .when(error, |d| d.bg(c.danger_soft))
-        .when(selected, |d| d.bg(c.surface3))
-        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
-            p_down.update(cx, |s, cx| {
-                s.focus.focus(window, cx);
-                s.selection = Some(click_selection(s.selection, i, ev.modifiers.shift));
-                s.dragging = true;
-                cx.notify();
-            });
-        })
-        .on_mouse_move(move |ev: &MouseMoveEvent, _, cx| {
-            p_move.update(cx, |s, cx| {
-                if !s.dragging {
-                    return;
-                }
-                if ev.pressed_button != Some(MouseButton::Left) {
-                    s.dragging = false;
-                    return;
-                }
-                if let Some(sel) = s.selection
-                    && sel.head != i
-                {
-                    s.selection = Some(sel.extend_to(i));
-                    cx.notify();
-                }
-            });
-        })
-        .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
-            let has_selection = p_right.update(cx, |s, cx| {
-                s.focus.focus(window, cx);
-                if !s.selection.is_some_and(|sel| sel.contains(i)) {
-                    s.selection = Some(LineSelection::single(i));
-                }
-                cx.notify();
-                s.selection.is_some()
-            });
-            let (p_copy, p_all, p_sel) = (p_right.clone(), p_right.clone(), p_right.clone());
-            let entries = vec![
-                MenuEntry::item(IconName::Copy, t(cx, "logs-menu-copy"), move |_, _, cx| {
-                    p_copy.update(cx, |s, cx| s.copy_selection(cx))
-                })
-                .disabled(!has_selection),
-                MenuEntry::item(IconName::ClipboardCopy, t(cx, "logs-menu-copy-all"), move |_, _, cx| {
-                    p_all.update(cx, |s, cx| s.copy_all(cx))
-                }),
-                MenuEntry::Separator,
-                MenuEntry::item(IconName::SquareDashedText, t(cx, "logs-menu-select-all"), move |_, _, cx| {
-                    p_sel.update(cx, |s, cx| s.select_all(cx))
-                }),
-            ];
-            let position = ev.position;
-            let _ = app.update(cx, |this, cx| this.open_menu(position, entries, cx));
-        })
-        .child(div().flex_none().w(px(62.)).whitespace_nowrap().text_color(c.subtle).child(if l.continuation {
-            SharedString::default()
-        } else {
-            l.time.clone().into()
-        }))
-        .child(
-            div()
-                .flex_none()
-                .w(px(44.))
-                .pt(px(2.))
-                .text_size(px(10.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(badge_color)
-                .child(if l.continuation { SharedString::default() } else { badge }),
-        )
-        .child(
-            div().flex_1().min_w_0().when(l.level == LineLevel::Command, |d| d.font_weight(FontWeight::SEMIBOLD)).map(
-                |d| match l.level {
-                    // The panel's and Hermes' own messages are one colour.
-                    LineLevel::Panel => d.text_color(c.accent).child(l.plain.clone()),
-                    LineLevel::Command => d.text_color(c.text).child(format!("> {}", l.plain)),
-                    _ => d.child(super::rcon::styled_runs(&l.text, text_color, &c)),
-                },
-            ),
-        )
-        .into_any_element()
-}
-
 fn console_tab(p: &Entity<PanelPage>, window: &mut Window, cx: &mut Context<HermesApp>) -> AnyElement {
     let c = colors(cx);
-    let narrow = f32::from(window.viewport_size().width) < 1200.;
-    p.update(cx, |s, cx| s.sync_view(cx));
-    let (phase, live, level_filter, following, copied, focus, list_state, view_len, selection) = {
+    let (phase, live) = {
         let s = p.read(cx);
-        (
-            s.phase.clone(),
-            s.live.clone(),
-            s.level_filter,
-            s.following(),
-            s.copied,
-            s.focus.clone(),
-            s.list.clone(),
-            s.view.len(),
-            s.selection,
-        )
+        (s.phase.clone(), s.live.clone())
     };
     let ready = phase == Phase::Ready;
-    let at_end = list_state.is_scrolled_to_end() != Some(false);
-    let show_jump = !following && view_len > 0 && !at_end;
-    let (warns, errors) = {
-        let s = p.read(cx);
-        let count = |level| s.lines.iter().filter(|l| !l.continuation && l.level == level).count();
-        (count(LineLevel::Warn), count(LineLevel::Error))
-    };
-    let filter_input = p.read(cx).log_filter.clone();
-    let level_chip = |id: &'static str,
-                      level: LineLevel,
-                      glyph: IconName,
-                      label: String,
-                      color: gpui_kit::Hsla,
-                      bg: gpui_kit::Hsla,
-                      cx: &mut Context<HermesApp>| {
-        let active = level_filter == Some(level);
-        let p = p.clone();
-        activatable(
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .h(px(30.))
-                .px(px(10.))
-                .rounded(px(7.))
-                .bg(if active { bg } else { c.surface })
-                .border_1()
-                .border_color(if active { color } else { c.border })
-                .text_size(px(12.))
-                .text_color(color)
-                .cursor_pointer()
-                .child(icon(glyph, 13., color))
-                .child(label),
-            cx,
-            move |_, _, cx| {
-                p.update(cx, |s, cx| {
-                    s.level_filter = if s.level_filter == Some(level) { None } else { Some(level) };
-                    cx.notify();
-                })
-            },
-        )
-    };
     let live_label: (SharedString, gpui_kit::Hsla) = match (&phase, &live) {
         (Phase::Connecting, _) | (_, Live::Waiting) => (t(cx, "hub-waiting-console"), c.warning),
         (_, Live::Live) => (t(cx, "hub-live-websocket"), c.success),
         (_, Live::Reconnecting(n)) => (ta(cx, "hub-reconnecting", crate::args![("attempt", *n as i64)]), c.warning),
         (_, Live::Closed) => (t(cx, "hub-console-closed"), c.muted),
     };
-    let (p1, p2, p3, p4) = (p.clone(), p.clone(), p.clone(), p.clone());
-    let copy_button: AnyElement = if copied {
-        div()
-            .id("hub-log-copy")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .h(px(30.))
-            .px(px(10.))
-            .rounded(px(8.))
-            .bg(c.success_soft)
-            .text_color(c.success)
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .child(icon(IconName::Check, 15., c.success))
-            .child(t(cx, "logs-copied"))
-            .into_any_element()
-    } else {
-        super::icon_btn("hub-log-copy", IconName::Copy, t(cx, "hub-copy-log"), cx, move |_, _, cx| {
-            p2.update(cx, |s, cx| match s.selection_text() {
-                Some(text) => s.copy(text, cx),
-                None => s.copy_all(cx),
-            })
-        })
-        .into_any_element()
-    };
-    let toolbar = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            div().w(px(240.)).flex_shrink(1.).min_w(px(140.)).child(
-                Input::new(&filter_input).prefix(icon(IconName::Search, 15., c.muted)).suffix(keycap("Ctrl F", &c)),
-            ),
-        )
-        .when(ready, |d| {
-            d.child(level_chip(
-                "hub-chip-warn",
-                LineLevel::Warn,
-                IconName::TriangleAlert,
-                format!("WARN {warns}"),
-                c.warning,
-                c.warning_soft,
-                cx,
-            ))
-            .child(level_chip(
-                "hub-chip-error",
-                LineLevel::Error,
-                IconName::CircleX,
-                format!("ERROR {errors}"),
-                c.danger,
-                c.danger_soft,
-                cx,
-            ))
-        })
-        .child(div().flex_1())
-        .child({
-            // Narrow windows keep only the dot (the label moves to a tooltip).
-            let tip = live_label.0.clone();
-            div()
-                .id("hub-live-state")
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.))
-                .text_color(c.muted)
-                .child(super::dot(live_label.1))
-                .when(!narrow, |d| d.child(live_label.0))
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-        })
-        .when(ready, |d| {
-            d.child(
-                super::icon_btn(
-                    "hub-log-pause",
-                    if following { IconName::Pause } else { IconName::Play },
-                    t(cx, if following { "hub-pause" } else { "hub-resume" }),
-                    cx,
-                    move |_, _, cx| p1.update(cx, |s, cx| s.toggle_follow(cx)),
-                )
-                .when(!following, |d| d.bg(c.surface3)),
-            )
-            .child(copy_button)
-            .child(super::icon_btn("hub-log-save", IconName::Download, t(cx, "hub-save-log"), cx, move |_, _, cx| {
-                save_log(&p3, cx)
-            }))
-            .child(super::icon_btn(
-                "hub-log-clear",
-                IconName::Eraser,
-                t(cx, "hub-clear-log"),
-                cx,
-                move |_, _, cx| {
-                    p4.update(cx, |s, cx| {
-                        s.clear_lines();
-                        cx.notify();
-                    })
-                },
-            ))
-        });
-
-    let log: AnyElement = if ready {
-        let mono = cx.global::<crate::theme::ActiveTheme>().fonts.mono.clone();
-        let p_rows = p.clone();
-        let app: WeakEntity<HermesApp> = cx.entity().downgrade();
-        let rows = list(list_state.clone(), move |i, _, cx| console_row(&p_rows, &app, i, cx)).size_full();
-        let (p_key, p_up, p_jump) = (p.clone(), p.clone(), p.clone());
-        div()
-            .id("hub-panel-log")
-            .relative()
-            .size_full()
-            .p(px(8.))
-            .font_family(mono)
-            .text_size(px(12.))
-            .track_focus(&focus)
-            .on_key_down(move |ev: &KeyDownEvent, _, cx| p_key.update(cx, |s, cx| s.on_console_key(ev, cx)))
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| p_up.update(cx, |s, _| s.dragging = false))
-            .child(rows)
-            .child(
-                div()
-                    .id("hub-panel-scrollbar")
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(2.))
-                    .bottom(px(4.))
-                    .w(Scrollbar::width())
-                    .child(Scrollbar::vertical(&list_state).id("hub-panel-scrollbar-v").mode(ScrollbarMode::Always)),
-            )
-            .when(show_jump, |d| {
-                d.child(
-                    div()
-                        .id("hub-log-jump")
-                        .absolute()
-                        .bottom(px(14.))
-                        .right(px(24.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(30.))
-                        .px(px(12.))
-                        .rounded(px(15.))
-                        .bg(c.accent)
-                        .text_color(c.accent_fg)
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .cursor_pointer()
-                        .shadow_lg()
-                        .hover(move |s| s.bg(c.accent_hover))
-                        .child(icon(IconName::ArrowDown, 14., c.accent_fg))
-                        .child(t(cx, "logs-jump-latest"))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, _, cx| p_jump.update(cx, |s, cx| s.jump_to_latest(cx))),
-                )
-            })
-            .into_any_element()
-    } else {
-        connecting_overlay(p, cx)
-    };
-    let console = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .rounded(px(12.))
-        .bg(c.rail)
-        .border_1()
-        .border_color(c.border)
-        .overflow_hidden()
-        .child(log);
-    let input = p.read(cx).input.clone();
-    let p_key = p.clone();
-    let input_row = div()
-        .id("hub-panel-input")
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(10.))
-        .h(px(42.))
-        .px(px(14.))
-        .rounded(px(10.))
-        .bg(c.surface)
-        .border_1()
-        .border_color(c.border)
-        .child(div().text_color(if ready { c.accent } else { c.subtle }).font_weight(FontWeight::BOLD).child("›"))
-        .child(if ready {
-            div().flex_1().min_w_0().child(Input::new(&input).appearance(false)).into_any_element()
-        } else {
-            div().flex_1().text_color(c.subtle).child(t(cx, "hub-console-after-connect")).into_any_element()
-        })
-        .when(ready, |d| {
-            d.child(keycap("↑", &c))
-                .child(div().flex_none().text_size(px(12.)).text_color(c.muted).child(t(cx, "hub-hint-history-short")))
-                .child(keycap("Tab", &c))
-                .child(div().flex_none().text_size(px(12.)).text_color(c.muted).child(t(cx, "hub-hint-complete")))
-                .child(keycap("Enter", &c))
-                .child(div().flex_none().text_size(px(12.)).text_color(c.muted).child(t(cx, "hub-hint-send")))
-        })
-        .capture_key_down(cx.listener(move |_, ev: &KeyDownEvent, w, cx| {
-            if p_key.update(cx, |s, cx| s.on_key(ev, w, cx)) {
-                cx.stop_propagation();
-            }
-        }));
-    let footer = selection.filter(|s| s.range().count() > 1).map(|sel| {
-        div().flex_none().text_size(px(12.)).text_color(c.subtle).child(ta(
-            cx,
-            "logs-selected-count",
-            crate::args![("count", sel.range().count() as i64)],
-        ))
-    });
+    let (p3, p4) = (p.clone(), p.clone());
+    let toolbar = console::toolbar(
+        p,
+        console::ToolbarOpts {
+            ready,
+            live: live_label,
+            extra: Vec::new(),
+            save: Some(Box::new(move |cx| save_log(&p3, cx))),
+            clear: Some(Box::new(move |cx| {
+                p4.update(cx, |s, cx| {
+                    s.clear_lines();
+                    cx.notify();
+                })
+            })),
+        },
+        window,
+        cx,
+    );
+    let placeholder = (!ready).then(|| connecting_overlay(p, cx));
+    let log = console::log_box(p, placeholder, cx);
+    let input_row = console::input_row(p, (!ready).then(|| t(cx, "hub-console-after-connect")), cx);
+    let footer = console::selection_footer(p, cx);
 
     div()
         .flex()
@@ -1716,7 +1027,7 @@ fn console_tab(p: &Entity<PanelPage>, window: &mut Window, cx: &mut Context<Herm
                 .min_w_0()
                 .gap(px(10.))
                 .child(toolbar)
-                .child(console)
+                .child(log)
                 .children(footer)
                 .child(input_row),
         )
@@ -2052,7 +1363,7 @@ fn save_log(p: &Entity<PanelPage>, cx: &mut App) {
         super::toast_info(hermes_core::Message::new("toast-mock-action"), cx);
         return;
     }
-    let text = p.read(cx).all_text();
+    let text = p.read(cx).con.all_text();
     let name = format!("{}-console.log", p.read(cx).server_id);
     cx.spawn(async move |_| {
         if let Some(f) = rfd::AsyncFileDialog::new().set_file_name(name).save_file().await
@@ -2156,60 +1467,23 @@ fn failure(p: &Entity<PanelPage>, e: &HubError, cx: &mut Context<HermesApp>) -> 
         .into_any_element()
 }
 
+impl ConsoleHost for PanelPage {
+    fn con(&self) -> &ConsoleBuf {
+        &self.con
+    }
+
+    fn con_mut(&mut self) -> &mut ConsoleBuf {
+        &mut self.con
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.do_submit(window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parsed(raws: &[&str]) -> Vec<PanelLine> {
-        let mut p = LogParser::new();
-        raws.iter().filter_map(|r| p.push(r)).map(PanelLine::from_log).collect()
-    }
-
-    #[test]
-    fn wings_lines_become_clean_rows() {
-        let rows = parsed(&[
-            ">....>....[15:39:02 INFO]: [Essentials] CONSOLE issued server command: /list",
-            "> \r\u{1b}[K[15:39:03 ERROR]: Could not pass event",
-            "\tat a.B.c(B.java:1)",
-            "\u{1b}[33m\u{1b}[1m[Pterodactyl Daemon]:\u{1b}[39m Server marked as running...",
-            "> list\r",
-            "> ",
-        ]);
-        assert_eq!(rows.len(), 5, "the bare prompt is dropped");
-        assert_eq!((rows[0].time.as_str(), rows[0].level), ("15:39:02", LineLevel::Info));
-        assert_eq!(rows[0].plain, "[Essentials] CONSOLE issued server command: /list");
-        assert_eq!((rows[1].level, rows[1].continuation), (LineLevel::Error, false));
-        assert_eq!((rows[2].level, rows[2].continuation, rows[2].time.as_str()), (LineLevel::Error, true, "15:39:03"));
-        assert_eq!((rows[3].level, rows[3].plain.as_str()), (LineLevel::Panel, "Server marked as running..."));
-        assert_eq!((rows[4].level, rows[4].plain.as_str()), (LineLevel::Command, "list"));
-    }
-
-    #[test]
-    fn copy_text_formats_rows() {
-        let rows = parsed(&["[10:00:00 WARN]: careful", "\tat x.Y.z(Y.java:2)"]);
-        let mut cmd = PanelLine::command("say hi");
-        cmd.time = "10:00:01".into();
-        let all = [rows, vec![cmd]].concat();
-        assert_eq!(lines_text(&all, 0..=usize::MAX), "10:00:00 WARN careful\n\tat x.Y.z(Y.java:2)\n10:00:01 > say hi");
-        assert_eq!(lines_text(&all, 2..=2), "10:00:01 > say hi");
-        assert_eq!(lines_text(&all, 5..=9), "");
-        assert_eq!(lines_text(&[], 0..=0), "");
-    }
-
-    #[test]
-    fn view_filter_and_selection_shift() {
-        let rows = parsed(&["[10:00:00 INFO]: Hello World", "[10:00:01 ERROR]: Boom"]);
-        assert!(matches_view(&rows[0], &(String::new(), None)));
-        assert!(matches_view(&rows[0], &("world".into(), None)));
-        assert!(!matches_view(&rows[0], &(String::new(), Some(LineLevel::Error))));
-        assert!(matches_view(&rows[1], &("boom".into(), Some(LineLevel::Error))));
-
-        let sel = LineSelection { anchor: 5, head: 2 };
-        assert_eq!(shift_selection(sel, 2).map(|s| s.range()), Some(0..=3));
-        assert_eq!(shift_selection(sel, 4).map(|s| s.range()), Some(0..=1));
-        assert_eq!(shift_selection(sel, 6), None, "the whole selection left the buffer");
-    }
-
     #[test]
     fn header_collapses_node_then_labels() {
         assert_eq!(HeaderLayout::for_width(1570.), HeaderLayout { show_node: true, compact_power: false });

@@ -477,6 +477,15 @@ pub fn discard_and(app: &mut HermesApp, pending: Pending, window: &mut Window, c
             cx.notify();
         });
     }
+    // Local server Properties edits.
+    if let Some(props) = app.screen_existing::<super::local::properties::PropsState>(cx) {
+        props.update(cx, |s, cx| {
+            if let Some(f) = s.form.as_mut() {
+                f.discard();
+            }
+            cx.notify();
+        });
+    }
     match pending {
         Pending::Navigate(r) => app.navigate(r, cx),
         Pending::Back => app.go_back(&crate::app::GoBack, window, cx),

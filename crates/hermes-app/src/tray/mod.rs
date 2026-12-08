@@ -1,7 +1,7 @@
 //! System tray (notification area): with Settings → Behavior → "Minimize to system tray on close"
 //! on, the launcher shows a tray icon whose left click restores the window and whose right-click
-//! menu opens the launcher, plays an instance, switches the account, stops running games and
-//! quits. The menu is rebuilt whenever instances, accounts, sessions or the language change.
+//! menu opens the launcher, plays an instance, switches the account, stops running games and local
+//! servers, and quits. The menu is rebuilt whenever instances, accounts, sessions or the language change.
 //!
 //! Windows only for now (`tray-icon`); elsewhere [`is_active`] is always `false`, so the close
 //! button keeps its default behaviour (`crate::lifecycle`).
@@ -132,6 +132,7 @@ pub fn state(cx: &App) -> TrayState {
             .collect(),
         active_account: accounts.default.clone(),
         running: lifecycle::running_games(cx),
+        servers: lifecycle::running_servers(cx),
     }
 }
 
@@ -192,6 +193,13 @@ pub fn run(action: TrayAction, cx: &mut App) {
             sync(cx);
         }
         TrayAction::Stop(id) => AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&id, cx)),
+        TrayAction::StopServer(id) => {
+            if let Some(m) = crate::services::server_hub::local::LocalServers::existing(cx)
+                && let Some(id) = hermes_core::InstanceId::parse(&id)
+            {
+                m.update(cx, |m, cx| m.stop(&id, cx));
+            }
+        }
         TrayAction::Quit => lifecycle::request_quit(cx),
     }
 }
