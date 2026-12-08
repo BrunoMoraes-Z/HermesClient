@@ -6,7 +6,7 @@
 .DESCRIPTION
     1. cargo build --release -p hermes-app (icon/version resources required);
     2. stages hermes.exe + LICENSE.txt + NOTICE.txt;
-    3. dist/HermesClient-<version>-windows-x86_64-portable.zip  (hermes.exe at the root + portable.txt);
+    3. dist/HermesClient-<version>-windows-x86_64-portable.zip  (hermes.exe at the root + portable.txt, the updater's marker);
     4. dist/HermesClient-<version>-windows-x86_64-setup.exe     (NSIS, packaging/windows/hermes.nsi).
 
     Requires NSIS 3 (makensis) for the installer: `winget install NSIS.NSIS`, `choco install nsis`,
@@ -62,13 +62,14 @@ Copy-Item $Exe (Join-Path $Stage "hermes.exe")
 Copy-Item "LICENSE" (Join-Path $Stage "LICENSE.txt")
 Copy-Item "NOTICE" (Join-Path $Stage "NOTICE.txt")
 
-# Portable zip: same files + portable.txt (data stays in .\data next to the executable).
+# Portable zip: same files + portable.txt. Data lives next to hermes.exe (data\, config\, cache\)
+# like every other install; portable.txt only tells the updater to swap hermes.exe in place.
 $PortableDir = Join-Path $OutDir "portable"
 if (Test-Path $PortableDir) { Remove-Item -Recurse -Force $PortableDir }
 Copy-Item -Recurse $Stage $PortableDir
 Set-Content -Encoding utf8 -Path (Join-Path $PortableDir "portable.txt") -Value @(
     "Hermes Client portable mode.",
-    "While this file exists next to hermes.exe, all data is stored in the 'data' folder here.",
+    "Your data is stored next to hermes.exe (folders data, config and cache; hermes.toml remembers the location).",
     "Updates replace hermes.exe in place (Settings > About & updates)."
 )
 $Zip = Join-Path $OutDir "$Base-portable.zip"

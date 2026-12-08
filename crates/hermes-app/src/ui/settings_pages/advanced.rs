@@ -1,4 +1,4 @@
-//! Settings → Advanced: diagnostics (log level in effect, logs folder) and data folders.
+//! Settings → Advanced: diagnostics (log level in effect, logs folder, data folder).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
@@ -17,10 +17,11 @@ pub fn effective_log_level() -> String {
 
 pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<HermesApp>) -> AnyElement {
     let c = colors(cx);
-    let s = Services::get(cx);
-    let logs = s.dirs.logs();
-    let mock = s.mock;
-    let root = s.dirs.root.clone();
+    let mock = Services::get(cx).mock;
+    // Same folders as Services in a real session; fictional ones in mock mode (screenshots).
+    let dirs = crate::services::data_location::DataLocationModel::get(cx).read(cx).resolved.dirs.clone();
+    let logs = dirs.logs();
+    let root = dirs.root.clone();
     let level: SharedString = effective_log_level().into();
     let open_logs = {
         let p = logs.clone();
@@ -89,22 +90,6 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
                         .child(open_data),
                     &c,
                 )),
-        )
-        .child(
-            section(t(cx, "settings-advanced-env"), Some(t(cx, "settings-advanced-env-desc")), &c).child(
-                div().flex().flex_col().gap(px(6.)).text_color(c.muted).children(
-                    [
-                        "HERMES_DATA_DIR",
-                        "HERMES_MOCK",
-                        "HERMES_MSA_CLIENT_ID",
-                        "HERMES_CURSEFORGE_API_KEY",
-                        "HERMES_JAVA_PATHS",
-                        "RUST_LOG",
-                    ]
-                    .into_iter()
-                    .map(|v| mono(v, cx)),
-                ),
-            ),
         )
         .into_any_element()
 }

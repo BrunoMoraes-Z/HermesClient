@@ -8,7 +8,9 @@ use semver::Version;
 
 use crate::{MAX_ASSET_SIZE, PackageKind, Result, StagedUpdate, UpdateError};
 
-/// File next to the executable that marks a portable copy (also read by `hermes-store`).
+/// File next to the executable that marks a portable copy: updates swap the executable in place.
+/// (Data lives next to the executable for every install kind, `hermes_store::location`; the
+/// marker only matters to `hermes-store` for the legacy portable layout.)
 pub const PORTABLE_MARKER: &str = "portable.txt";
 /// File the Windows installer puts next to the executable.
 pub const INSTALLER_MARKER: &str = "uninstall.exe";
@@ -279,6 +281,24 @@ mod tests {
         assert!(finish_previous_update(&exe));
         assert!(!with_suffix(&exe, OLD_EXE_SUFFIX).exists());
         assert!(!finish_previous_update(&exe));
+    }
+
+    #[test]
+    fn portable_update_never_touches_the_data_folders() {
+        let (dir, exe, zip) = setup();
+        let app = exe.parent().unwrap();
+        for d in ["data", "config", "cache"] {
+            std::fs::create_dir_all(app.join(d).join("sub")).unwrap();
+            std::fs::write(app.join(d).join("sub").join("file.txt"), d).unwrap();
+        }
+        std::fs::write(app.join("hermes.toml"), "location = \"exe-dir\"\n").unwrap();
+        apply_portable(&zip, &exe, |_| Ok(())).unwrap();
+        finish_previous_update(&exe);
+        for d in ["data", "config", "cache"] {
+            assert_eq!(std::fs::read_to_string(app.join(d).join("sub").join("file.txt")).unwrap(), d);
+        }
+        assert!(app.join("hermes.toml").is_file());
+        drop(dir);
     }
 
     #[test]

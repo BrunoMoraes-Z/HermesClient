@@ -1,8 +1,14 @@
 ; Hermes Client — Windows installer (NSIS 3, zlib/libpng license).
 ;
 ; Per-user install (no administrator rights): %LOCALAPPDATA%\Programs\Hermes Client, Start menu
-; shortcut, uninstaller registered under HKCU. User data (%LOCALAPPDATA%\HermesClient,
-; %APPDATA%\HermesClient) is never touched by the installer or the uninstaller.
+; shortcut, uninstaller registered under HKCU.
+;
+; User data: the launcher keeps its folders next to hermes.exe (data\, config\, cache\ and the
+; hermes.toml bootstrap file, see docs/01-architecture.md §5.1), or in the OS folders
+; (%LOCALAPPDATA%\HermesClient, %APPDATA%\HermesClient) for older installs / read-only install
+; folders. The installer never touches them, and the uninstaller removes only the files it
+; installed. It offers to also delete the folders next to hermes.exe (default: No; silent
+; uninstalls keep them). Data in the OS folders or a custom folder is never deleted.
 ;
 ; Built by scripts/package-windows.ps1, which passes:
 ;   /DVERSION=0.2.0            SemVer of the release
@@ -81,6 +87,8 @@ LangString MsgBusy ${LANG_ENGLISH} "${APP_EXE} is in use and could not be moved 
 LangString MsgBusy ${LANG_PORTUGUESEBR} "${APP_EXE} está em uso e não pôde ser movido. Feche o ${APP_NAME} e tente novamente."
 LangString MsgUninstallBusy ${LANG_ENGLISH} "Close ${APP_NAME} before uninstalling it."
 LangString MsgUninstallBusy ${LANG_PORTUGUESEBR} "Feche o ${APP_NAME} antes de desinstalá-lo."
+LangString MsgDeleteData ${LANG_ENGLISH} "Also delete your instances, worlds, settings and cache stored in $INSTDIR (folders data, config and cache)?$\r$\n$\r$\nThis cannot be undone. Choose No to keep them for a future install."
+LangString MsgDeleteData ${LANG_PORTUGUESEBR} "Excluir também suas instâncias, mundos, configurações e cache guardados em $INSTDIR (pastas data, config e cache)?$\r$\n$\r$\nIsso não pode ser desfeito. Escolha Não para mantê-los para uma instalação futura."
 
 Section "Install"
   SetOutPath "$INSTDIR"
@@ -155,11 +163,27 @@ Section "Uninstall"
     MessageBox MB_ICONSTOP|MB_OK "$(MsgUninstallBusy)" /SD IDOK
     Abort
   removed:
+  ; Only the files this installer put there (never `RMDir /r $INSTDIR`: the user's data lives
+  ; next to hermes.exe).
   Delete "$INSTDIR\${APP_EXE}.old"
   Delete "$INSTDIR\${APP_EXE}.new"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\NOTICE.txt"
   Delete "$INSTDIR\uninstall.exe"
+
+  ; Optional: the data folders next to hermes.exe. Asked only when they look like Hermes data
+  ; (`data\instances` is created by the launcher on first run); default and silent answer: No.
+  IfFileExists "$INSTDIR\data\instances\*.*" 0 keep_data
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(MsgDeleteData)" /SD IDNO IDYES delete_data
+    Goto keep_data
+  delete_data:
+    RMDir /r "$INSTDIR\data"
+    RMDir /r "$INSTDIR\config"
+    RMDir /r "$INSTDIR\cache"
+    Delete "$INSTDIR\hermes.toml"
+  keep_data:
+
+  ; Removed only when empty (kept when the data folders are still there).
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
