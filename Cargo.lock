@@ -3641,6 +3641,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "hermes-local-servers"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hermes-core",
+ "hermes-instance",
+ "hermes-java",
+ "hermes-launch",
+ "hermes-meta",
+ "hermes-net",
+ "hermes-sandbox",
+ "hermes-servers",
+ "hermes-store",
+ "hex",
+ "image",
+ "md-5",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "url",
+ "uuid",
+ "wiremock",
+ "zip",
+]
+
+[[package]]
 name = "hermes-meta"
 version = "0.1.0"
 dependencies = [

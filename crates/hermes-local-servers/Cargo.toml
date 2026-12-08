@@ -1,0 +1,44 @@
+[package]
+name = "hermes-local-servers"
+description = "Local servers: Minecraft servers created, installed and run by Hermes on this PC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+hermes-core.workspace = true
+hermes-store.workspace = true
+hermes-net.workspace = true
+hermes-meta.workspace = true
+hermes-java.workspace = true
+hermes-sandbox.workspace = true
+hermes-instance.workspace = true
+# Legacy Forge (1.3.2–1.5.2) servers reuse the jar-mod merge and FML runtime-file helpers.
+hermes-launch.workspace = true
+# `log_line` (console parsing) and `text` (§ codes → spans).
+hermes-servers.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-util.workspace = true
+futures.workspace = true
+url.workspace = true
+time.workspace = true
+uuid.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zip.workspace = true
+tempfile.workspace = true
+# Purpur publishes MD5 only (RustCrypto, MIT/Apache-2.0).
+md-5 = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "test-util", "rt-multi-thread", "macros"] }
+wiremock = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
