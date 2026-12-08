@@ -546,4 +546,38 @@ mod tests {
         assert_eq!(plan.optional, ["901"]);
         assert_eq!(plan.title("901"), "Extra");
     }
+
+    /// Real CurseForge data pack install into a temporary world. Needs the CurseForge key in the
+    /// environment or `.env`. `HERMES_LIVE_CF_DATAPACK` (project id) and `HERMES_LIVE_GAME_VERSION`
+    /// pick the pack and version (default: DarkTimer on 26.3).
+    #[tokio::test]
+    #[ignore = "downloads a data pack from the CurseForge API (needs HERMES_CURSEFORGE_API_KEY)"]
+    async fn live_curseforge_data_pack_install() {
+        if std::env::var_os("HERMES_CURSEFORGE_API_KEY").is_none() {
+            let env = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env")).unwrap_or_default();
+            if let Some((_, v)) = crate::parse_env(&env).into_iter().find(|(k, _)| k == "HERMES_CURSEFORGE_API_KEY") {
+                // SAFETY: single-threaded setup before any client is built.
+                unsafe { std::env::set_var("HERMES_CURSEFORGE_API_KEY", v) };
+            }
+        }
+        let cfg = CurseForgeConfig::from_env();
+        assert!(cfg.api_key.is_some(), "no HERMES_CURSEFORGE_API_KEY");
+        let http = HttpClient::new(HttpClientConfig::default()).unwrap();
+        let cf = CurseForgeClient::new(http.clone(), cfg);
+        let project = std::env::var("HERMES_LIVE_CF_DATAPACK").unwrap_or_else(|_| "1446150".into());
+        let version = std::env::var("HERMES_LIVE_GAME_VERSION").unwrap_or_else(|_| "26.3".into());
+        let d = tempfile::tempdir().unwrap();
+        let w = world(&d.path().join(".minecraft"), "New World");
+        let mut tgt = target(d.path(), &["New World"]);
+        tgt.game_version = version;
+        let plan = resolve(&cf, &project, &tgt).await.unwrap();
+        assert!(!plan.versions.is_empty());
+        let progress: Arc<dyn ProgressSink> = Arc::new(hermes_core::NullProgress);
+        let out = install(http, 4, &plan, &tgt, progress, &CancellationToken::new()).await.unwrap();
+        assert!(out.copies >= 1, "{out:?}");
+        let packs: Vec<_> =
+            std::fs::read_dir(w.join(DATAPACKS_DIR)).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(!packs.is_empty());
+        eprintln!("installed {:?} into the world: {packs:?}", out.files);
+    }
 }

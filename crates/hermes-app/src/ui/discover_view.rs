@@ -1753,8 +1753,9 @@ impl DiscoverState {
                 .into_any_element()
             }
             InstallState::Idle | InstallState::Failed(_) => {
-                let supported = (matches!(row.platform, Platform::Modrinth | Platform::CurseForge)
-                    && self.ptype != ProjectType::DataPack)
+                // Data packs install through `install_datapack` (into the target world, or the
+                // instance's data pack library when no world is selected).
+                let supported = matches!(row.platform, Platform::Modrinth | Platform::CurseForge)
                     || (row.platform == Platform::Technic && self.ptype == ProjectType::Modpack);
                 let needs_target = self.ptype != ProjectType::Modpack && self.context.is_none();
                 let failed = if let InstallState::Failed(e) = &state { Some(e.clone()) } else { None };
