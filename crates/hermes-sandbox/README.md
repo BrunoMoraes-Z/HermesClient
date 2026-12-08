@@ -37,7 +37,9 @@ Other items:
 - `SandboxError`: `InvalidPlan`, `Unsupported`, `CommandLineTooLong`, `Os`, `AclFailed`, `AppContainerFailed { stage, profile, code, detail }`, `Io`.
   Technical English `Display`; `SandboxError` and `SandboxEvent` implement `hermes_core::Localize`
   (Fluent ids `sandbox-*` in `locales/en-US` and `locales/pt-BR`, same ids, checked by a unit test).
-- `Capability { InternetClient, PrivateNetworkClientServer, Microphone }` and
+- `SpawnOptions::stdin_pipe` → `GameProcess::take_stdin()` (`ProcessInput`, tokio `AsyncWrite`); `GameProcess::resource_usage()` → `ResourceUsage { cpu_time, working_set_bytes, private_bytes }` (`GetProcessTimes` + `GetProcessMemoryInfo`; Linux `/proc`).
+- `SpawnOptions::allow_inbound` grants `internetClientServer` + `privateNetworkClientServer` (listening servers, see "Inbound connections").
+- `Capability { InternetClient, InternetClientServer, PrivateNetworkClientServer, Microphone }` and
   `capabilities_for(&SandboxPolicy, &SpawnOptions)`: network capabilities per `NetworkPolicy`
   (+ LAN), `microphone` only for `Permission::Allow` (`Ask`/`Deny` grant nothing). The microphone
   SID is derived with `DeriveCapabilitySidsFromName`. `GameProcess::token_capabilities()` reads
@@ -308,3 +310,15 @@ Practical findings that shaped the code:
     launcher-extracted LWJGL/JNA DLLs cannot be replaced by the game.
 11. **WMI/PDH (oshi)** queries are denied inside the AppContainer (`Win32_Processor`,
     `Win32_PhysicalMemory`, Perflib registry): harmless warnings, missing data in crash reports.
+
+## Inbound connections (local servers)
+
+`SpawnOptions::allow_inbound` lets a sandboxed process listen (`internetClientServer`,
+`privateNetworkClientServer`). **Measured on Windows 11 26200** (`tests/server_io.rs`, ignored
+tests, JDK 21): with those capabilities a sandboxed Java listener on `0.0.0.0` is **not**
+reachable from an unsandboxed process on the same PC, neither via `127.0.0.1` nor via the PC's
+LAN address (connection times out); and a sandboxed client cannot reach an unsandboxed listener
+on this PC either. AppContainer loopback isolation covers every local address; only
+`CheckNetIsolation LoopbackExempt` / `NetworkIsolationSetAppContainerConfig` (elevation, global
+state) lift it, and Hermes does not use them. Remote machines can connect once a firewall rule
+allows the port.

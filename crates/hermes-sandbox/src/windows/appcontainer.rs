@@ -17,6 +17,7 @@ use crate::{AppContainerStage, Capability, SandboxError};
 pub fn capability_sid(c: Capability) -> Result<LocalSid, SandboxError> {
     match c {
         Capability::InternetClient => LocalSid::from_string("S-1-15-3-1"),
+        Capability::InternetClientServer => LocalSid::from_string("S-1-15-3-2"),
         Capability::PrivateNetworkClientServer => LocalSid::from_string("S-1-15-3-3"),
         Capability::Microphone => derive_capability_sid(c.name()),
     }

@@ -16,7 +16,7 @@ use hermes_core::launch::LaunchPlan;
 use hermes_core::sandbox::{MountMode, SandboxPolicy, SandboxProfile};
 use tokio::sync::mpsc;
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, FILETIME, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Security::{
     GetTokenInformation, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY,
@@ -27,10 +27,11 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::JobObjects::TerminateJobObject;
 use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, GetProcessTimes, INFINITE, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
@@ -50,6 +51,7 @@ const PROCESS_CREATION_CHILD_PROCESS_RESTRICTED: u32 = 0x01;
 const PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT: u32 = 0x01;
 
 pub type OutputInner = tokio::fs::File;
+pub type InputInner = tokio::fs::File;
 
 pub struct ProcessInner {
     process: Arc<OwnedHandle>,
@@ -125,6 +127,26 @@ impl ProcessInner {
         // SAFETY: `GroupCount` entries are valid inside `buf`.
         let entries = unsafe { std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize) };
         entries.iter().map(|g| sid_to_string(g.Sid)).collect()
+    }
+
+    pub fn resource_usage(&self, _pid: u32) -> Result<crate::ResourceUsage, SandboxError> {
+        let (mut c, mut e, mut k, mut u) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        // SAFETY: valid process handle; out-pointers are local.
+        unsafe { GetProcessTimes(raw(&self.process), &mut c, &mut e, &mut k, &mut u) }
+            .map_err(|e| os_err("GetProcessTimes", e))?;
+        let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+        let cpu_100ns = ticks(k).saturating_add(ticks(u));
+        let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        // SAFETY: `mem` is a PROCESS_MEMORY_COUNTERS_EX of `size` bytes (the API accepts the EX layout).
+        unsafe { GetProcessMemoryInfo(raw(&self.process), (&mut mem as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), size) }
+            .map_err(|e| os_err("GetProcessMemoryInfo", e))?;
+        Ok(crate::ResourceUsage {
+            cpu_time: Duration::from_nanos(cpu_100ns.saturating_mul(100)),
+            working_set_bytes: mem.WorkingSetSize as u64,
+            private_bytes: mem.PrivateUsage as u64,
+        })
     }
 
     pub fn kill(&self) -> Result<(), SandboxError> {
@@ -283,6 +305,25 @@ fn inheritable_pipe() -> Result<(OwnedHandle, OwnedHandle), SandboxError> {
     Ok((r, w))
 }
 
+/// Pipe whose **read** end is inherited (child stdin); the write end stays in the launcher.
+fn inheritable_input_pipe() -> Result<(OwnedHandle, OwnedHandle), SandboxError> {
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: true.into(),
+    };
+    let mut r = HANDLE::default();
+    let mut w = HANDLE::default();
+    // SAFETY: valid pointers.
+    unsafe { CreatePipe(&mut r, &mut w, Some(&sa), 0) }.map_err(|e| os_err("CreatePipe", e))?;
+    // SAFETY: freshly created handles.
+    let (r, w) = unsafe { (owned(r), owned(w)) };
+    // SAFETY: valid handle.
+    unsafe { SetHandleInformation(raw(&w), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }
+        .map_err(|e| os_err("SetHandleInformation", e))?;
+    Ok((r, w))
+}
+
 fn inheritable_nul() -> Result<OwnedHandle, SandboxError> {
     let sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -414,7 +455,14 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
     // 3. stdio: only these handles are inherited (HANDLE_LIST).
     let (out_r, out_w) = inheritable_pipe()?;
     let (err_r, err_w) = inheritable_pipe()?;
-    let nul = inheritable_nul()?;
+    // stdin: NUL, or a pipe when the caller wants to write commands (local servers).
+    let (stdin_child, stdin_parent) = if opts.stdin_pipe {
+        let (r, w) = inheritable_input_pipe()?;
+        (r, Some(w))
+    } else {
+        (inheritable_nul()?, None)
+    };
+    let nul = stdin_child;
     let inherit = [raw(&nul), raw(&out_w), raw(&err_w)];
     let job_list = [raw(&job.job)];
     let child_policy: u32 = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
@@ -506,6 +554,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
     job::spawn_event_thread(Arc::clone(&job.port), tx)?;
     let stdout = tokio::fs::File::from_std(std::fs::File::from(out_r));
     let stderr = tokio::fs::File::from_std(std::fs::File::from(err_r));
+    let stdin = stdin_parent.map(|w| crate::ProcessInput { inner: tokio::fs::File::from_std(std::fs::File::from(w)) });
 
     tracing::info!(pid = pi.dwProcessId, isolation = ?report.isolation, "game started in sandbox");
     Ok(GameProcess {
@@ -513,6 +562,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
         report,
         stdout: Some(ProcessOutput { inner: stdout }),
         stderr: Some(ProcessOutput { inner: stderr }),
+        stdin,
         events: Some(rx),
         inner: ProcessInner { process, job: job.job, port: job.port },
     })

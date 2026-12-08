@@ -140,6 +140,15 @@ pub struct SpawnOptions {
     /// [`SpawnOptions::virtual_drive`]: grants go to host paths, `ListOnly`
     /// on the folders between each drive root and the granted paths.
     pub extra_drives: Vec<DriveMapping>,
+    /// Gives the process a stdin pipe (see [`GameProcess::take_stdin`]) instead of `NUL`.
+    /// Used by local servers (console commands). Default: `false`.
+    pub stdin_pipe: bool,
+    /// Lets the process **accept inbound connections** (a server listening on a port): grants
+    /// `internetClientServer` and `privateNetworkClientServer`. Only effective with
+    /// [`NetworkPolicy::AllowAll`]. Default: `false`. Loopback stays blocked by the
+    /// AppContainer (no exemption is ever installed): clients on the same PC cannot connect to
+    /// a sandboxed listener (see `README.md`, "Inbound connections").
+    pub allow_inbound: bool,
 }
 
 impl SpawnOptions {
@@ -172,6 +181,8 @@ impl Default for SpawnOptions {
             acl_ledger: None,
             virtual_drive: None,
             extra_drives: Vec::new(),
+            stdin_pipe: false,
+            allow_inbound: false,
         }
     }
 }
@@ -202,6 +213,9 @@ pub fn blocks_low_label_images_by_default(profile: SandboxProfile) -> bool {
 pub enum Capability {
     /// `internetClient` (`S-1-15-3-1`): outbound internet.
     InternetClient,
+    /// `internetClientServer` (`S-1-15-3-2`): outbound internet **and inbound connections**
+    /// (listening sockets reachable from the internet / public networks).
+    InternetClientServer,
     /// `privateNetworkClientServer` (`S-1-15-3-3`): home/corporate network (LAN).
     PrivateNetworkClientServer,
     /// `microphone` device capability (SID derived from the name with
@@ -215,6 +229,7 @@ impl Capability {
     pub fn name(self) -> &'static str {
         match self {
             Self::InternetClient => "internetClient",
+            Self::InternetClientServer => "internetClientServer",
             Self::PrivateNetworkClientServer => "privateNetworkClientServer",
             Self::Microphone => "microphone",
         }
@@ -225,7 +240,8 @@ impl Capability {
 /// listed is denied by the AppContainer itself.
 ///
 /// - Network: `internetClient` for [`NetworkPolicy::AllowAll`], plus `privateNetworkClientServer`
-///   with [`SpawnOptions::allow_lan`]; nothing for `Blocked` (and `ServerList`, which
+///   with [`SpawnOptions::allow_lan`]; with [`SpawnOptions::allow_inbound`] `internetClientServer`
+///   and `privateNetworkClientServer`; nothing for `Blocked` (and `ServerList`, which
 ///   [`Sandbox::spawn`] refuses).
 /// - Microphone: only for [`Permission::Allow`]. [`Permission::Ask`] grants nothing (fails
 ///   closed): a capability is fixed in the token at process creation and there is no broker that
@@ -234,7 +250,10 @@ pub fn capabilities_for(policy: &SandboxPolicy, opts: &SpawnOptions) -> Vec<Capa
     let mut caps = Vec::new();
     if policy.network == NetworkPolicy::AllowAll {
         caps.push(Capability::InternetClient);
-        if opts.allow_lan {
+        if opts.allow_inbound {
+            caps.push(Capability::InternetClientServer);
+        }
+        if opts.allow_lan || opts.allow_inbound {
             caps.push(Capability::PrivateNetworkClientServer);
         }
     }
@@ -367,6 +386,37 @@ impl AsyncRead for ProcessOutput {
     }
 }
 
+/// Process stdin (only with [`SpawnOptions::stdin_pipe`]), writable asynchronously.
+/// Dropping it closes the pipe (the process reads EOF).
+pub struct ProcessInput {
+    inner: imp::InputInner,
+}
+
+impl tokio::io::AsyncWrite for ProcessInput {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// CPU and memory counters of the main process (see [`GameProcess::resource_usage`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceUsage {
+    /// User + kernel CPU time consumed so far (sum over all cores).
+    pub cpu_time: Duration,
+    /// Working set (resident memory), bytes.
+    pub working_set_bytes: u64,
+    /// Private committed memory, bytes.
+    pub private_bytes: u64,
+}
+
 /// Running game process.
 ///
 /// **Dropping it kills the game** (the only Job handle is closed →
@@ -376,6 +426,7 @@ pub struct GameProcess {
     report: SpawnReport,
     stdout: Option<ProcessOutput>,
     stderr: Option<ProcessOutput>,
+    stdin: Option<ProcessInput>,
     events: Option<mpsc::UnboundedReceiver<SandboxEvent>>,
     inner: imp::ProcessInner,
 }
@@ -395,6 +446,19 @@ impl GameProcess {
 
     pub fn take_stderr(&mut self) -> Option<ProcessOutput> {
         self.stderr.take()
+    }
+
+    /// stdin pipe; `None` unless spawned with [`SpawnOptions::stdin_pipe`] (or already taken).
+    pub fn take_stdin(&mut self) -> Option<ProcessInput> {
+        self.stdin.take()
+    }
+
+    /// CPU time and memory of the main process right now. Sample it periodically and
+    /// divide the CPU time delta by the wall time (and core count) for a percentage.
+    /// Windows: `GetProcessTimes` + `GetProcessMemoryInfo`; Linux: `/proc/<pid>`;
+    /// elsewhere [`SandboxError::Unsupported`].
+    pub fn resource_usage(&self) -> Result<ResourceUsage, SandboxError> {
+        self.inner.resource_usage(self.pid)
     }
 
     /// Stream of [`SandboxEvent`]s. Can be taken only once.
@@ -498,5 +562,21 @@ mod tests {
         assert_eq!(Capability::InternetClient.name(), "internetClient");
         assert_eq!(Capability::PrivateNetworkClientServer.name(), "privateNetworkClientServer");
         assert_eq!(Capability::Microphone.name(), "microphone");
+        assert_eq!(Capability::InternetClientServer.name(), "internetClientServer");
+    }
+
+    #[test]
+    fn inbound_adds_server_capabilities_only_with_network() {
+        let opts = SpawnOptions { allow_inbound: true, ..SpawnOptions::default() };
+        let allow = SandboxPolicy::for_profile(SandboxProfile::Balanced);
+        assert_eq!(
+            capabilities_for(&allow, &opts),
+            vec![Capability::InternetClient, Capability::InternetClientServer, Capability::PrivateNetworkClientServer]
+        );
+        let mut blocked = allow.clone();
+        blocked.network = NetworkPolicy::Blocked;
+        assert!(capabilities_for(&blocked, &opts).is_empty());
+        let both = SpawnOptions { allow_lan: true, ..opts };
+        assert_eq!(capabilities_for(&allow, &both).len(), 3, "no duplicate LAN capability");
     }
 }
