@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue, ValueMapping};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Sizable as _, Size};
@@ -387,18 +388,35 @@ impl HermesApp {
             SettingsSubPage::Java => self.render_settings_java(inst, &st, cx),
             SettingsSubPage::Sandbox => self.render_settings_sandbox(inst, &st, cx),
         };
+        // The sub-page menu stays put; only the sub-page body scrolls (own scrollbar and offset).
+        let page_scroll = SharedString::from(format!("inst-settings-scroll-{page:?}"));
         div()
             .flex()
-            .gap(px(20.))
-            .px(px(28.))
-            .py(px(18.))
-            .child(div().flex().flex_col().flex_none().w(px(200.)).gap(px(2.)).children(nav))
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w(px(228.))
+                    .h_full()
+                    .gap(px(2.))
+                    .pl(px(28.))
+                    .py(px(18.))
+                    .children(nav)
+                    .overflow_y_scrollbar()
+                    .id("inst-settings-nav"),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
+                    .pl(px(20.))
+                    .pr(px(28.))
+                    .py(px(18.))
                     .gap(px(14.))
                     .when(inst.read_only, |d| {
                         d.child(
@@ -414,7 +432,9 @@ impl HermesApp {
                                 .child(t(cx, "inst-settings-read-only")),
                         )
                     })
-                    .child(body),
+                    .child(body)
+                    .overflow_y_scrollbar()
+                    .id(page_scroll),
             )
             .into_any_element()
     }

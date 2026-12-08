@@ -24,11 +24,11 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeSet, HashMap};
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Window, div, px,
+    IntoElement, KeyBinding, ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use hermes_core::{LoaderKind, Locale};
 
@@ -137,6 +137,27 @@ impl Route {
     pub fn is_modal(&self) -> bool {
         matches!(self, Route::NewInstance | Route::IconPicker { .. })
     }
+
+    /// Pages that fill the content area and scroll their own regions (side navigation fixed, only
+    /// the page body scrolls). Every other page scrolls as a whole inside the shell.
+    pub fn fills_viewport(&self) -> bool {
+        match self {
+            Route::Settings(_) | Route::Discover | Route::Accounts => true,
+            Route::Instance { tab, .. } => matches!(tab, InstanceTab::Logs | InstanceTab::Settings),
+            Route::Library | Route::NewInstance | Route::IconPicker { .. } => false,
+        }
+    }
+
+    /// Key of the shell's scroll position: each kind of page keeps its own offset.
+    fn scroll_key(&self) -> &'static str {
+        match self {
+            Route::Library | Route::NewInstance | Route::IconPicker { .. } => "content-scroll-library",
+            Route::Instance { .. } => "content-scroll-instance",
+            Route::Discover => "content-scroll-discover",
+            Route::Accounts => "content-scroll-accounts",
+            Route::Settings(_) => "content-scroll-settings",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +167,8 @@ pub enum Overlay {
     Tasks,
     /// "Play offline" / "Create offline profile" dialog (`ui::account_switcher`).
     OfflinePlay,
+    /// "Delete group" confirmation (`ui::library::groups`).
+    DeleteGroup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +279,8 @@ pub struct HermesApp {
     pub menu: Option<crate::ui::menu::MenuState>,
     /// Instance settings sub-page (Settings tab).
     pub instance_settings_page: crate::ui::instance_settings::SettingsSubPage,
+    /// Group waiting for the "Delete group" confirmation.
+    pub pending_group_delete: Option<crate::ui::library::groups::PendingDelete>,
 
     /// Screen-local state entities, keyed by type (see [`HermesApp::screen`]).
     screens: HashMap<TypeId, Box<dyn Any>>,
@@ -346,6 +371,7 @@ impl HermesApp {
             discover_for: None,
             menu: None,
             instance_settings_page: settings_page,
+            pending_group_delete: None,
             screens: HashMap::new(),
             placeholders_locale: None,
             titlebar_pressed: false,
@@ -434,7 +460,10 @@ impl HermesApp {
 
     /// Esc: close the overlay/menu/modal, else clear the selection.
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay != Overlay::None {
+        if self.group_editing(cx).is_some() {
+            self.cancel_group_edit(window, cx);
+        } else if self.overlay != Overlay::None {
+            self.pending_group_delete = None;
             self.overlay = Overlay::None;
             self.focus.focus(window, cx);
         } else if self.menu.is_some() {
@@ -500,7 +529,7 @@ impl Render for HermesApp {
         let rail = self.render_rail(cx);
         let topbar = self.render_topbar(window, cx);
         let page = self.history.page();
-        let content = self.render_page(page, window, cx);
+        let content = self.render_page(page.clone(), window, cx);
         let modal = self.render_modal(self.history.current.clone(), window, cx);
         let batch_bar = self.render_batch_bar(cx);
         let toasts = crate::ui::tasks::render_toasts(cx);
@@ -510,8 +539,24 @@ impl Render for HermesApp {
             Overlay::Palette => Some(self.render_palette(window, cx)),
             Overlay::Tasks => Some(self.render_tasks(cx)),
             Overlay::OfflinePlay => Some(self.render_offline_dialog(window, cx)),
+            Overlay::DeleteGroup => Some(self.render_delete_group_dialog(cx)),
         };
         let data_dialog = crate::ui::data_location::render_dialog(self, window, cx);
+        // Drag and drop of jars/zips/mrpacks (design system §5) over the whole content area.
+        let area = div()
+            .flex_1()
+            .min_h_0()
+            .drag_over::<gpui_kit::ExternalPaths>(move |s, _, _, _| s.bg(c.accent_soft))
+            .on_drop(cx.listener(|this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                this.on_files_dropped(paths.paths().to_vec(), cx)
+            }));
+        // Full-height pages (settings, Discover, Logs...) lay out their own scroll regions so their
+        // side navigation stays put; the rest scroll as a whole, with a scrollbar.
+        let content_area = if page.fills_viewport() {
+            area.id("content-fill").flex().flex_col().overflow_hidden().child(content).into_any_element()
+        } else {
+            area.flex().flex_col().child(content).overflow_y_scrollbar().id(page.scroll_key()).into_any_element()
+        };
         div()
             .id("hermes-root")
             .key_context(SHELL_CONTEXT)
@@ -539,19 +584,7 @@ impl Render for HermesApp {
                     .h_full()
                     .relative()
                     .child(topbar)
-                    .child(
-                        div()
-                            .id("content-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            // Drag and drop of jars/zips/mrpacks (design system §5).
-                            .drag_over::<gpui_kit::ExternalPaths>(move |s, _, _, _| s.bg(c.accent_soft))
-                            .on_drop(cx.listener(|this, paths: &gpui_kit::ExternalPaths, _, cx| {
-                                this.on_files_dropped(paths.paths().to_vec(), cx)
-                            }))
-                            .child(content),
-                    )
+                    .child(content_area)
                     .when_some(batch_bar, |d, b| d.child(b))
                     .when_some(toasts, |d, b| d.child(b)),
             )

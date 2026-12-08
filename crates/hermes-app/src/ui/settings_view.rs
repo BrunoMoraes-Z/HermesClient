@@ -2,6 +2,7 @@
 //! accent color, language, follow-system theme, density and reduced motion.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -82,15 +83,19 @@ impl HermesApp {
             SettingsSection::Advanced => crate::ui::settings_pages::advanced::render(self, window, cx),
             SettingsSection::About => crate::ui::settings_pages::about::render(self, window, cx),
         };
+        // The section menu stays put (full height, its own scroll only if it overflows); only the
+        // page body scrolls, with its own scrollbar and its own offset per section.
+        let (_, section_id) = section_meta(section);
         div()
             .flex()
-            .min_h_full()
+            .size_full()
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_none()
                     .w(px(250.))
+                    .h_full()
                     .gap(px(2.))
                     .px(px(20.))
                     .py(px(20.))
@@ -104,9 +109,19 @@ impl HermesApp {
                             .pb(px(10.))
                             .child(t(cx, "nav-settings")),
                     )
-                    .children(nav),
+                    .children(nav)
+                    .overflow_y_scrollbar()
+                    .id("settings-nav"),
             )
-            .child(div().flex_1().min_w_0().px(px(32.)).py(px(24.)).child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(div().px(px(32.)).py(px(24.)).child(body))
+                    .overflow_y_scrollbar()
+                    .id(SharedString::from(format!("{section_id}-scroll"))),
+            )
             .into_any_element()
     }
 

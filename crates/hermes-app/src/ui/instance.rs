@@ -109,8 +109,9 @@ impl HermesApp {
             InstanceTab::Settings => self.render_instance_settings(&inst, window, cx),
             InstanceTab::Worlds => self.render_worlds_tab(&inst, window, cx),
         };
-        // The Logs console fills the page and scrolls by itself (the page does not scroll).
-        let fill = tab == InstanceTab::Logs;
+        // The Logs console and the Settings tab (fixed sub-page menu, scrolling body) fill the page
+        // and scroll by themselves; the page does not scroll (see `Route::fills_viewport`).
+        let fill = matches!(tab, InstanceTab::Logs | InstanceTab::Settings);
         div()
             .flex()
             .flex_col()
