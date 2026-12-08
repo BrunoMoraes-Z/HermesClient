@@ -1,5 +1,22 @@
 # Scripts
 
+## `package-windows.ps1`
+
+Builds the Windows release packages into `dist/`: the NSIS installer
+(`HermesClient-<version>-windows-x86_64-setup.exe`, per-user, no admin) and the portable zip. Needs
+NSIS 3 for the installer (`winget install NSIS.NSIS`); `-SkipInstaller` builds only the zip. Used by
+`.github/workflows/release.yml`; details in [`docs/06-release.md`](../docs/06-release.md).
+
+```
+pwsh scripts/package-windows.ps1 [-Version 0.2.0] [-SkipBuild] [-SkipInstaller] [-Makensis <path>]
+```
+
+## `make-icon.py`
+
+Regenerates `assets/branding/hermes.ico` (16–256 px; embedded in `hermes.exe` and the installer)
+from `assets/branding/logo-256.png`. Needs Pillow. The `.ico` is committed, so run it only when the
+logo changes: `python scripts/make-icon.py`.
+
 ## `curseforge_smoke.py`
 
 Smoke test that checks whether a CurseForge API key works for every endpoint the launcher uses

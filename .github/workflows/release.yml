@@ -1,0 +1,118 @@
+name: Release
+
+# Pushing a tag `vX.Y.Z` (stable) or `vX.Y.Z-beta.N` (pre-release) builds the Windows installer and
+# portable zip, writes the signed update manifest (latest.json + latest.json.minisig) and publishes
+# a GitHub release. See docs/06-release.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    name: Build, sign and publish (Windows x86_64)
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup show active-toolchain
+
+      - name: Check the tag against the Cargo version
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart("v")
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($version -ne $cargo) { throw "tag $env:TAG does not match the workspace version $cargo" }
+          $pre = $version.Contains("-")
+          "VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "CHANNEL=$(if ($pre) { 'prerelease' } else { 'stable' })" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "PRERELEASE=$(if ($pre) { 'true' } else { 'false' })" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --no-progress -y
+          }
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test --workspace --lib --tests --locked
+
+      - name: Build packages (installer + portable zip)
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Version $env:VERSION -OutDir dist
+
+      - name: Build the release tool
+        run: cargo build --release --locked -p hermes-update --bin hermes-release
+
+      - name: Create the draft release
+        shell: pwsh
+        run: |
+          $flags = @("--draft", "--generate-notes", "--title", "Hermes Client $env:VERSION", "--verify-tag")
+          if ($env:PRERELEASE -eq "true") { $flags += "--prerelease" }
+          gh release create $env:TAG @flags
+          gh release view $env:TAG --json body --jq .body | Out-File -Encoding utf8 dist/notes.md
+
+      - name: Write the update manifest
+        shell: pwsh
+        run: |
+          $base = "https://github.com/${{ github.repository }}/releases/download/$env:TAG"
+          $tool = "target/release/hermes-release.exe"
+          & $tool manifest --version $env:VERSION --channel $env:CHANNEL --base-url $base `
+            --asset "windows-x86_64:installer:dist/HermesClient-$env:VERSION-windows-x86_64-setup.exe" `
+            --asset "windows-x86_64:portable:dist/HermesClient-$env:VERSION-windows-x86_64-portable.zip" `
+            --notes-file dist/notes.md --notes-url "https://github.com/${{ github.repository }}/releases/tag/$env:TAG" `
+            --out dist/latest.json
+          if ($LASTEXITCODE -ne 0) { throw "manifest generation failed" }
+
+      # The only step that sees the secret key. `--expect-pubkey` refuses to sign with a key that
+      # does not match the public key embedded in the build.
+      - name: Sign the update manifest
+        shell: pwsh
+        env:
+          HERMES_UPDATE_SIGNING_KEY: ${{ secrets.HERMES_UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:HERMES_UPDATE_SIGNING_KEY) { throw "the HERMES_UPDATE_SIGNING_KEY secret is not configured" }
+          & target/release/hermes-release.exe sign --key-env HERMES_UPDATE_SIGNING_KEY --in dist/latest.json `
+            --expect-pubkey crates/hermes-update/keys/release.pub
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          & target/release/hermes-release.exe verify --pubkey crates/hermes-update/keys/release.pub --in dist/latest.json
+          if ($LASTEXITCODE -ne 0) { throw "verification failed" }
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Where-Object { $_.Name -like "HermesClient-*" } | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          } | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload assets and publish
+        shell: pwsh
+        run: |
+          gh release upload $env:TAG `
+            "dist/HermesClient-$env:VERSION-windows-x86_64-setup.exe" `
+            "dist/HermesClient-$env:VERSION-windows-x86_64-portable.zip" `
+            dist/latest.json dist/latest.json.minisig dist/SHA256SUMS.txt --clobber
+          $flags = @("--draft=false")
+          if ($env:PRERELEASE -ne "true") { $flags += "--latest" }
+          gh release edit $env:TAG @flags
