@@ -29,13 +29,16 @@
 
 pub mod accounts;
 pub mod content;
+pub mod content_icons;
 pub mod controls;
+pub mod data_location;
 pub mod errors;
 pub mod instances;
 pub mod jarmods;
 pub mod java;
 pub mod jobs;
 pub mod launch;
+pub mod loader_change;
 pub mod logs;
 pub mod manual;
 pub mod missing_files;
@@ -46,7 +49,6 @@ pub mod toasts;
 pub mod tokens;
 pub mod updates;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -62,13 +64,13 @@ use tokio::runtime::Handle;
 pub use accounts::AccountStore;
 pub use errors::{user_error, user_error_from};
 pub use instances::InstanceList;
-pub use jobs::{JobCtx, JobManager, JobRequest};
+pub use jobs::{JobCtx, JobEvent, JobManager, JobRequest};
 pub use sessions::RunningSessions;
 pub use settings::Settings;
 pub use toasts::{ToastKind, Toasts};
 
 /// Environment variable overriding the data root (tests, screenshots, development).
-pub const DATA_DIR_ENV: &str = "HERMES_DATA_DIR";
+pub const DATA_DIR_ENV: &str = hermes_store::location::DATA_DIR_ENV;
 /// Environment variable enabling mock data (`1`/`true`); same as the `--mock` argument.
 pub const MOCK_ENV: &str = "HERMES_MOCK";
 
@@ -78,18 +80,23 @@ pub fn mock_requested() -> bool {
         || std::env::var(MOCK_ENV).is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "yes"))
 }
 
-/// Resolves the data directories: `HERMES_DATA_DIR` (everything under one root), else
-/// `portable.txt` next to the executable, else the OS defaults (`hermes-store`).
-pub fn data_dirs() -> anyhow::Result<(DataDirs, bool)> {
-    if let Some(root) = std::env::var_os(DATA_DIR_ENV).filter(|v| !v.is_empty()) {
-        return Ok((DataDirs::at(PathBuf::from(root)), true));
+/// Resolves the data directories (`hermes_store::location`): `HERMES_DATA_DIR` (everything under
+/// one root), else the `hermes.toml` bootstrap file, else folders next to the executable, else the
+/// OS folders.
+pub fn data_location() -> anyhow::Result<hermes_store::Resolved> {
+    let resolved = hermes_store::location::resolve(&hermes_store::location::Environment::current())
+        .context("could not resolve the data directories")?;
+    if let Some(e) = &resolved.bootstrap_error {
+        tracing::warn!("ignoring the data location file: {e}");
     }
-    Ok((DataDirs::discover().context("could not resolve the data directories")?, false))
+    Ok(resolved)
 }
 
 /// Handles to the domain services (GPUI global). Cheap to clone pieces out of it.
 pub struct Services {
     pub dirs: DataDirs,
+    /// How `dirs` was chosen (Settings → Folders, migration offer, fallback notice).
+    pub location: hermes_store::Resolved,
     /// Data root overridden by `HERMES_DATA_DIR` (development/tests).
     pub custom_root: bool,
     pub mock: bool,
@@ -110,7 +117,9 @@ impl Global for Services {}
 impl Services {
     /// Builds the services. Called once before the GPUI app starts.
     pub fn init(tokio: Handle, mock: bool) -> anyhow::Result<Self> {
-        let (dirs, custom_root) = data_dirs()?;
+        let location = data_location()?;
+        let dirs = location.dirs.clone();
+        let custom_root = matches!(location.location, hermes_store::Location::Override(_));
         if !mock && let Err(e) = dirs.ensure() {
             tracing::warn!("could not create the data directories: {e}");
         }
@@ -136,7 +145,7 @@ impl Services {
                 }
             }
         };
-        Ok(Self { dirs, custom_root, mock, tokio, http, downloader, repo, icons, meta, modrinth, accounts })
+        Ok(Self { dirs, location, custom_root, mock, tokio, http, downloader, repo, icons, meta, modrinth, accounts })
     }
 
     pub fn get(cx: &App) -> &Services {
@@ -170,6 +179,13 @@ impl AppModels {
         let instances = cx.new(|cx| InstanceList::new(mock, cx));
         let accounts = cx.new(|cx| AccountStore::new(mock, cx));
         let missing = cx.new(|cx| missing_files::MissingFiles::new(mock, instances.clone(), jobs.clone(), cx));
+        // A job that just created its instance (new instance, modpack import): list it right away
+        // so the library shows it as installing instead of waiting for the job to finish.
+        let list = instances.clone();
+        cx.subscribe(&jobs, move |_, ev: &JobEvent, cx| match ev {
+            JobEvent::InstanceBound(_) => list.update(cx, |l, cx| l.refresh(cx)),
+        })
+        .detach();
         cx.set_global(AppModels { instances: instances.clone(), jobs, accounts, sessions, settings, toasts, missing });
         instances.update(cx, |list, cx| list.refresh(cx));
         if mock {
@@ -198,7 +214,7 @@ fn mock_jobs(jobs: &Entity<JobManager>, cx: &mut App) {
         let mut request =
             JobRequest::new(JobKind::InstallInstance, Message::new("job-update-content").arg("name", name));
         if let Some(i) = instance {
-            request = request.shared_instance(i);
+            request = request.instance(i);
         }
         jobs.update(cx, |j, cx| {
             j.submit(

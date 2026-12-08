@@ -253,6 +253,8 @@ pub async fn install(deps: TechnicDeps, req: TechnicRequest, ctx: JobCtx) -> Res
         Ok(li)
     })
     .await?;
+    // The library shows the new instance as installing (Play disabled) until the job ends.
+    ctx.bind_instance(loaded.id.as_str());
 
     let result = async {
         ctx.stage(Stage::DownloadingContent);

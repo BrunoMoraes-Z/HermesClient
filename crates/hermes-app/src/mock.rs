@@ -63,6 +63,53 @@ fn inst(
     }
 }
 
+/// Screenshot helper: `HERMES_MOCK_SANDBOX=<strict|balanced|off>[,mic][,net-list][,clipboard]`
+/// gives the mock Cobblemon instance an editable config with that profile and permission
+/// overrides (instance Settings → Sandbox, header chip "+N").
+fn mock_sandbox(vm: &mut InstanceVm) {
+    use hermes_core::instance::*;
+    use hermes_core::sandbox::NetworkPolicy;
+    use hermes_core::{InstanceId, Permission};
+    let Ok(spec) = std::env::var("HERMES_MOCK_SANDBOX") else { return };
+    let mut parts = spec.split(',');
+    let profile = match parts.next() {
+        Some("strict") => SandboxProfile::Strict,
+        Some("off") => SandboxProfile::Off,
+        _ => SandboxProfile::Balanced,
+    };
+    let mut sandbox = SandboxSettings { profile, ..Default::default() };
+    for p in parts {
+        match p {
+            "mic" => sandbox.overrides.microphone = Some(Permission::Allow),
+            "net-list" => sandbox.overrides.network = Some(NetworkPolicy::ServerList),
+            "clipboard" => sandbox.overrides.clipboard = Some(Permission::Allow),
+            _ => {}
+        }
+    }
+    let Some(id) = InstanceId::parse(&vm.id) else { return };
+    let cfg = InstanceConfig {
+        schema_version: INSTANCE_SCHEMA_VERSION,
+        instance: InstanceMeta {
+            id,
+            name: vm.name.to_string(),
+            group: None,
+            icon: None,
+            created: time::OffsetDateTime::UNIX_EPOCH,
+            notes: String::new(),
+        },
+        game: GameSpec { version: vm.mc_version.to_string(), version_sha1: None },
+        loader: LoaderSpec { kind: vm.loader, version: Some(vm.loader_version.to_string()) },
+        java: Default::default(),
+        window: Default::default(),
+        launch: Default::default(),
+        source: None,
+        sandbox,
+        jar_mods: Vec::new(),
+    };
+    vm.sandbox = profile;
+    vm.config = Some(std::sync::Arc::new(cfg));
+}
+
 pub fn instances() -> Vec<InstanceVm> {
     use InstanceStatus::*;
     use LoaderKind::*;
@@ -80,6 +127,7 @@ pub fn instances() -> Vec<InstanceVm> {
     );
     cobblemon.play_secs = Some(41 * 3600 + 12 * 60);
     cobblemon.sessions = 87;
+    mock_sandbox(&mut cobblemon);
     vec![
         inst(
             "create-ab",
@@ -296,6 +344,27 @@ fn m(
         enabled,
         glyph,
         color: Rgba::hex(color),
+        icon: mock_icon(name),
+        kind: hermes_instance::content::ContentKind::Mod,
+        formats: if source == ContentSource::Local {
+            Vec::new()
+        } else {
+            vec![hermes_instance::content::ModFormat::Fabric]
+        },
+    }
+}
+
+/// Real project ids of the mock mods (their icons load with `HERMES_MOCK_ICONS=1`).
+fn mock_icon(name: &str) -> crate::model::ContentIconSource {
+    use crate::model::ContentIconSource as I;
+    match name {
+        "Cobblemon" => I::Modrinth("MdwFAVRL".into()),
+        "Fabric API" => I::Modrinth("P7dR8mSH".into()),
+        "Sodium" => I::Modrinth("AANobbMI".into()),
+        "Iris Shaders" => I::Modrinth("YL57xq9U".into()),
+        "Jade" => I::CurseForge(324717),
+        "Xaero's Minimap" => I::CurseForge(263420),
+        _ => I::File,
     }
 }
 

@@ -16,7 +16,7 @@ newinst-icon-change = Alterar
 newinst-group = Grupo
 newinst-group-none = Sem grupo
 newinst-group-create = + Novo grupo…
-newinst-group-new-placeholder = Nome do grupo, Enter para criar
+newinst-group-new-placeholder = Nome do grupo (Enter cria, Esc cancela)
 newinst-sandbox = Perfil de sandbox
 newinst-sandbox-strict = Estrito
 newinst-sandbox-balanced = Equilibrado (recomendado)
@@ -277,9 +277,9 @@ settings-java-args-desc = Adicionados após o preset, separados por espaço. Sal
 settings-java-args-placeholder = -XX:+UseStringDeduplication
 
 ## Configurações — Sandbox padrão
-settings-sandbox-subtitle = Aplicado a novas instâncias. Cada instância pode mudar seu perfil e permissões.
-settings-sandbox-profile = Perfil de isolamento
-settings-sandbox-profile-desc = Define as permissões abaixo.
+settings-sandbox-subtitle = Proteção aplicada a novas instâncias. Cada instância pode mudar seu perfil e substituir permissões individuais.
+settings-sandbox-profile = Perfil padrão para novas instâncias e modpacks
+settings-sandbox-profile-desc = Usado ao criar uma instância, importar um arquivo ou instalar um modpack (Modrinth, CurseForge, Technic, FTB, MultiMC/Prism), a menos que você escolha outro perfil ali. Instâncias existentes e duplicadas mantêm o próprio perfil.
 settings-sandbox-strict = Estrito
 settings-sandbox-strict-desc = Sem rede fora da lista de servidores, sem links ou área de transferência, sem pacotes de servidor. Mods não podem carregar bibliotecas nativas extraídas durante o jogo (alguns mods de chat de voz ou de banco de dados precisam do Equilibrado).
 settings-sandbox-balanced = Equilibrado
@@ -288,11 +288,11 @@ settings-sandbox-off = Desligado
 settings-sandbox-off-desc = O jogo roda com as mesmas permissões que você. Não recomendado.
 settings-sandbox-off-warning = Com o sandbox desligado, um mod malicioso pode ler seus arquivos e dados do navegador.
 settings-sandbox-permissions = Permissões
-settings-sandbox-permissions-desc = Aplicadas pelo sistema operacional, não pelo jogo.
+settings-sandbox-permissions-desc = O que o perfil padrão permite. Cada instância pode substituir permissões individuais em Configurações → Sandbox, por exemplo liberar o microfone para chat de voz.
 settings-sandbox-perm-network = Rede
 settings-sandbox-perm-network-desc = Conexões que o jogo pode abrir.
 settings-sandbox-perm-microphone = Microfone
-settings-sandbox-perm-microphone-desc = Necessário apenas para mods de voz.
+settings-sandbox-perm-microphone-desc = Necessário para mods de chat de voz. Libere por instância.
 settings-sandbox-perm-packs = Pacotes de recursos de servidores
 settings-sandbox-perm-packs-desc = Baixados pelo jogo ao entrar em servidores.
 settings-sandbox-perm-clipboard = Área de transferência
@@ -316,8 +316,6 @@ settings-downloads-parallel-desc = Total de arquivos baixados ao mesmo tempo.
 settings-downloads-per-host = Por servidor
 settings-downloads-per-host-desc = Downloads simultâneos do mesmo host.
 settings-downloads-folders = Pastas
-settings-downloads-folders-desc = Instâncias, bibliotecas, assets e Java ficam na pasta de dados.
-settings-downloads-custom-root = A pasta de dados está definida por HERMES_DATA_DIR.
 settings-downloads-data = Pasta de dados
 settings-downloads-config = Configuração
 settings-downloads-cache-dir = Cache
@@ -375,8 +373,6 @@ settings-advanced-log-level-desc = Definido pela variável de ambiente RUST_LOG 
 settings-advanced-logs = Pasta de logs
 settings-advanced-logs-desc = { $path }
 settings-advanced-open-logs = Abrir pasta de logs
-settings-advanced-env = Variáveis de ambiente
-settings-advanced-env-desc = Lidas na inicialização (também de um arquivo .env ao lado do executável).
 
 ## Configurações — Sobre
 settings-about-version = Versão { $version }
@@ -395,3 +391,18 @@ settings-about-name-notice = O nome e o logotipo "Hermes Client" não são cober
 
 # CurseForge: arquivos cujos autores bloquearam downloads por terceiros
 discover-manual-open-page = Abrir página de download
+
+# Nova instância: arquivos bloqueados na prévia da importação, criação de grupo; estado de instalação
+newinst-plan-manual-found = { $found } de { $count } encontrados
+newinst-plan-manual-all-found = { $count ->
+    [one] O arquivo bloqueado foi encontrado: ele é copiado para a instância quando ela for criada.
+   *[other] Todos os { $count } arquivos bloqueados foram encontrados: eles são copiados para a instância quando ela for criada.
+}
+newinst-manual-status-found = Encontrado
+newinst-manual-status-missing = Aguardando download
+newinst-manual-download = Baixar
+newinst-manual-watching = Observando sua pasta Downloads
+newinst-group-create-tip = Criar grupo
+library-installing-cancel = Instalando: Jogar fica disponível quando terminar. Clique para cancelar.
+instance-play-installing-tip = Esta instância ainda está sendo instalada. Jogar fica disponível quando terminar.
+instance-cancel-install = Cancelar instalação

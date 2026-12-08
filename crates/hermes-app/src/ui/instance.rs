@@ -152,6 +152,8 @@ impl HermesApp {
             SandboxProfile::Balanced => t(cx, "sandbox-profile-balanced"),
             SandboxProfile::Off => t(cx, "sandbox-profile-off"),
         };
+        // Permissions overridden for this instance ("Sandbox: Balanced +1").
+        let sandbox_overrides = inst.config.as_ref().map_or(0, |c| c.sandbox.overrides.count());
         let (sb_fg, sb_bg) = match inst.sandbox {
             SandboxProfile::Off => (c.danger, c.danger_soft),
             _ => (c.success, c.success_soft),
@@ -178,6 +180,13 @@ impl HermesApp {
         let models = AppModels::get(cx);
         let running = models.sessions.read(cx).is_running(&inst.id);
         let busy = models.jobs.read(cx).is_locked(&inst.id);
+        // An install/creation/update job: Play waits for it (with a tooltip) and cancel stays at hand.
+        let installing = models
+            .jobs
+            .read(cx)
+            .installing_for(&inst.id)
+            .map(|j| (j.id, j.fraction().unwrap_or(0.)))
+            .filter(|_| !running);
         let iid = inst.id.clone();
         let icon_id = inst.id.clone();
         let menu_id = inst.id.clone();
@@ -228,14 +237,24 @@ impl HermesApp {
                         div()
                             .flex()
                             .gap(px(6.))
-                            .child(header_chip(
-                                IconName::Box,
-                                format!("Minecraft {}", inst.mc_version).into(),
-                                c.muted,
-                                c.surface2,
-                                c.border,
+                            .child(game_chip(
+                                "chip-game-version",
+                                header_chip(
+                                    IconName::Box,
+                                    format!("Minecraft {}", inst.mc_version).into(),
+                                    c.muted,
+                                    c.surface2,
+                                    c.border,
+                                ),
+                                &inst.id,
+                                cx,
                             ))
-                            .child(header_chip(IconName::Layers, loader.into(), c.muted, c.surface2, c.border))
+                            .child(game_chip(
+                                "chip-loader",
+                                header_chip(IconName::Layers, loader.into(), c.muted, c.surface2, c.border),
+                                &inst.id,
+                                cx,
+                            ))
                             .child(header_chip(
                                 IconName::Coffee,
                                 format!("Java {}", inst.java).into(),
@@ -245,7 +264,18 @@ impl HermesApp {
                             ))
                             .child(header_chip(
                                 IconName::ShieldCheck,
-                                ta(cx, "instance-sandbox-chip", crate::args![("profile", sandbox_label.to_string())]),
+                                match sandbox_overrides {
+                                    0 => ta(
+                                        cx,
+                                        "instance-sandbox-chip",
+                                        crate::args![("profile", sandbox_label.to_string())],
+                                    ),
+                                    n => ta(
+                                        cx,
+                                        "instance-sandbox-chip-overrides",
+                                        crate::args![("profile", sandbox_label.to_string()), ("count", n as i64)],
+                                    ),
+                                },
                                 sb_fg,
                                 sb_bg,
                                 sb_bg,
@@ -321,6 +351,22 @@ impl HermesApp {
                                         .text_color(c.accent_fg)
                                         .child(icon(IconName::Square, 14., c.accent_fg))
                                         .child(t(cx, "action-stop"))
+                                } else if let Some((_, fraction)) = installing {
+                                    d.bg(c.surface3)
+                                        .text_color(c.muted)
+                                        .cursor_default()
+                                        .tooltip({
+                                            let tip = t(cx, "instance-play-installing-tip");
+                                            move |w, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                            }
+                                        })
+                                        .child(spinner(15., c.muted))
+                                        .child(ta(
+                                            cx,
+                                            "status-installing",
+                                            crate::args![("percent", (fraction * 100.).round() as i64)],
+                                        ))
                                 } else if busy {
                                     d.bg(c.surface3)
                                         .text_color(c.muted)
@@ -338,50 +384,81 @@ impl HermesApp {
                                 let s = AppModels::get(cx).sessions;
                                 if running {
                                     s.update(cx, |s, cx| s.stop(&iid, cx));
-                                } else if !busy {
+                                } else if !busy && installing.is_none() {
                                     s.update(cx, |s, cx| s.play(&iid, LaunchOptions::default(), cx));
                                 }
                             }),
                     )
-                    .child(
-                        div()
-                            .id("instance-play-menu")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(34.))
-                            .h(px(38.))
-                            .rounded_r(px(8.))
-                            // Subtle divider between the halves, drawn in the label color.
-                            .border_l_1()
-                            .border_color(if busy && !running { c.border_strong } else { c.accent_fg.opacity(0.28) })
-                            .cursor_pointer()
-                            .map(|d| {
-                                if running {
-                                    d.bg(c.danger)
-                                } else if busy {
-                                    d.bg(c.surface3).hover(move |s| s.bg(c.border_strong))
-                                } else {
-                                    d.bg(c.accent).hover(move |s| s.bg(c.accent_hover))
-                                }
-                            })
-                            .child(icon(
-                                IconName::ChevronDown,
-                                15.,
-                                if busy && !running { c.muted } else { c.accent_fg },
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    let entries = this.play_menu(&menu_id, cx);
-                                    this.open_menu(
-                                        point(ev.position.x - px(210.), ev.position.y + px(18.)),
-                                        entries,
-                                        cx,
-                                    );
+                    .when_some(installing, |d, (job, _)| {
+                        d.child(
+                            div()
+                                .id("instance-cancel-install")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w(px(34.))
+                                .h(px(38.))
+                                .rounded_r(px(8.))
+                                .border_l_1()
+                                .border_color(c.border_strong)
+                                .cursor_pointer()
+                                .bg(c.surface3)
+                                .hover(move |s| s.bg(c.border_strong))
+                                .tooltip({
+                                    let tip = t(cx, "instance-cancel-install");
+                                    move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                })
+                                .child(icon(IconName::X, 15., c.muted))
+                                .on_click(move |_, _, cx| {
+                                    AppModels::get(cx).jobs.update(cx, |m, cx| m.cancel(job, cx));
                                 }),
-                            ),
-                    ),
+                        )
+                    })
+                    .when(installing.is_none(), |d| {
+                        d.child(
+                            div()
+                                .id("instance-play-menu")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w(px(34.))
+                                .h(px(38.))
+                                .rounded_r(px(8.))
+                                // Subtle divider between the halves, drawn in the label color.
+                                .border_l_1()
+                                .border_color(if busy && !running {
+                                    c.border_strong
+                                } else {
+                                    c.accent_fg.opacity(0.28)
+                                })
+                                .cursor_pointer()
+                                .map(|d| {
+                                    if running {
+                                        d.bg(c.danger)
+                                    } else if busy {
+                                        d.bg(c.surface3).hover(move |s| s.bg(c.border_strong))
+                                    } else {
+                                        d.bg(c.accent).hover(move |s| s.bg(c.accent_hover))
+                                    }
+                                })
+                                .child(icon(
+                                    IconName::ChevronDown,
+                                    15.,
+                                    if busy && !running { c.muted } else { c.accent_fg },
+                                ))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                        let entries = this.play_menu(&menu_id, cx);
+                                        this.open_menu(
+                                            point(ev.position.x - px(210.), ev.position.y + px(18.)),
+                                            entries,
+                                            cx,
+                                        );
+                                    }),
+                                ),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -425,4 +502,19 @@ impl HermesApp {
         );
         entries
     }
+}
+
+/// Header chip (Minecraft version, loader) that opens Settings → Game & loader.
+fn game_chip(id: &'static str, chip: gpui_kit::Div, instance: &str, cx: &mut Context<HermesApp>) -> impl IntoElement {
+    let c = colors(cx);
+    let iid = instance.to_owned();
+    let tip = t(cx, "instance-chip-change-loader");
+    chip.id(id)
+        .cursor_pointer()
+        .hover(move |s| s.bg(c.surface3).text_color(c.text))
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+        .on_click(click(cx, move |this, _, cx| {
+            this.instance_settings_page = crate::ui::instance_settings::SettingsSubPage::Game;
+            this.replace_route(Route::Instance { id: iid.clone(), tab: InstanceTab::Settings }, cx);
+        }))
 }

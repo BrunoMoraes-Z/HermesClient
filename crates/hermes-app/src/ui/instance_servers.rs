@@ -13,7 +13,6 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, img, px,
 };
-use hermes_core::SandboxPolicy;
 use hermes_core::sandbox::NetworkPolicy;
 use hermes_instance::{ServerEntry, ServerList, TexturePolicy};
 
@@ -268,11 +267,7 @@ impl HermesApp {
         if loaded && servers.is_empty() {
             rows.push(div().p(px(20.)).text_color(c.muted).child(t(cx, "servers-empty")).into_any_element());
         }
-        let policy = inst
-            .config
-            .as_ref()
-            .map(|c| SandboxPolicy::for_profile(c.sandbox.profile).network)
-            .unwrap_or(NetworkPolicy::ServerList);
+        let policy = inst.config.as_ref().map(|c| c.sandbox.resolve().network).unwrap_or(NetworkPolicy::ServerList);
         let policy_text = match policy {
             NetworkPolicy::ServerList => t(cx, "servers-policy-list"),
             NetworkPolicy::AllowAll => t(cx, "servers-policy-all"),

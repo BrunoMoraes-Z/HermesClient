@@ -14,10 +14,17 @@ cargo +1.100.1 clippy -p hermes-app -p hermes-theme --all-targets -- -D warnings
 
 `RUST_LOG=debug` shows missing translations and other diagnostics.
 
+**Data folders in development:** the launcher keeps its data next to the executable, so `cargo run` uses
+`<target dir>/debug/data`, `config` and `cache` (e.g. `target-app/debug/data`). If you already have data in the
+`%LOCALAPPDATA%\HermesClient` / `%APPDATA%\HermesClient` folders, the first run offers to move it there; choose
+*Keep current location* to keep using it (remembered in `<target dir>/debug/hermes.toml`), or set
+`HERMES_DATA_DIR`. Tests never use these folders: they always work on temporary directories.
+
 | Variable / argument | Effect |
 |---|---|
 | `--mock` or `HERMES_MOCK=1` | Mock data (no disk/network access, settings kept in memory) |
-| `HERMES_DATA_DIR=<dir>` | Everything under `<dir>` (tests, screenshots); otherwise `portable.txt` next to the exe, else the OS folders. Its vault master key uses a separate keyring entry |
+| `HERMES_DATA_DIR=<dir>` | Everything under `<dir>` (tests, screenshots, power users); otherwise `hermes.toml` next to the exe, else folders next to the exe, else the OS folders (`docs/01-architecture.md` §5.1). Its vault master key uses a separate keyring entry |
+| `HERMES_MOCK_DATA_MOVE=<state>` | Mock mode: opens the data location dialog in that state: `offer` (first-run migration), `confirm` (move to a picked folder), `blocked` (a game is running), `moving` (progress, stops at 42 %), `done`, `failed`, `notice` (read-only install folder: system folders in use), `fallback` (same location without the dialog, for Settings → Folders) |
 | `HERMES_START_ROUTE=<route>` | Opens a route at startup: `library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`, `instance/<id>/settings/<general\|java\|sandbox>`, `instance/<id>/content/jarmods` |
 | `HERMES_START_TASKS=1` | Opens the tasks popover at startup (screenshots) |
 | `HERMES_START_DISCOVER=<technic\|ftb>[/<slug\|id>]` | Discover opens on that source (modpacks) and, with a slug/id, on that pack's details (screenshots) |

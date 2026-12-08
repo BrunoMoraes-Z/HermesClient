@@ -3480,6 +3480,7 @@ dependencies = [
  "hermes-meta",
  "hermes-net",
  "hermes-platforms",
+ "hermes-sandbox",
  "hermes-skin-render",
  "hermes-store",
  "hermes-theme",
@@ -3727,6 +3728,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
+ "tracing",
  "zeroize",
 ]
 

@@ -607,12 +607,14 @@ impl DiscoverState {
             let cache = services.dirs.cache.join("packs");
             let project = row.id.clone();
             let app = self.app.clone();
+            // The pack's icon is known here: the import dialog saves it as the instance icon.
+            let icon = crate::ui::pack_import::icon::from_discover(platform, &row.id, row.icon_url.as_deref());
             let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
                 jobs.submit(
                     JobRequest::new(JobKind::ImportPack, title),
                     move |ctx| {
-                        let (provider, http, cache, project) =
-                            (provider.clone(), http.clone(), cache.clone(), project.clone());
+                        let (provider, http, cache, project, icon) =
+                            (provider.clone(), http.clone(), cache.clone(), project.clone(), icon.clone());
                         async move {
                             let versions = provider
                                 .versions(&project, &VersionFilter::default())
@@ -650,11 +652,24 @@ impl DiscoverState {
                             content_install::download_all(http, parallel, vec![spec], ctx.sink(), ctx.cancel.clone())
                                 .await
                                 .map_err(|e| user_error(&e))?;
-                            Ok(dest)
+                            let source = match platform {
+                                Platform::Modrinth => Some(hermes_core::instance::Platform::Modrinth),
+                                Platform::CurseForge => Some(hermes_core::instance::Platform::Curseforge),
+                                _ => None,
+                            }
+                            .map(|platform| hermes_core::instance::SourceSpec {
+                                platform,
+                                project_id: project.clone(),
+                                version_id: Some(v.id.clone()),
+                            });
+                            let identity = crate::ui::pack_import::icon::PackIdentity { icon, source };
+                            Ok((dest, identity))
                         }
                     },
-                    move |path: PathBuf, cx| {
-                        let _ = app.update(cx, |app, cx| crate::ui::new_instance::open_import(app, path, cx));
+                    move |(path, identity): (PathBuf, crate::ui::pack_import::icon::PackIdentity), cx| {
+                        let _ = app.update(cx, |app, cx| {
+                            crate::ui::new_instance::open_import_with(app, path, Some(identity), cx)
+                        });
                     },
                     cx,
                 )

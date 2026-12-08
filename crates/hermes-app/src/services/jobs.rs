@@ -93,11 +93,13 @@ pub struct LiveProgress {
     /// Secondary line (e.g. "142 / 230", file name).
     pub detail: Option<Message>,
     pub last_log: Option<String>,
+    /// Instance the job created while running (see [`JobCtx::bind_instance`]).
+    pub instance: Option<String>,
 }
 
 impl Default for LiveProgress {
     fn default() -> Self {
-        Self { stage: None, progress: empty_progress(), detail: None, last_log: None }
+        Self { stage: None, progress: empty_progress(), detail: None, last_log: None, instance: None }
     }
 }
 
@@ -200,6 +202,21 @@ impl JobCtx {
     pub fn stage(&self, stage: Stage) {
         CellSink(self.cell.clone()).stage(stage);
     }
+
+    /// Ties a running job to the instance it just created (instance creation, modpack imports):
+    /// from then on the job takes the instance lock and the library card and instance page show
+    /// it as installing, with Play disabled, until it finishes.
+    pub fn bind_instance(&self, id: &str) {
+        let id = id.to_owned();
+        self.cell.with(|p| p.instance = Some(id));
+    }
+}
+
+/// Emitted by the [`JobManager`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobEvent {
+    /// A running job created this instance (the instance list should pick it up).
+    InstanceBound(String),
 }
 
 pub struct Job {
@@ -263,6 +280,14 @@ impl JobManager {
     /// The active job of an instance (most recent), if any.
     pub fn active_for(&self, instance: &str) -> Option<&Job> {
         self.jobs.iter().rev().find(|j| j.is_active() && j.request.instance.as_deref() == Some(instance))
+    }
+
+    /// The active job that installs, creates or updates an instance (not launches or background
+    /// refreshes): the instance shows "Installing x%" and cannot be played meanwhile.
+    pub fn installing_for(&self, instance: &str) -> Option<&Job> {
+        self.jobs.iter().rev().find(|j| {
+            j.is_active() && j.request.instance.as_deref() == Some(instance) && is_install_kind(j.request.kind)
+        })
     }
 
     /// `true` while an exclusive job holds the instance.
@@ -407,6 +432,8 @@ impl JobManager {
             return; // cancelled meanwhile
         }
         if let Some(p) = job.cell.take() {
+            // Bound right before finishing: record it (the lock is released just below).
+            let _ = bind(&mut job.request, p.instance.as_deref());
             job.live = p;
         }
         job.task = None;
@@ -455,20 +482,27 @@ impl JobManager {
         }
     }
 
-    /// Pulls progress from running jobs; returns `true` when something changed.
-    fn pull(&mut self) -> bool {
+    /// Pulls progress from running jobs; returns `true` when something changed, plus the
+    /// instances bound since the previous pull.
+    fn pull(&mut self) -> (bool, Vec<String>) {
         let mut changed = false;
+        let mut bound = Vec::new();
         for job in self.jobs.iter_mut().filter(|j| j.is_running()) {
             if let Some(p) = job.cell.take() {
                 job.state = JobState::Running {
                     stage: p.stage.clone().unwrap_or(Stage::Custom(String::new())),
                     progress: p.progress.clone(),
                 };
+                if let Some(id) = bind(&mut job.request, p.instance.as_deref()) {
+                    // The instance did not exist before this job: nobody else holds its lock.
+                    self.locks.insert(id.clone());
+                    bound.push(id);
+                }
                 job.live = p;
                 changed = true;
             }
         }
-        changed
+        (changed, bound)
     }
 
     fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
@@ -485,8 +519,12 @@ impl JobManager {
                 cx.background_executor().timer(TICK).await;
                 let keep = this
                     .update(cx, |m, cx| {
-                        if m.pull() {
+                        let (changed, bound) = m.pull();
+                        if changed {
                             cx.notify();
+                        }
+                        for id in bound {
+                            cx.emit(JobEvent::InstanceBound(id));
                         }
                         m.jobs.iter().any(Job::is_running)
                     })
@@ -500,9 +538,56 @@ impl JobManager {
     }
 }
 
+impl gpui_kit::EventEmitter<JobEvent> for JobManager {}
+
+/// Job kinds that install, create or update an instance.
+pub fn is_install_kind(kind: JobKind) -> bool {
+    matches!(kind, JobKind::InstallInstance | JobKind::ImportPack | JobKind::UpdateContent)
+}
+
+/// Applies an instance bound by the job body to its request (only when it had none). Returns the
+/// newly bound id; the job then holds the instance lock like an exclusive job.
+fn bind(request: &mut JobRequest, bound: Option<&str>) -> Option<String> {
+    let id = bound.filter(|id| !id.is_empty())?;
+    if request.instance.is_some() {
+        return None;
+    }
+    request.instance = Some(id.to_owned());
+    request.exclusive = true;
+    Some(id.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binding_an_instance_takes_it_once() {
+        let mut r = JobRequest::new(JobKind::ImportPack, Message::new("x"));
+        assert_eq!(bind(&mut r, None), None);
+        assert_eq!(bind(&mut r, Some("")), None);
+        assert_eq!(bind(&mut r, Some("atm10")).as_deref(), Some("atm10"));
+        assert_eq!(r.instance.as_deref(), Some("atm10"));
+        assert!(r.exclusive, "a bound job holds the instance lock");
+        assert_eq!(bind(&mut r, Some("other")), None, "an instance is bound only once");
+        assert_eq!(r.instance.as_deref(), Some("atm10"));
+    }
+
+    #[test]
+    fn bind_instance_reaches_the_live_progress() {
+        let ctx = JobCtx::detached();
+        ctx.bind_instance("atm10");
+        assert_eq!(ctx.cell.take().and_then(|p| p.instance).as_deref(), Some("atm10"));
+    }
+
+    #[test]
+    fn install_kinds() {
+        assert!(is_install_kind(JobKind::ImportPack));
+        assert!(is_install_kind(JobKind::InstallInstance));
+        assert!(is_install_kind(JobKind::UpdateContent));
+        assert!(!is_install_kind(JobKind::Launch));
+        assert!(!is_install_kind(JobKind::Refresh));
+    }
 
     #[test]
     fn sink_computes_fraction_and_marks_dirty() {

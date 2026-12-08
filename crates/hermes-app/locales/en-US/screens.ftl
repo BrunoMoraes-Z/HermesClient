@@ -16,7 +16,7 @@ newinst-icon-change = Change
 newinst-group = Group
 newinst-group-none = No group
 newinst-group-create = + New group…
-newinst-group-new-placeholder = Group name, Enter to create
+newinst-group-new-placeholder = Group name (Enter creates, Esc cancels)
 newinst-sandbox = Sandbox profile
 newinst-sandbox-strict = Strict
 newinst-sandbox-balanced = Balanced (recommended)
@@ -277,9 +277,9 @@ settings-java-args-desc = Added after the preset, separated by spaces. Saved whe
 settings-java-args-placeholder = -XX:+UseStringDeduplication
 
 ## Settings — Default sandbox
-settings-sandbox-subtitle = Applied to new instances. Each instance can change its profile and permissions.
-settings-sandbox-profile = Isolation profile
-settings-sandbox-profile-desc = Defines the permissions below.
+settings-sandbox-subtitle = Protection applied to new instances. Each instance can change its profile and override single permissions.
+settings-sandbox-profile = Default profile for new instances and modpacks
+settings-sandbox-profile-desc = Used when you create an instance, import a file or install a modpack (Modrinth, CurseForge, Technic, FTB, MultiMC/Prism), unless you pick another profile there. Existing instances and duplicates keep their own profile.
 settings-sandbox-strict = Strict
 settings-sandbox-strict-desc = No network outside the server list, no links or clipboard, no server resource packs. Mods cannot load native libraries they extract while running (some voice chat or database mods need Balanced).
 settings-sandbox-balanced = Balanced
@@ -288,11 +288,11 @@ settings-sandbox-off = Off
 settings-sandbox-off-desc = The game runs with the same permissions as you. Not recommended.
 settings-sandbox-off-warning = With the sandbox off, a malicious mod can read your files and browser data.
 settings-sandbox-permissions = Permissions
-settings-sandbox-permissions-desc = Enforced by the operating system, not by the game.
+settings-sandbox-permissions-desc = What the default profile allows. Each instance can override single permissions in Settings → Sandbox, e.g. allow the microphone for voice chat.
 settings-sandbox-perm-network = Network
 settings-sandbox-perm-network-desc = Connections the game may open.
 settings-sandbox-perm-microphone = Microphone
-settings-sandbox-perm-microphone-desc = Only needed by voice chat mods.
+settings-sandbox-perm-microphone-desc = Needed by voice chat mods. Allow it per instance.
 settings-sandbox-perm-packs = Server resource packs
 settings-sandbox-perm-packs-desc = Downloaded by the game when joining servers.
 settings-sandbox-perm-clipboard = Clipboard
@@ -316,8 +316,6 @@ settings-downloads-parallel-desc = Total files downloaded at the same time.
 settings-downloads-per-host = Per server
 settings-downloads-per-host-desc = Simultaneous downloads from the same host.
 settings-downloads-folders = Folders
-settings-downloads-folders-desc = Instances, libraries, assets and Java live in the data folder.
-settings-downloads-custom-root = The data folder is set by HERMES_DATA_DIR.
 settings-downloads-data = Data folder
 settings-downloads-config = Configuration
 settings-downloads-cache-dir = Cache
@@ -375,8 +373,6 @@ settings-advanced-log-level-desc = Set with the RUST_LOG environment variable be
 settings-advanced-logs = Logs folder
 settings-advanced-logs-desc = { $path }
 settings-advanced-open-logs = Open logs folder
-settings-advanced-env = Environment variables
-settings-advanced-env-desc = Read at startup (also from a .env file next to the executable).
 
 ## Settings — About
 settings-about-version = Version { $version }
@@ -395,3 +391,18 @@ settings-about-name-notice = The "Hermes Client" name and logo are not covered b
 
 # CurseForge: files whose authors blocked third-party downloads
 discover-manual-open-page = Open download page
+
+# New instance: blocked files in the import preview, inline group creation; install state
+newinst-plan-manual-found = { $found } of { $count } found
+newinst-plan-manual-all-found = { $count ->
+    [one] The blocked file was found: it is copied into the instance when it is created.
+   *[other] All { $count } blocked files were found: they are copied into the instance when it is created.
+}
+newinst-manual-status-found = Found
+newinst-manual-status-missing = Waiting for download
+newinst-manual-download = Download
+newinst-manual-watching = Watching your Downloads folder
+newinst-group-create-tip = Create group
+library-installing-cancel = Installing: Play becomes available when it finishes. Click to cancel.
+instance-play-installing-tip = This instance is still installing. Play becomes available when it finishes.
+instance-cancel-install = Cancel installation

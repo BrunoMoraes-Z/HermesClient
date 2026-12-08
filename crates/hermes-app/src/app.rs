@@ -298,6 +298,7 @@ impl HermesApp {
         subs.push(cx.observe(&m.settings, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.toasts, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.missing, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&crate::services::data_location::DataLocationModel::get(cx), |_, _, cx| cx.notify()));
         // Lets models and toast actions navigate (e.g. "Show" missing files).
         let shell = cx.entity().downgrade();
         cx.set_global(crate::services::missing_files::ShellHandle(shell));
@@ -510,6 +511,7 @@ impl Render for HermesApp {
             Overlay::Tasks => Some(self.render_tasks(cx)),
             Overlay::OfflinePlay => Some(self.render_offline_dialog(window, cx)),
         };
+        let data_dialog = crate::ui::data_location::render_dialog(self, window, cx);
         div()
             .id("hermes-root")
             .key_context(SHELL_CONTEXT)
@@ -556,12 +558,14 @@ impl Render for HermesApp {
             .when_some(menu, |d, m| d.child(m))
             .when_some(modal, |d, m| d.child(m))
             .when_some(overlay, |d, o| d.child(o))
+            // Data location dialog (first-run migration, move progress): above everything else.
+            .when_some(data_dialog, |d, o| d.child(o))
     }
 }
 
 /// Development/screenshot helper: `HERMES_START_ROUTE` opens a route at startup
-/// (`library`, `discover`, `accounts`, `new-instance`, `settings/<page>`, `instance/<id>/<tab>`,
-/// `instance/<id>/settings/<general|java|sandbox>`, `instance/<id>/content/jarmods`).
+/// (`library`, `discover`, `accounts`, `new-instance[/import]`, `settings/<page>`, `instance/<id>/<tab>`,
+/// `instance/<id>/settings/<general|game|java|sandbox>`, `instance/<id>/content/jarmods`).
 fn start_route() -> (Route, crate::ui::instance_settings::SettingsSubPage) {
     use crate::ui::instance_settings::SettingsSubPage;
     let raw = std::env::var("HERMES_START_ROUTE").unwrap_or_default();
@@ -576,13 +580,15 @@ fn start_route() -> (Route, crate::ui::instance_settings::SettingsSubPage) {
     };
     let sub = |s: Option<&&str>| match s.copied() {
         Some("java") => SettingsSubPage::Java,
+        Some("game") => SettingsSubPage::Game,
         Some("sandbox") => SettingsSubPage::Sandbox,
         _ => SettingsSubPage::General,
     };
     match parts.as_slice() {
         ["discover"] => (Route::Discover, SettingsSubPage::General),
         ["accounts"] => (Route::Accounts, SettingsSubPage::General),
-        ["new-instance"] => (Route::NewInstance, SettingsSubPage::General),
+        // `new-instance/import`: the import preview (mock data) for screenshots.
+        ["new-instance", ..] => (Route::NewInstance, SettingsSubPage::General),
         ["settings", page] => {
             let p = SettingsPage::ALL
                 .into_iter()

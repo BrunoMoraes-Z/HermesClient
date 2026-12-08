@@ -9,6 +9,7 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue, ValueMapping};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
@@ -33,6 +34,8 @@ use crate::ui::widgets::{ButtonKind, button, icon, tag};
 pub enum SettingsSubPage {
     #[default]
     General,
+    /// Game version and mod loader ([`crate::ui::instance_loader`]).
+    Game,
     Java,
     Sandbox,
 }
@@ -95,6 +98,17 @@ impl SettingsState {
                 let parsed = split_args(&text);
                 s.jvm_errors.clear();
                 s.debounce_save(cx, move |c| c.java.extra_jvm_args = parsed);
+            }
+        }));
+        subs.push(cx.subscribe(&name, |s, input, ev: &InputEvent, cx| {
+            // Enter in the name field saves it (same as the Save button).
+            if let InputEvent::PressEnter { .. } = ev {
+                let name = input.read(cx).value().trim().to_string();
+                let id = s.instance_id.clone();
+                let read_only = AppModels::get(cx).instances.read(cx).get(&id).is_none_or(|i| i.read_only);
+                if !name.is_empty() && !read_only {
+                    AppModels::get(cx).instances.update(cx, |l, cx| l.rename(&id, name, cx));
+                }
             }
         }));
         subs.push(cx.subscribe(&notes, |s, input, ev: &InputEvent, cx| {
@@ -295,6 +309,7 @@ fn card_header(title: SharedString, desc: SharedString, right: Option<AnyElement
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w_0()
                 .gap(px(2.))
                 .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_size(px(12.)).text_color(c.muted).child(desc)),
@@ -362,11 +377,13 @@ impl HermesApp {
         };
         let nav = vec![
             nav_item(0, SettingsSubPage::General, IconName::SlidersHorizontal, t(cx, "inst-settings-general"), cx),
+            nav_item(3, SettingsSubPage::Game, IconName::Layers, t(cx, "inst-settings-game"), cx),
             nav_item(1, SettingsSubPage::Java, IconName::Coffee, t(cx, "inst-settings-java"), cx),
             nav_item(2, SettingsSubPage::Sandbox, IconName::Shield, t(cx, "inst-settings-sandbox"), cx),
         ];
         let body = match page {
             SettingsSubPage::General => self.render_settings_general(inst, &st, cx),
+            SettingsSubPage::Game => crate::ui::instance_loader::render(self, inst, cx),
             SettingsSubPage::Java => self.render_settings_java(inst, &st, cx),
             SettingsSubPage::Sandbox => self.render_settings_sandbox(inst, &st, cx),
         };
@@ -468,11 +485,30 @@ impl HermesApp {
                             .gap(px(8.))
                             .child(label(t(cx, "inst-settings-name")))
                             .child(
+                                // Enter saves (subscription in `SettingsState::new`), Esc restores the name.
                                 div()
                                     .flex()
+                                    .items_center()
                                     .gap(px(8.))
-                                    .child(div().flex_1().child(Input::new(&name_in).disabled(locked)))
+                                    .when(!locked, |d| {
+                                        let input = name_in.clone();
+                                        let saved = inst.name.clone();
+                                        d.on_key_down(move |ev: &gpui_kit::KeyDownEvent, w, cx| {
+                                            if ev.keystroke.key == "escape"
+                                                && input.read(cx).value().as_ref() != saved.as_str()
+                                            {
+                                                cx.stop_propagation();
+                                                input.update(cx, |i, cx| i.set_value(saved.clone(), w, cx));
+                                            }
+                                        })
+                                    })
                                     .child(
+                                        div()
+                                            .flex_1()
+                                            .child(Input::new(&name_in).with_size(Size::Medium).disabled(locked)),
+                                    )
+                                    .child(
+                                        // Same height and radius as the input (32 px, 8 px).
                                         button(
                                             "settings-rename",
                                             ButtonKind::Secondary,
@@ -481,6 +517,9 @@ impl HermesApp {
                                             false,
                                             cx,
                                         )
+                                        .h(px(32.))
+                                        .rounded(px(8.))
+                                        .when(locked, |b| b.opacity(0.5))
                                         .when(!locked, |b| {
                                             b.on_click(move |_, _, cx| {
                                                 let name = name_for_save.read(cx).value().trim().to_string();
@@ -1381,7 +1420,10 @@ impl HermesApp {
             .child(div().flex().gap(px(10.)).children(cards))
             .when_some(confirm, |d, x| d.child(x));
 
-        // Permissions.
+        // Permissions: effective value, where it comes from, an override menu and a reset.
+        // Overriding never depends on the profile (only on the instance being editable).
+        let overrides = sandbox.overrides.clone();
+        let profile_name = t(cx, profile_label_id(profile));
         let perm_label = |p: Permission, cx: &App| -> (SharedString, Hsla) {
             match p {
                 Permission::Allow => (t(cx, "perm-allow"), c.muted),
@@ -1389,68 +1431,127 @@ impl HermesApp {
                 Permission::Deny => (t(cx, "perm-deny"), c.success),
             }
         };
-        let net_label: (SharedString, Hsla) = match policy.network {
-            NetworkPolicy::AllowAll => (t(cx, "perm-net-all"), c.muted),
-            NetworkPolicy::ServerList => (t(cx, "perm-net-list"), c.accent),
-            NetworkPolicy::Blocked => (t(cx, "perm-net-blocked"), c.success),
+        let net_label = |n: &NetworkPolicy, cx: &App| -> (SharedString, Hsla) {
+            match n {
+                NetworkPolicy::AllowAll => (t(cx, "perm-net-all"), c.muted),
+                NetworkPolicy::ServerList => (t(cx, "perm-net-list"), c.accent),
+                NetworkPolicy::Blocked => (t(cx, "perm-net-blocked"), c.success),
+            }
         };
         let isolated = profile != SandboxProfile::Off;
+        let source = |overridden: bool| if overridden { PermSource::Override } else { PermSource::Profile };
+        let mut net_notes = Vec::new();
+        if cfg!(windows) && isolated && policy.network == NetworkPolicy::ServerList {
+            // `hermes_launch` runs it as Blocked (LaunchWarning::ServerListUnavailable).
+            net_notes.push((t(cx, "perm-network-list-windows-note"), c.warning));
+        }
+        let mut mic_notes = Vec::new();
+        if cfg!(windows) {
+            mic_notes.push((t(cx, "perm-microphone-windows-note"), c.subtle));
+        }
+        if profile == SandboxProfile::Strict && policy.microphone == Permission::Allow {
+            mic_notes.push((t(cx, "perm-microphone-strict-note"), c.warning));
+        }
         let rows: Vec<PermRow> = vec![
-            (
-                IconName::FolderLock,
-                "perm-files",
-                "perm-files-desc",
-                if isolated { (t(cx, "perm-isolated"), c.success) } else { (t(cx, "perm-allow"), c.danger) },
-                None,
-            ),
-            (IconName::Globe, "perm-network", "perm-network-desc", net_label, Some(PermKind::Network)),
-            (IconName::Gpu, "perm-gpu", "perm-gpu-desc", (t(cx, "perm-allow"), c.muted), None),
-            (
-                IconName::Mic,
-                "perm-microphone",
-                "perm-microphone-desc",
-                perm_label(policy.microphone, cx),
-                Some(PermKind::Microphone),
-            ),
-            (
-                IconName::Package,
-                "perm-server-packs",
-                "perm-server-packs-desc",
-                perm_label(policy.server_resource_packs, cx),
-                Some(PermKind::ServerPacks),
-            ),
-            (
-                IconName::Clipboard,
-                "perm-clipboard",
-                "perm-clipboard-desc",
-                perm_label(policy.clipboard, cx),
-                Some(PermKind::Clipboard),
-            ),
-            (
-                IconName::ExternalLink,
-                "perm-links",
-                "perm-links-desc",
-                perm_label(policy.open_links, cx),
-                Some(PermKind::Links),
-            ),
-            (
-                IconName::Cpu,
-                "perm-children",
-                "perm-children-desc",
-                if policy.allow_child_processes {
+            PermRow {
+                glyph: IconName::FolderLock,
+                title: "perm-files",
+                desc: "perm-files-desc",
+                value: if isolated { (t(cx, "perm-isolated"), c.success) } else { (t(cx, "perm-allow"), c.danger) },
+                kind: None,
+                source: PermSource::Profile,
+                notes: vec![],
+            },
+            PermRow {
+                glyph: IconName::Globe,
+                title: "perm-network",
+                desc: "perm-network-desc",
+                value: net_label(&policy.network, cx),
+                kind: Some(PermKind::Network),
+                source: source(overrides.network.is_some()),
+                notes: net_notes,
+            },
+            PermRow {
+                glyph: IconName::Gpu,
+                title: "perm-gpu",
+                desc: "perm-gpu-desc",
+                value: (t(cx, "perm-allow"), c.muted),
+                kind: None,
+                source: PermSource::Profile,
+                notes: vec![],
+            },
+            PermRow {
+                glyph: IconName::Mic,
+                title: "perm-microphone",
+                desc: "perm-microphone-desc",
+                // "Ask" cannot be honoured for a token capability: it grants nothing.
+                value: perm_label(
+                    if policy.microphone == Permission::Allow { Permission::Allow } else { Permission::Deny },
+                    cx,
+                ),
+                kind: Some(PermKind::Microphone),
+                source: source(overrides.microphone.is_some()),
+                notes: mic_notes,
+            },
+            PermRow {
+                glyph: IconName::Package,
+                title: "perm-server-packs",
+                desc: "perm-server-packs-desc",
+                value: perm_label(policy.server_resource_packs, cx),
+                kind: Some(PermKind::ServerPacks),
+                source: source(overrides.server_resource_packs.is_some()),
+                notes: vec![],
+            },
+            PermRow {
+                glyph: IconName::Clipboard,
+                title: "perm-clipboard",
+                desc: "perm-clipboard-desc",
+                value: perm_label(policy.clipboard, cx),
+                kind: Some(PermKind::Clipboard),
+                source: source(overrides.clipboard.is_some()),
+                notes: vec![],
+            },
+            PermRow {
+                glyph: IconName::ExternalLink,
+                title: "perm-links",
+                desc: "perm-links-desc",
+                value: perm_label(policy.open_links, cx),
+                kind: Some(PermKind::Links),
+                source: source(overrides.open_links.is_some()),
+                notes: vec![],
+            },
+            PermRow {
+                glyph: IconName::Cpu,
+                title: "perm-children",
+                desc: "perm-children-desc",
+                value: if policy.allow_child_processes {
                     (t(cx, "perm-allow"), c.danger)
                 } else {
                     (t(cx, "perm-deny"), c.success)
                 },
-                None,
-            ),
+                kind: None,
+                source: PermSource::Locked,
+                notes: vec![],
+            },
         ];
         let perm_rows: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
-            .map(|(i, (glyph, title, desc, (value, fg), kind))| {
-                let editable = kind.is_some() && !locked && profile != SandboxProfile::Off;
+            .map(|(i, row)| {
+                let PermRow { glyph, title, desc, value: (value, fg), kind, source, notes } = row;
+                let editable = kind.is_some() && !locked;
+                let overridden = source == PermSource::Override;
+                let (source_glyph, source_text, source_fg) = match source {
+                    PermSource::Profile => (
+                        IconName::Shield,
+                        ta(cx, "perm-source-profile", crate::args![("profile", profile_name.to_string())]),
+                        c.subtle,
+                    ),
+                    PermSource::Override => (IconName::SlidersHorizontal, t(cx, "perm-source-override"), c.accent),
+                    PermSource::Locked => (IconName::Lock, t(cx, "perm-source-locked"), c.subtle),
+                };
                 let iid = inst.id.clone();
+                let reset_id = inst.id.clone();
                 div()
                     .id(("perm-row", i))
                     .flex()
@@ -1462,12 +1563,13 @@ impl HermesApp {
                     .child(
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
                             .justify_center()
                             .size(px(32.))
                             .rounded(px(8.))
-                            .bg(c.surface2)
-                            .child(icon(glyph, 15., c.muted)),
+                            .bg(if overridden { c.accent_soft } else { c.surface2 })
+                            .child(icon(glyph, 15., if overridden { c.accent } else { c.muted })),
                     )
                     .child(
                         div()
@@ -1475,13 +1577,28 @@ impl HermesApp {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
+                            .gap(px(2.))
                             .child(div().font_weight(FontWeight::MEDIUM).child(t(cx, title)))
-                            .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(t(cx, desc))),
+                            .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, desc)))
+                            .children(notes.into_iter().map(|(text, color)| {
+                                div().text_size(px(12.)).text_color(color).child(text).into_any_element()
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(11.))
+                                    .text_color(source_fg)
+                                    .child(icon(source_glyph, 11., source_fg))
+                                    .child(source_text),
+                            ),
                     )
                     .child(
                         div()
                             .id(("perm-value", i))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap(px(4.))
                             .px(px(8.))
@@ -1490,18 +1607,20 @@ impl HermesApp {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(fg)
+                            .when(overridden, |d| d.bg(c.surface2))
                             .child(value)
                             .when(editable, |d| {
+                                let current = overrides.clone();
                                 d.child(icon(IconName::ChevronDown, 13., fg))
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(c.surface2))
+                                    .hover(move |s| s.bg(c.surface3))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                             if let Some(k) = kind {
-                                                let entries = perm_menu(&iid, k, cx);
+                                                let entries = perm_menu(&iid, k, profile, &current, cx);
                                                 this.open_menu(
-                                                    point(ev.position.x - px(180.), ev.position.y + px(14.)),
+                                                    point(ev.position.x - px(200.), ev.position.y + px(14.)),
                                                     entries,
                                                     cx,
                                                 );
@@ -1510,11 +1629,52 @@ impl HermesApp {
                                     )
                             }),
                     )
+                    .when(editable && overridden, |d| {
+                        d.child(
+                            crate::ui::widgets::icon_button(("perm-reset", i), IconName::RotateCcw, 26., false, cx)
+                                .tooltip({
+                                    let tip = t(cx, "perm-reset");
+                                    move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    if let Some(k) = kind {
+                                        edit(&reset_id, cx, move |c| set_override(&mut c.sandbox.overrides, k, None));
+                                    }
+                                }),
+                        )
+                    })
                     .into_any_element()
             })
             .collect();
-        let perms_card =
-            card(&c).child(card_header(t(cx, "perm-title"), t(cx, "perm-desc"), None, &c)).children(perm_rows);
+        let reset_all = (!locked && !overrides.is_empty()).then(|| {
+            let iid = inst.id.clone();
+            button(
+                "perm-reset-all",
+                ButtonKind::Secondary,
+                Some(IconName::RotateCcw),
+                t(cx, "perm-reset-all"),
+                true,
+                cx,
+            )
+            .on_click(move |_, _, cx| {
+                edit(&iid, cx, |c| c.sandbox.overrides = hermes_core::instance::PermissionOverrides::default())
+            })
+            .into_any_element()
+        });
+        let off_note = (!isolated).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .text_color(c.warning)
+                .child(icon(IconName::TriangleAlert, 13., c.warning))
+                .child(t(cx, "perm-off-note"))
+        });
+        let perms_card = card(&c)
+            .child(card_header(t(cx, "perm-title"), t(cx, "perm-desc"), reset_all, &c))
+            .when_some(off_note, |d, n| d.child(n))
+            .children(perm_rows);
 
         // Extra folders.
         let mounts: Vec<AnyElement> = sandbox
@@ -1676,8 +1836,28 @@ impl HermesApp {
     }
 }
 
-/// `(icon, title id, description id, (value, colour), editable kind)`.
-type PermRow = (IconName, &'static str, &'static str, (SharedString, Hsla), Option<PermKind>);
+/// One row of the Permissions card.
+struct PermRow {
+    glyph: IconName,
+    title: &'static str,
+    desc: &'static str,
+    /// Effective value and its colour.
+    value: (SharedString, Hsla),
+    /// `Some` when the permission can be overridden per instance.
+    kind: Option<PermKind>,
+    source: PermSource,
+    /// Extra explanations (text, colour) under the description.
+    notes: Vec<(SharedString, Hsla)>,
+}
+
+/// Where the effective value of a permission comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PermSource {
+    Profile,
+    Override,
+    /// Always the profile's value (child processes).
+    Locked,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PermKind {
@@ -1688,53 +1868,119 @@ enum PermKind {
     Links,
 }
 
-/// Menu with the values of one permission ("Profile default" clears the override).
-fn perm_menu(instance_id: &str, kind: PermKind, cx: &mut Context<HermesApp>) -> Vec<MenuEntry> {
-    let mut entries = Vec::new();
-    let id = instance_id.to_owned();
-    let reset_id = id.clone();
-    entries.push(MenuEntry::item(IconName::RotateCcw, t(cx, "perm-profile-default"), move |_, _, cx| {
-        edit(&reset_id, cx, move |c| {
-            let o = &mut c.sandbox.overrides;
-            match kind {
-                PermKind::Network => o.network = None,
-                PermKind::Microphone => o.microphone = None,
-                PermKind::ServerPacks => o.server_resource_packs = None,
-                PermKind::Clipboard => o.clipboard = None,
-                PermKind::Links => o.open_links = None,
+fn profile_label_id(p: SandboxProfile) -> &'static str {
+    match p {
+        SandboxProfile::Strict => "sandbox-profile-strict",
+        SandboxProfile::Balanced => "sandbox-profile-balanced",
+        SandboxProfile::Off => "sandbox-profile-off",
+    }
+}
+
+/// Value of an override, in the menu's terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PermChoice {
+    Network(NetworkPolicy),
+    Permission(Permission),
+}
+
+/// Values offered for `kind`. The microphone has no "Ask": the capability is fixed in the
+/// process token at launch and there is no broker to grant it later (`hermes_sandbox::capabilities_for`).
+fn perm_choices(kind: PermKind) -> Vec<(PermChoice, &'static str)> {
+    match kind {
+        PermKind::Network => vec![
+            (PermChoice::Network(NetworkPolicy::AllowAll), "perm-net-all"),
+            (PermChoice::Network(NetworkPolicy::ServerList), "perm-net-list"),
+            (PermChoice::Network(NetworkPolicy::Blocked), "perm-net-blocked"),
+        ],
+        PermKind::Microphone => vec![
+            (PermChoice::Permission(Permission::Allow), "perm-allow"),
+            (PermChoice::Permission(Permission::Deny), "perm-deny"),
+        ],
+        _ => vec![
+            (PermChoice::Permission(Permission::Allow), "perm-allow"),
+            (PermChoice::Permission(Permission::Ask), "perm-ask"),
+            (PermChoice::Permission(Permission::Deny), "perm-deny"),
+        ],
+    }
+}
+
+/// Current override of `kind` (`None` = profile default).
+fn get_override(o: &hermes_core::instance::PermissionOverrides, kind: PermKind) -> Option<PermChoice> {
+    match kind {
+        PermKind::Network => o.network.clone().map(PermChoice::Network),
+        PermKind::Microphone => o.microphone.map(PermChoice::Permission),
+        PermKind::ServerPacks => o.server_resource_packs.map(PermChoice::Permission),
+        PermKind::Clipboard => o.clipboard.map(PermChoice::Permission),
+        PermKind::Links => o.open_links.map(PermChoice::Permission),
+    }
+}
+
+/// Sets (or clears, with `None`) the override of `kind`.
+fn set_override(o: &mut hermes_core::instance::PermissionOverrides, kind: PermKind, v: Option<PermChoice>) {
+    let perm = |v: &Option<PermChoice>| match v {
+        Some(PermChoice::Permission(p)) => Some(*p),
+        _ => None,
+    };
+    match kind {
+        PermKind::Network => {
+            o.network = match v {
+                Some(PermChoice::Network(n)) => Some(n),
+                _ => None,
             }
-        })
+        }
+        PermKind::Microphone => o.microphone = perm(&v),
+        PermKind::ServerPacks => o.server_resource_packs = perm(&v),
+        PermKind::Clipboard => o.clipboard = perm(&v),
+        PermKind::Links => o.open_links = perm(&v),
+    }
+}
+
+/// Profile value of `kind`, as a menu choice.
+fn profile_choice(profile: SandboxProfile, kind: PermKind) -> PermChoice {
+    let p = SandboxPolicy::for_profile(profile);
+    match kind {
+        PermKind::Network => PermChoice::Network(p.network),
+        // Only Allow grants the capability.
+        PermKind::Microphone => {
+            PermChoice::Permission(if p.microphone == Permission::Allow { Permission::Allow } else { Permission::Deny })
+        }
+        PermKind::ServerPacks => PermChoice::Permission(p.server_resource_packs),
+        PermKind::Clipboard => PermChoice::Permission(p.clipboard),
+        PermKind::Links => PermChoice::Permission(p.open_links),
+    }
+}
+
+/// Override menu of one permission: a caption with the profile's value, "Use profile default"
+/// (clears the override) and the values; the current choice carries a check mark.
+fn perm_menu(
+    instance_id: &str,
+    kind: PermKind,
+    profile: SandboxProfile,
+    overrides: &hermes_core::instance::PermissionOverrides,
+    cx: &mut Context<HermesApp>,
+) -> Vec<MenuEntry> {
+    let current = get_override(overrides, kind);
+    let choices = perm_choices(kind);
+    let default = profile_choice(profile, kind);
+    let default_label = choices.iter().find(|(c, _)| *c == default).map(|(_, l)| t(cx, l)).unwrap_or_default();
+    let mark = |on: bool| if on { IconName::CircleCheck } else { IconName::Circle };
+    let profile_name = t(cx, profile_label_id(profile));
+    let mut entries = vec![MenuEntry::Header(ta(
+        cx,
+        "perm-profile-default",
+        crate::args![("profile", profile_name.to_string()), ("value", default_label.to_string())],
+    ))];
+    let reset_id = instance_id.to_owned();
+    entries.push(MenuEntry::item(mark(current.is_none()), t(cx, "perm-reset"), move |_, _, cx| {
+        edit(&reset_id, cx, move |c| set_override(&mut c.sandbox.overrides, kind, None))
     }));
     entries.push(MenuEntry::Separator);
-    if kind == PermKind::Network {
-        for (policy, label) in [
-            (NetworkPolicy::AllowAll, "perm-net-all"),
-            (NetworkPolicy::ServerList, "perm-net-list"),
-            (NetworkPolicy::Blocked, "perm-net-blocked"),
-        ] {
-            let id = id.clone();
-            entries.push(MenuEntry::item(IconName::Globe, t(cx, label), move |_, _, cx| {
-                let p = policy.clone();
-                edit(&id, cx, move |c| c.sandbox.overrides.network = Some(p))
-            }));
-        }
-        return entries;
-    }
-    for (perm, label) in
-        [(Permission::Allow, "perm-allow"), (Permission::Ask, "perm-ask"), (Permission::Deny, "perm-deny")]
-    {
-        let id = id.clone();
-        entries.push(MenuEntry::item(IconName::Check, t(cx, label), move |_, _, cx| {
-            edit(&id, cx, move |c| {
-                let o = &mut c.sandbox.overrides;
-                match kind {
-                    PermKind::Microphone => o.microphone = Some(perm),
-                    PermKind::ServerPacks => o.server_resource_packs = Some(perm),
-                    PermKind::Clipboard => o.clipboard = Some(perm),
-                    PermKind::Links => o.open_links = Some(perm),
-                    PermKind::Network => {}
-                }
-            })
+    for (choice, label) in choices {
+        let id = instance_id.to_owned();
+        let selected = current.as_ref() == Some(&choice);
+        entries.push(MenuEntry::item(mark(selected), t(cx, label), move |_, _, cx| {
+            let v = choice.clone();
+            edit(&id, cx, move |c| set_override(&mut c.sandbox.overrides, kind, Some(v)))
         }));
     }
     entries
@@ -1787,5 +2033,26 @@ mod tests {
         assert_eq!(arg_lines(text), vec![1, 1, 3]);
         assert_eq!(round_mb(1000.), 1024);
         assert_eq!(round_mb(100.), 512);
+    }
+
+    #[test]
+    fn permission_overrides_round_trip_and_microphone_has_no_ask() {
+        use hermes_core::instance::PermissionOverrides;
+        let mut o = PermissionOverrides::default();
+        set_override(&mut o, PermKind::Microphone, Some(PermChoice::Permission(Permission::Allow)));
+        set_override(&mut o, PermKind::Network, Some(PermChoice::Network(NetworkPolicy::Blocked)));
+        assert_eq!(o.microphone, Some(Permission::Allow));
+        assert_eq!(get_override(&o, PermKind::Network), Some(PermChoice::Network(NetworkPolicy::Blocked)));
+        assert_eq!(o.count(), 2);
+        set_override(&mut o, PermKind::Microphone, None);
+        set_override(&mut o, PermKind::Network, None);
+        assert!(o.is_empty());
+        let mic: Vec<_> = perm_choices(PermKind::Microphone).into_iter().map(|(c, _)| c).collect();
+        assert!(!mic.contains(&PermChoice::Permission(Permission::Ask)));
+        assert_eq!(perm_choices(PermKind::Clipboard).len(), 3);
+        // The menu's "profile default" for the microphone is Blocked in both isolated profiles.
+        for p in [SandboxProfile::Strict, SandboxProfile::Balanced] {
+            assert_eq!(profile_choice(p, PermKind::Microphone), PermChoice::Permission(Permission::Deny));
+        }
     }
 }

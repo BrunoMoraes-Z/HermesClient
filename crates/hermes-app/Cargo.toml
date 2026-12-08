@@ -24,6 +24,8 @@ hermes-meta.workspace = true
 hermes-net.workspace = true
 hermes-platforms.workspace = true
 hermes-launch.workspace = true
+# Moving the data folders: revoke ACL ledgers and stale virtual drives of the old root.
+hermes-sandbox.workspace = true
 hermes-update.workspace = true
 hermes-skin-render.workspace = true
 time = { workspace = true, features = ["local-offset"] }

@@ -21,6 +21,8 @@ use hermes_platforms::{ManualDownload, Platform, PlatformError};
 
 use crate::services::JobCtx;
 
+pub mod icon;
+
 /// Summary shown before importing.
 #[derive(Debug, Clone)]
 pub struct ImportPreview {
@@ -117,6 +119,46 @@ fn open(path: &PathBuf) -> Result<BufReader<File>, ImportError> {
     File::open(path).map(BufReader::new).map_err(|source| ImportError::Io { path: path.clone(), source })
 }
 
+/// Preview of a CurseForge pack with blocked files (mock mode screenshots).
+pub fn mock_preview() -> ImportPreview {
+    let files = [
+        ("Ars Nouveau", "ars_nouveau-1.21.1-5.3.6.jar", 1_253_101),
+        ("Mekanism Generators", "MekanismGenerators-1.21.1-10.7.14.80.jar", 1_102_778),
+        ("Applied Energistics 2 Wireless Terminals", "ae2wtlib-19.2.4.jar", 411_028),
+        ("Create: Enchantment Industry", "create_enchantment_industry-1.21.1-2.1.6.jar", 865_312),
+        ("Building Gadgets 2", "buildinggadgets2-1.3.8.jar", 309_741),
+        ("Sophisticated Backpacks", "sophisticatedbackpacks-1.21.1-3.23.14.1218.jar", 1_640_220),
+    ];
+    let manual = files
+        .iter()
+        .enumerate()
+        .map(|(i, (_, file, size))| ManualDownload {
+            platform: Platform::CurseForge,
+            page_url: format!("https://www.curseforge.com/minecraft/mc-mods/mock-{i}/download/{}", 5_000_000 + i),
+            file_name: (*file).to_owned(),
+            project_id: (100_000 + i).to_string(),
+            file_id: (5_000_000 + i).to_string(),
+            size: Some(*size),
+            hashes: hermes_platforms::FileHashes::default(),
+            dest_rel: Some(format!("mods/{file}")),
+        })
+        .collect();
+    ImportPreview {
+        name: "All the Mods 10".into(),
+        kind: ImportKind::CurseForge,
+        game_version: "1.21.1".into(),
+        loader: LoaderKind::NeoForge,
+        loader_version: Some("21.1.172".into()),
+        downloads: 452,
+        overrides: 3_118,
+        manual,
+        bytes: 1_472_000_000,
+        warnings: Vec::new(),
+        supported: true,
+        plan: None,
+    }
+}
+
 /// Reads the archive and builds the preview (CurseForge packs are resolved through the API).
 pub async fn preview(http: HttpClient, path: PathBuf) -> Result<ImportPreview, ImportError> {
     let p = path.clone();
@@ -177,41 +219,84 @@ pub async fn preview(http: HttpClient, path: PathBuf) -> Result<ImportPreview, I
     }
 }
 
-/// Creates the instance and applies the plan. Returns the new instance id.
-#[allow(clippy::too_many_arguments)]
-pub async fn install(
-    repo: Arc<InstanceRepo>,
-    http: HttpClient,
-    parallel: usize,
-    path: PathBuf,
-    preview: Arc<ImportPreview>,
-    name: String,
-    group: Option<GroupId>,
-    icon: Option<String>,
-    sandbox: SandboxProfile,
-    ctx: JobCtx,
-) -> Result<String, ImportError> {
+/// Everything the import job needs besides the services.
+#[derive(Debug, Clone)]
+pub struct ImportRequest {
+    pub path: PathBuf,
+    pub preview: Arc<ImportPreview>,
+    pub name: String,
+    pub group: Option<GroupId>,
+    /// Icon picked by the user; `None` = use the modpack's own icon when it can be found.
+    pub icon: Option<String>,
+    /// What the preview (or Discover) already knows about the pack; looked up again when `None`.
+    pub identity: Option<icon::PackIdentity>,
+    pub sandbox: SandboxProfile,
+    /// Manual downloads already located while the preview was open (index into `manual`, file).
+    pub found: Vec<(usize, PathBuf)>,
+}
+
+/// Services used by the import job.
+#[derive(Clone)]
+pub struct ImportDeps {
+    pub repo: Arc<InstanceRepo>,
+    pub icons: Arc<hermes_instance::icons::IconLibrary>,
+    pub http: HttpClient,
+    pub parallel: usize,
+}
+
+/// Icon and source of the new instance: the user's pick wins; otherwise the modpack's logo,
+/// saved to the "Modpacks" icon library.
+async fn pack_icon(
+    deps: &ImportDeps,
+    req: &ImportRequest,
+) -> (Option<String>, Option<hermes_core::instance::SourceSpec>) {
+    let identity = match &req.identity {
+        Some(i) => Some(i.clone()),
+        None => icon::identify(deps.http.clone(), req.path.clone(), req.preview.kind, req.preview.name.clone()).await,
+    };
+    let Some(identity) = identity else { return (req.icon.clone(), None) };
+    let key = match (&req.icon, &identity.icon) {
+        (Some(chosen), _) => Some(chosen.clone()),
+        (None, Some(i)) => icon::fetch(&deps.http, deps.icons.clone(), i).await,
+        (None, None) => None,
+    };
+    (key, identity.source)
+}
+
+/// Creates the instance and applies the plan. Returns the new instance id. The job is bound to the
+/// instance as soon as it exists, so the library shows it as installing.
+pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Result<String, ImportError> {
+    let ImportDeps { repo, http, parallel, .. } = deps.clone();
+    let preview = req.preview.clone();
+    let path = req.path.clone();
     if preview.kind == ImportKind::Prism {
         ctx.stage(Stage::Custom("overrides".into()));
-        let opts =
-            hermes_launch::legacy::mmc::MmcImportOptions { name: Some(name), group, icon, sandbox: Some(sandbox) };
+        let opts = hermes_launch::legacy::mmc::MmcImportOptions {
+            name: Some(req.name.clone()),
+            group: req.group.clone(),
+            icon: req.icon.clone(),
+            sandbox: Some(req.sandbox),
+        };
         let imported =
             tokio::task::spawn_blocking(move || hermes_launch::legacy::mmc::import_mmc_zip(&repo, &path, &opts))
                 .await
                 .map_err(|_| ImportError::Task)??;
+        ctx.bind_instance(imported.id.as_str());
         return Ok(imported.id.as_str().to_owned());
     }
     let plan = preview.plan.clone().ok_or(ImportError::Task)?;
     ctx.stage(Stage::ResolvingVersion);
+    let (icon, source) = pack_icon(&deps, &req).await;
     let spec = NewInstance {
-        name,
-        group,
+        name: req.name.clone(),
+        group: req.group.clone(),
         icon,
         game_version: plan.game_version.clone(),
         loader: plan.loader,
         loader_version: plan.loader_version.clone(),
-        source: None,
+        source,
     };
+    let sandbox = req.sandbox;
     let repo2 = repo.clone();
     let loaded = tokio::task::spawn_blocking(move || -> Result<_, ImportError> {
         let mut li = repo2.create(spec)?;
@@ -221,6 +306,7 @@ pub async fn install(
     })
     .await
     .map_err(|_| ImportError::Task)??;
+    ctx.bind_instance(loaded.id.as_str());
     let game_dir = loaded.game_dir();
 
     let specs: Vec<_> = plan
@@ -235,12 +321,10 @@ pub async fn install(
     ctx.stage(Stage::Custom("overrides".into()));
     let (plan2, game2, dir) = (plan.clone(), game_dir.clone(), loaded.dir.clone());
     // "Blocked mods": files the user downloaded by hand into Downloads (or next to the pack zip).
-    let mut manual_dirs = crate::ui::content_install::manual_search_dirs();
-    if let Some(parent) = path.parent().filter(|p| !manual_dirs.iter().any(|d| d == p)) {
-        manual_dirs.push(parent.to_path_buf());
-    }
+    let manual_dirs = manual_dirs_for(Some(&path));
+    let found = req.found.clone();
     tokio::task::spawn_blocking(move || -> Result<(), ImportError> {
-        let placed = place_manual_files(&plan2.manual, &manual_dirs, &game2);
+        let placed = place_manual_files(&plan2.manual, &found, &manual_dirs, &game2);
         if placed.len() < plan2.manual.len() {
             tracing::info!(
                 missing = plan2.manual.len() - placed.len(),
@@ -291,23 +375,87 @@ pub async fn install(
     Ok(loaded.id.as_str().to_owned())
 }
 
-/// Copies the manually downloaded files found in `dirs` (matched by hash) to their place in the
-/// game dir. Returns the indexes (into `manual`) of the files placed.
-pub fn place_manual_files(manual: &[ManualDownload], dirs: &[PathBuf], game_dir: &std::path::Path) -> Vec<usize> {
-    if manual.is_empty() {
-        return Vec::new();
+/// Copies the manually downloaded files to their place in the game dir: first the ones the preview
+/// already located (`found`, hash checked again), then any other match in `dirs`. Returns the
+/// indexes (into `manual`) of the files placed.
+pub fn place_manual_files(
+    manual: &[ManualDownload],
+    found: &[(usize, PathBuf)],
+    dirs: &[PathBuf],
+    game_dir: &std::path::Path,
+) -> Vec<usize> {
+    let place = |i: usize, file: &std::path::Path| match hermes_platforms::pack::place_manual_download(
+        game_dir, &manual[i], file,
+    ) {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("could not copy a manually downloaded file: {e}");
+            false
+        }
+    };
+    let mut placed: Vec<usize> = Vec::new();
+    for (i, file) in found {
+        let i = *i;
+        if i >= manual.len() || placed.contains(&i) {
+            continue;
+        }
+        // The file may have changed since the preview saw it.
+        let still_matches =
+            hermes_platforms::pack::match_manual_file(file, std::slice::from_ref(&manual[i])) == Some(0);
+        if still_matches && place(i, file) {
+            placed.push(i);
+        }
     }
-    hermes_platforms::pack::find_manual_downloads(dirs, manual)
-        .into_iter()
-        .filter(|f| match hermes_platforms::pack::place_manual_download(game_dir, &manual[f.index], &f.path) {
-            Ok(_) => true,
-            Err(e) => {
-                tracing::warn!("could not copy a manually downloaded file: {e}");
-                false
-            }
-        })
-        .map(|f| f.index)
-        .collect()
+    let rest: Vec<usize> = (0..manual.len()).filter(|i| !placed.contains(i)).collect();
+    if rest.is_empty() {
+        return placed;
+    }
+    let subset: Vec<ManualDownload> = rest.iter().map(|i| manual[*i].clone()).collect();
+    for f in hermes_platforms::pack::find_manual_downloads(dirs, &subset) {
+        if place(rest[f.index], &f.path) {
+            placed.push(rest[f.index]);
+        }
+    }
+    placed.sort_unstable();
+    placed
+}
+
+/// One pass of the import preview's check for manual downloads: files found before stay found while
+/// they exist; the others are looked for in `dirs` (a full scan without `watcher`, else the
+/// watcher's incremental poll, which only hashes new files once they stop changing). Returns
+/// `index into manual → file`.
+pub fn scan_manual(
+    manual: &[ManualDownload],
+    known: &std::collections::HashMap<usize, PathBuf>,
+    dirs: &[PathBuf],
+    watcher: Option<&mut crate::services::manual::DownloadsWatcher>,
+) -> std::collections::HashMap<usize, PathBuf> {
+    let mut found: std::collections::HashMap<usize, PathBuf> =
+        known.iter().filter(|(i, p)| **i < manual.len() && p.is_file()).map(|(i, p)| (*i, p.clone())).collect();
+    let open: Vec<usize> = (0..manual.len()).filter(|i| !found.contains_key(i)).collect();
+    if open.is_empty() {
+        return found;
+    }
+    let subset: Vec<ManualDownload> = open.iter().map(|i| manual[*i].clone()).collect();
+    let hits = match watcher {
+        Some(w) => w.poll(dirs, &subset),
+        None => hermes_platforms::pack::find_manual_downloads(dirs, &subset),
+    };
+    for h in hits {
+        found.insert(open[h.index], h.path);
+    }
+    found
+}
+
+/// Folders searched for manual downloads of a pack: Downloads, then the folder of the pack file.
+pub fn manual_dirs_for(pack: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let mut dirs = crate::ui::content_install::manual_search_dirs();
+    if let Some(parent) = pack.and_then(std::path::Path::parent).filter(|p| !p.as_os_str().is_empty())
+        && !dirs.iter().any(|d| d == parent)
+    {
+        dirs.push(parent.to_path_buf());
+    }
+    dirs
 }
 
 #[cfg(test)]
@@ -381,9 +529,73 @@ mod tests {
             dest_rel: Some("mods/blocked-mod-1.0.jar".into()),
         };
         let game = d.path().join("game");
-        assert_eq!(place_manual_files(std::slice::from_ref(&m), std::slice::from_ref(&downloads), &game), vec![0]);
+        assert_eq!(place_manual_files(std::slice::from_ref(&m), &[], std::slice::from_ref(&downloads), &game), vec![0]);
         assert_eq!(std::fs::read(game.join("mods/blocked-mod-1.0.jar")).unwrap(), b"blocked bytes");
-        assert!(place_manual_files(&[m], &[d.path().join("nowhere")], &d.path().join("game2")).is_empty());
+        assert!(
+            place_manual_files(std::slice::from_ref(&m), &[], &[d.path().join("nowhere")], &d.path().join("game2"))
+                .is_empty()
+        );
+
+        // Located by the preview (anywhere): used directly, but only while the hash still matches.
+        let elsewhere = d.path().join("elsewhere.jar");
+        std::fs::write(&elsewhere, b"blocked bytes").unwrap();
+        let found = vec![(0, elsewhere.clone()), (7, elsewhere.clone())];
+        assert_eq!(place_manual_files(std::slice::from_ref(&m), &found, &[], &d.path().join("game3")), vec![0]);
+        std::fs::write(&elsewhere, b"changed bytes").unwrap();
+        assert!(place_manual_files(&[m], &found, &[], &d.path().join("game4")).is_empty());
+    }
+
+    #[test]
+    fn preview_scan_tracks_found_and_missing_files() {
+        let d = tempfile::tempdir().unwrap();
+        let downloads = d.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let manual: Vec<ManualDownload> = ["a", "b"]
+            .iter()
+            .map(|n| {
+                let body = format!("bytes of {n}");
+                let h = hermes_platforms::FileHashes::compute(body.as_bytes());
+                ManualDownload {
+                    platform: Platform::CurseForge,
+                    page_url: format!("https://www.curseforge.com/minecraft/mc-mods/{n}/download/1"),
+                    file_name: format!("{n}.jar"),
+                    project_id: "1".into(),
+                    file_id: "1".into(),
+                    size: Some(body.len() as u64),
+                    hashes: hermes_platforms::FileHashes { sha1: h.sha1, murmur2: h.murmur2, ..Default::default() },
+                    dest_rel: Some(format!("mods/{n}.jar")),
+                }
+            })
+            .collect();
+        let dirs = vec![downloads.clone()];
+        // Already in Downloads when the preview opens: the first (full) scan finds it.
+        std::fs::write(downloads.join("a (1).jar"), b"bytes of a").unwrap();
+        let found = scan_manual(&manual, &Default::default(), &dirs, None);
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), vec![0]);
+
+        // Downloaded while the dialog is open: the watcher picks it up once the file is stable.
+        let mut w = crate::services::manual::DownloadsWatcher::new();
+        let found = scan_manual(&manual, &found, &dirs, Some(&mut w));
+        std::fs::write(downloads.join("b.jar"), b"bytes of b").unwrap();
+        let found = scan_manual(&manual, &found, &dirs, Some(&mut w));
+        assert!(!found.contains_key(&1), "first sighting: maybe still being written");
+        let found = scan_manual(&manual, &found, &dirs, Some(&mut w));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[&1], downloads.join("b.jar"));
+
+        // Deleted again: back to missing.
+        std::fs::remove_file(downloads.join("a (1).jar")).unwrap();
+        let found = scan_manual(&manual, &found, &dirs, Some(&mut w));
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn manual_dirs_include_the_pack_folder_once() {
+        let d = tempfile::tempdir().unwrap();
+        let pack = d.path().join("pack.zip");
+        let dirs = manual_dirs_for(Some(&pack));
+        assert_eq!(dirs.iter().filter(|p| p.as_path() == d.path()).count(), 1);
+        assert_eq!(manual_dirs_for(Some(std::path::Path::new("pack.zip"))), manual_dirs_for(None));
     }
 
     /// Real CurseForge pack install through this module (network + API key). Run explicitly:
@@ -428,21 +640,25 @@ mod tests {
         assert_eq!(p.kind, ImportKind::CurseForge);
         let repo = Arc::new(InstanceRepo::new(dirs.clone()));
         let name = format!("{} (live)", p.name);
-        let id = install(
-            repo.clone(),
-            http(),
-            6,
-            zip_path,
-            Arc::new(p.clone()),
+        let deps = ImportDeps {
+            repo: repo.clone(),
+            icons: Arc::new(hermes_instance::icons::IconLibrary::for_data(&dirs)),
+            http: http(),
+            parallel: 6,
+        };
+        let req = ImportRequest {
+            path: zip_path,
+            preview: Arc::new(p.clone()),
             name,
-            None,
-            None,
-            SandboxProfile::Balanced,
-            ctx,
-        )
-        .await
-        .unwrap();
+            group: None,
+            icon: None,
+            identity: None,
+            sandbox: SandboxProfile::Balanced,
+            found: Vec::new(),
+        };
+        let id = install(deps, req, ctx).await.unwrap();
         let li = repo.load(&hermes_core::InstanceId::parse(&id).unwrap()).unwrap();
+        println!("icon {:?}, source {:?}", li.config.instance.icon, li.config.source);
         let mods: Vec<_> = std::fs::read_dir(li.game_dir().join("mods")).unwrap().flatten().collect();
         let lock = ContentLock::load(&li.dir).unwrap();
         let cf_entries = lock.entries.iter().filter(|e| matches!(e.source, ContentSource::Curseforge { .. })).count();

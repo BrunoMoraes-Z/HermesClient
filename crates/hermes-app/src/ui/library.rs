@@ -8,7 +8,6 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
-use hermes_core::LoaderKind;
 
 use crate::app::{HermesApp, InstanceTab, Route, click};
 use crate::i18n::{I18n, t, ta};
@@ -18,6 +17,11 @@ use crate::services::launch::LaunchOptions;
 use crate::theme::colors;
 use crate::ui::menu::MenuEntry;
 use crate::ui::widgets::{ButtonKind, art, button, chip, icon, live_icon};
+
+pub mod arrange;
+
+use arrange::SectionKey;
+use hermes_store::{LibraryGroupBy, LibrarySort};
 
 /// Card height is fixed for the whole grid (design system §1.5).
 pub const CARD_HEIGHT: f32 = 126.;
@@ -58,10 +62,41 @@ pub fn effective_status(inst: &InstanceVm, cx: &App) -> InstanceStatus {
     if m.sessions.read(cx).is_running(&inst.id) {
         return InstanceStatus::Running;
     }
-    if let Some(job) = m.jobs.read(cx).active_for(&inst.id) {
+    let jobs = m.jobs.read(cx);
+    // Installs, creations and updates (bound to the instance once it exists), and launches.
+    let job = jobs
+        .installing_for(&inst.id)
+        .or_else(|| jobs.active_for(&inst.id).filter(|j| j.request.kind == hermes_core::jobs::JobKind::Launch));
+    if let Some(job) = job {
         return InstanceStatus::Installing { progress: job.fraction().unwrap_or(0.) };
     }
     inst.status.clone()
+}
+
+/// Changes the library preferences, saves `config.toml` and redraws.
+fn update_library_prefs(cx: &mut Context<HermesApp>, f: impl FnOnce(&mut hermes_store::LibraryConfig)) {
+    f(&mut cx.global_mut::<crate::settings::AppSettings>().config.library);
+    crate::settings::AppSettings::save(cx);
+    cx.notify();
+}
+
+fn group_by_id(g: LibraryGroupBy) -> &'static str {
+    match g {
+        LibraryGroupBy::Group => "library-group-groups",
+        LibraryGroupBy::Loader => "library-group-loader",
+        LibraryGroupBy::GameVersion => "library-group-version",
+        LibraryGroupBy::None => "library-group-none",
+    }
+}
+
+fn sort_id(s: LibrarySort) -> &'static str {
+    match s {
+        LibrarySort::Name => "library-sort-name",
+        LibrarySort::LastPlayed => "library-sort-last-played",
+        LibrarySort::PlayTime => "library-sort-play-time",
+        LibrarySort::Created => "library-sort-created",
+        LibrarySort::GameVersion => "library-sort-version",
+    }
 }
 
 /// Display name of a group (`""` = ungrouped).
@@ -123,87 +158,111 @@ impl HermesApp {
         );
         let cols = grid_columns(f32::from(window.viewport_size().width));
 
-        let loaders: [(Option<LoaderKind>, SharedString); 6] = [
-            (None, t(cx, "library-filter-all")),
-            (Some(LoaderKind::Fabric), "Fabric".into()),
-            (Some(LoaderKind::Forge), "Forge".into()),
-            (Some(LoaderKind::NeoForge), "NeoForge".into()),
-            (Some(LoaderKind::Quilt), "Quilt".into()),
-            (Some(LoaderKind::Vanilla), "Vanilla".into()),
-        ];
-        let chips = loaders
-            .into_iter()
+        // Chips only for the loaders present; a filter whose loader vanished falls back to All.
+        let chip_loaders = arrange::loader_chips(&instances);
+        let loader_filter = arrange::effective_filter(self.loader_filter, &chip_loaders);
+        let chips = chip_loaders
+            .iter()
             .enumerate()
-            .map(|(i, (loader, label))| {
-                chip(("loader-chip", i), label, self.loader_filter == loader, cx).on_click(click(
-                    cx,
-                    move |this, _, cx| {
-                        this.loader_filter = loader;
-                        cx.notify();
-                    },
-                ))
+            .map(|(i, loader)| {
+                let loader = *loader;
+                let label: SharedString = match loader {
+                    None => t(cx, "library-filter-all"),
+                    Some(l) => l.display_name().into(),
+                };
+                let active = loader_filter == loader || chip_loaders.len() == 1;
+                chip(("loader-chip", i), label, active, cx).on_click(click(cx, move |this, _, cx| {
+                    this.loader_filter = loader;
+                    cx.notify();
+                }))
             })
             .collect::<Vec<_>>();
 
+        let prefs = cx.global::<crate::settings::AppSettings>().config.library.clone();
         let q = self.library_filter.read(cx).value().to_lowercase();
-        let visible: Vec<InstanceVm> = instances
+        let mut visible: Vec<InstanceVm> = instances
             .iter()
-            .filter(|i| self.loader_filter.is_none_or(|l| i.loader == l))
+            .filter(|i| loader_filter.is_none_or(|l| i.loader == l))
             .filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q))
             .cloned()
             .collect();
-        let filtering = self.loader_filter.is_some() || !q.is_empty();
+        arrange::sort_instances(&mut visible, prefs.sort, prefs.descending);
+        let filtering = loader_filter.is_some() || !q.is_empty();
         let mut sections: Vec<AnyElement> = Vec::new();
         if loaded && instances.is_empty() {
             sections.push(self.render_empty_library(cx));
         }
-        for g in groups.iter() {
-            let members: Vec<&InstanceVm> = visible.iter().filter(|i| i.group == g.id).collect();
-            if members.is_empty() && (filtering || g.id.is_empty()) {
-                continue;
-            }
-            let collapsed = g.collapsed && !filtering;
-            let gid = g.id.clone();
-            let drop_gid = g.id.clone();
-            let header = div()
-                .id(SharedString::from(format!("group-{}", g.id)))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(28.))
-                .cursor_pointer()
-                .child(icon(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }, 15., c.muted))
-                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(group_name(g, cx)))
-                .child(
-                    div()
-                        .px(px(7.))
-                        .rounded(px(9.))
-                        .bg(c.surface2)
-                        .text_size(px(11.))
-                        .text_color(c.muted)
-                        .child(members.len().to_string()),
-                )
-                .child(div().flex_1().h(px(1.)).ml(px(6.)).bg(c.border))
-                .on_click(click(cx, move |_, _, cx| {
-                    let m = AppModels::get(cx);
-                    m.instances.update(cx, |l, cx| {
-                        let now = l.groups.iter().find(|g| g.id == gid).is_some_and(|g| g.collapsed);
-                        l.set_group_collapsed(&gid, !now, cx);
-                    });
-                }));
+        for (key, members) in arrange::sections(&visible, &groups, prefs.group_by, filtering) {
+            let (title, collapsed, gid): (Option<SharedString>, bool, Option<String>) = match &key {
+                SectionKey::Group(id) => {
+                    let g = groups.iter().find(|g| &g.id == id);
+                    let name = g.map(|g| group_name(g, cx)).unwrap_or_default();
+                    (Some(name), g.is_some_and(|g| g.collapsed) && !filtering, Some(id.clone()))
+                }
+                SectionKey::Loader(l) => (Some(l.display_name().into()), false, None),
+                SectionKey::GameVersion(v) => {
+                    (Some(ta(cx, "library-section-version", crate::args![("version", v.clone())])), false, None)
+                }
+                SectionKey::All => (None, false, None),
+            };
+            let section_id = match &key {
+                SectionKey::Group(id) => format!("group-{id}"),
+                SectionKey::Loader(l) => format!("loader-{l:?}"),
+                SectionKey::GameVersion(v) => format!("version-{v}"),
+                SectionKey::All => "all".to_owned(),
+            };
+            let header = title.map(|title| {
+                div()
+                    .id(SharedString::from(format!("section-{section_id}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .when(gid.is_some(), |d| {
+                        d.cursor_pointer().child(icon(
+                            if collapsed { IconName::ChevronRight } else { IconName::ChevronDown },
+                            15.,
+                            c.muted,
+                        ))
+                    })
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        div()
+                            .px(px(7.))
+                            .rounded(px(9.))
+                            .bg(c.surface2)
+                            .text_size(px(11.))
+                            .text_color(c.muted)
+                            .child(members.len().to_string()),
+                    )
+                    .child(div().flex_1().h(px(1.)).ml(px(6.)).bg(c.border))
+                    .when_some(gid.clone(), |d, gid| {
+                        d.on_click(click(cx, move |_, _, cx| {
+                            let m = AppModels::get(cx);
+                            m.instances.update(cx, |l, cx| {
+                                let now = l.groups.iter().find(|g| g.id == gid).is_some_and(|g| g.collapsed);
+                                l.set_group_collapsed(&gid, !now, cx);
+                            });
+                        }))
+                    })
+            });
             let mut section = div()
-                .id(SharedString::from(format!("group-section-{}", g.id)))
+                .id(SharedString::from(format!("section-body-{section_id}")))
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .rounded(px(10.))
-                .drag_over::<DraggedInstance>(move |s, _, _, _| s.bg(c.accent_soft))
-                .on_drop(move |d: &DraggedInstance, _, cx| {
-                    let target = (!drop_gid.is_empty()).then(|| drop_gid.clone());
-                    let id = d.id.clone();
-                    AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&id, target, cx));
+                // Cards move between user groups only when grouped by group.
+                .when_some(gid.clone(), |d, drop_gid| {
+                    d.drag_over::<DraggedInstance>(move |s, _, _, _| s.bg(c.accent_soft)).on_drop(
+                        move |d: &DraggedInstance, _, cx| {
+                            let target = (!drop_gid.is_empty()).then(|| drop_gid.clone());
+                            let id = d.id.clone();
+                            AppModels::get(cx).instances.update(cx, |l, cx| l.set_group(&id, target, cx));
+                        },
+                    )
                 })
-                .child(header);
+                .children(header);
             if !collapsed {
                 // Explicit flex rows instead of CSS grid: grid auto-rows grew some cards past
                 // CARD_HEIGHT. Every cell is a fixed-height, equal-width slot, and missing cells
@@ -267,8 +326,9 @@ impl HermesApp {
                     cx.notify();
                 }))
         };
-        let select_like = |label: SharedString, value: SharedString| {
+        let select_like = |id: &'static str, label: SharedString, value: SharedString, cx: &mut Context<Self>| {
             div()
+                .id(id)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -278,10 +338,42 @@ impl HermesApp {
                 .bg(c.surface)
                 .border_1()
                 .border_color(c.border)
+                .cursor_pointer()
+                .hover(move |s| s.border_color(c.border_strong))
                 .child(div().text_color(c.muted).child(label))
                 .child(div().font_weight(FontWeight::MEDIUM).child(value))
                 .child(icon(IconName::ChevronDown, 14., c.muted))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        let entries = if id == "library-group" { this.group_by_menu(cx) } else { this.sort_menu(cx) };
+                        this.open_menu(gpui_kit::point(ev.position.x - px(120.), ev.position.y + px(18.)), entries, cx);
+                    }),
+                )
         };
+        let direction_tip = t(cx, if prefs.descending { "library-sort-descending" } else { "library-sort-ascending" });
+        let direction = div()
+            .id("library-sort-direction")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(34.))
+            .rounded(px(8.))
+            .bg(c.surface)
+            .border_1()
+            .border_color(c.border)
+            .cursor_pointer()
+            .hover(move |s| s.border_color(c.border_strong))
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(direction_tip.clone()).build(w, cx))
+            .child(icon(
+                if prefs.descending { IconName::ArrowDownWideNarrow } else { IconName::ArrowUpNarrowWide },
+                15.,
+                c.muted,
+            ))
+            .on_click(click(cx, |_, _, cx| {
+                update_library_prefs(cx, |l| l.descending = !l.descending);
+            }));
 
         div()
             .flex()
@@ -339,15 +431,21 @@ impl HermesApp {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(260.)).child(Input::new(&self.library_filter).prefix(icon(
+                    .child(div().w(px(260.)).flex_shrink_0().child(Input::new(&self.library_filter).prefix(icon(
                         IconName::ListFilter,
                         15.,
                         c.muted,
                     ))))
                     .child(div().flex().gap(px(6.)).ml(px(4.)).children(chips))
                     .child(div().flex_1())
-                    .child(select_like(t(cx, "library-group-by"), t(cx, "library-group-category")))
-                    .child(select_like(t(cx, "library-sort-by"), t(cx, "library-sort-last-played")))
+                    .child(select_like(
+                        "library-group",
+                        t(cx, "library-group-by"),
+                        t(cx, group_by_id(prefs.group_by)),
+                        cx,
+                    ))
+                    .child(select_like("library-sort", t(cx, "library-sort-by"), t(cx, sort_id(prefs.sort)), cx))
+                    .child(direction)
                     .child(
                         div()
                             .flex()
@@ -363,6 +461,49 @@ impl HermesApp {
             )
             .children(sections)
             .into_any_element()
+    }
+
+    /// "Group by" menu (check mark on the current mode).
+    fn group_by_menu(&self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let current = cx.global::<crate::settings::AppSettings>().config.library.group_by;
+        [LibraryGroupBy::Group, LibraryGroupBy::Loader, LibraryGroupBy::GameVersion, LibraryGroupBy::None]
+            .into_iter()
+            .map(|g| MenuEntry::Item {
+                icon: (g == current).then_some(IconName::Check),
+                label: t(cx, group_by_id(g)),
+                danger: false,
+                disabled: false,
+                action: std::rc::Rc::new(move |_, _, cx| update_library_prefs(cx, |l| l.group_by = g)),
+            })
+            .collect()
+    }
+
+    /// "Sort" menu. Picking a sort also picks its natural direction (A→Z, newest/most first).
+    fn sort_menu(&self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let current = cx.global::<crate::settings::AppSettings>().config.library.sort;
+        [
+            LibrarySort::Name,
+            LibrarySort::LastPlayed,
+            LibrarySort::PlayTime,
+            LibrarySort::Created,
+            LibrarySort::GameVersion,
+        ]
+        .into_iter()
+        .map(|s| MenuEntry::Item {
+            icon: (s == current).then_some(IconName::Check),
+            label: t(cx, sort_id(s)),
+            danger: false,
+            disabled: false,
+            action: std::rc::Rc::new(move |_, _, cx| {
+                update_library_prefs(cx, |l| {
+                    if l.sort != s {
+                        l.sort = s;
+                        l.descending = s.default_descending();
+                    }
+                })
+            }),
+        })
+        .collect()
     }
 
     /// Empty library: create, import, explore modpacks (design system §5).
@@ -534,9 +675,14 @@ impl HermesApp {
                     AppModels::get(cx).sessions.update(cx, |s, cx| s.stop(&id, cx));
                 }))
                 .into_any_element(),
+            // Play is replaced by cancel until the install finishes; the tooltip says why.
             InstanceStatus::Installing { .. } => base
                 .bg(c.surface3)
                 .hover(move |s| s.bg(c.border_strong))
+                .tooltip({
+                    let tip = t(cx, "library-installing-cancel");
+                    move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                })
                 .child(icon(IconName::X, 15., c.muted))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.stop_propagation();

@@ -7,15 +7,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    px,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, px,
 };
 use hermes_core::jobs::JobKind;
 use hermes_core::{GroupId, LoaderKind, Locale, Localize as _, Message, SandboxProfile};
@@ -24,6 +25,7 @@ use hermes_meta::{CachePolicy, LoaderVersion, ManifestVersion, VersionType};
 use hermes_platforms::Platform;
 
 use crate::i18n::{I18n, t, ta};
+use crate::services::manual::{DownloadsWatcher, POLL_INTERVAL};
 use crate::services::{AppModels, JobRequest, Services, user_error, user_error_from};
 use crate::theme::colors;
 use crate::ui::icon_picker_view::{IconPickerView, icon_art};
@@ -31,7 +33,8 @@ use crate::ui::kit::{
     Tone, activatable, banner, check_box, dropdown_menu, dropdown_trigger, field_label, float, format_bytes, radio_dot,
     segmented,
 };
-use crate::ui::pack_import::{self, ImportPreview};
+use crate::ui::pack_import::icon::PackIdentity;
+use crate::ui::pack_import::{self, ImportDeps, ImportPreview, ImportRequest};
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button};
 
 /// Where the new instance comes from.
@@ -108,6 +111,12 @@ struct VersionRow {
     date: String,
 }
 
+/// Height of a default (medium) text input, for buttons placed next to one.
+const INPUT_HEIGHT: f32 = 32.;
+
+/// Icon of a new instance until the user (or the imported modpack) picks another.
+const DEFAULT_ICON: &str = "builtin/grass";
+
 const LOADERS: [LoaderKind; 5] =
     [LoaderKind::Vanilla, LoaderKind::Fabric, LoaderKind::Quilt, LoaderKind::Forge, LoaderKind::NeoForge];
 
@@ -135,6 +144,18 @@ pub struct NewInstanceView {
     java_major: HashMap<String, Load<u32>>,
     import: Load<Arc<ImportPreview>>,
     import_path: Option<PathBuf>,
+    /// The user picked an icon (otherwise imports use the modpack's own icon).
+    icon_edited: bool,
+    /// Platform identity of the imported file (icon, source): from Discover or looked up.
+    identity: Load<Option<PackIdentity>>,
+    /// The modpack icon saved to the icon library (`packs/<platform>-<id>`).
+    pack_icon_key: Option<String>,
+    /// Blocked files of the preview located in Downloads (index into `manual` → file).
+    manual_found: HashMap<usize, PathBuf>,
+    /// Watches Downloads while the preview lists blocked files (dropped with the dialog).
+    manual_watch: Option<Task<()>>,
+    identify_task: Option<Task<()>>,
+    icon_task: Option<Task<()>>,
     error: Option<SharedString>,
     icon_picker: Option<Entity<IconPickerView>>,
     placeholders: Option<Locale>,
@@ -176,7 +197,7 @@ impl NewInstanceView {
             name_edited: false,
             version_search,
             new_group,
-            icon: Some("builtin/grass".into()),
+            icon: Some(DEFAULT_ICON.into()),
             groups: Vec::new(),
             group: None,
             creating_group: false,
@@ -191,6 +212,13 @@ impl NewInstanceView {
             java_major: HashMap::new(),
             import: Load::Idle,
             import_path: None,
+            icon_edited: false,
+            identity: Load::Idle,
+            pack_icon_key: None,
+            manual_found: HashMap::new(),
+            manual_watch: None,
+            identify_task: None,
+            icon_task: None,
             error: None,
             icon_picker: None,
             placeholders: None,
@@ -198,13 +226,23 @@ impl NewInstanceView {
         };
         this.load_groups(cx);
         this.load_manifest(cx);
+        if Self::mock(cx) && std::env::var("HERMES_START_ROUTE").is_ok_and(|r| r == "new-instance/import") {
+            // Screenshot of the import preview: 6 blocked files, 4 already in Downloads.
+            this.source = Source::Import;
+            this.import = Load::Ready(Arc::new(pack_import::mock_preview()));
+            this.manual_found = [0, 1, 3, 4].into_iter().map(|i| (i, PathBuf::from(format!("mock-{i}.jar")))).collect();
+        }
         this
     }
 
-    /// Opens directly on the "Import file" source with a file (drag and drop on the window).
-    pub fn import_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// Opens directly on the "Import file" source with a file (drag and drop on the window, or a
+    /// modpack downloaded from Discover, whose platform identity is already known).
+    pub fn import_file(&mut self, path: PathBuf, identity: Option<PackIdentity>, cx: &mut Context<Self>) {
         self.source = Source::Import;
         self.start_import(path, cx);
+        if let Some(i) = identity {
+            self.identity = Load::Ready(Some(i));
+        }
     }
 
     fn mock(cx: &App) -> bool {
@@ -381,6 +419,13 @@ impl NewInstanceView {
         }
     }
 
+    fn cancel_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_group.update(cx, |s, cx| s.set_value("", window, cx));
+        self.creating_group = false;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     fn commit_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.new_group.read(cx).value().trim().to_string();
         if name.is_empty() {
@@ -438,6 +483,17 @@ impl NewInstanceView {
         self.import = Load::Loading;
         self.import_path = Some(path.clone());
         self.error = None;
+        self.identity = Load::Idle;
+        self.identify_task = None;
+        self.icon_task = None;
+        self.manual_found.clear();
+        self.manual_watch = None;
+        if let Some(key) = self.pack_icon_key.take()
+            && !self.icon_edited
+            && self.icon.as_deref() == Some(key.as_str())
+        {
+            self.icon = Some(DEFAULT_ICON.into());
+        }
         let http = Services::get(cx).http.clone();
         let task = crate::rt::spawn(cx, async move { pack_import::preview(http, path).await });
         cx.spawn(async move |this, cx| {
@@ -448,11 +504,105 @@ impl NewInstanceView {
                     Ok(Err(e)) => Load::Failed(cx.global::<I18n>().message(&e.message()).into()),
                     Err(e) => Load::Failed(e.to_string().into()),
                 };
+                this.after_preview(cx);
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Preview ready: watch Downloads for its blocked files and find the modpack's icon.
+    fn after_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = self.import.ready().cloned() else { return };
+        if Self::mock(cx) {
+            return;
+        }
+        if !preview.manual.is_empty() {
+            self.start_manual_watch(preview.clone(), cx);
+        }
+        if preview.kind == pack_import::ImportKind::Prism {
+            return;
+        }
+        match self.identity.clone() {
+            Load::Ready(identity) => self.fetch_pack_icon(identity, cx),
+            _ => {
+                let Some(path) = self.import_path.clone() else { return };
+                self.identity = Load::Loading;
+                let http = Services::get(cx).http.clone();
+                let (kind, name) = (preview.kind, preview.name.clone());
+                let task =
+                    crate::rt::spawn(cx, async move { pack_import::icon::identify(http, path, kind, name).await });
+                self.identify_task = Some(cx.spawn(async move |this, cx| {
+                    let identity = task.await.ok().flatten();
+                    let _ = this.update(cx, |this, cx| {
+                        this.identity = Load::Ready(identity.clone());
+                        this.fetch_pack_icon(identity, cx);
+                        cx.notify();
+                    });
+                }));
+            }
+        }
+    }
+
+    /// Saves the modpack's logo to the "Modpacks" icon library and shows it (unless the user
+    /// already picked an icon).
+    fn fetch_pack_icon(&mut self, identity: Option<PackIdentity>, cx: &mut Context<Self>) {
+        let Some(icon) = identity.and_then(|i| i.icon) else { return };
+        let services = Services::get(cx);
+        let (http, icons) = (services.http.clone(), services.icons.clone());
+        let task = crate::rt::spawn(cx, async move { pack_import::icon::fetch(&http, icons, &icon).await });
+        self.icon_task = Some(cx.spawn(async move |this, cx| {
+            let key = task.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if let Some(key) = key {
+                    if !this.icon_edited {
+                        this.icon = Some(key.clone());
+                    }
+                    this.pack_icon_key = Some(key);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Looks for the preview's blocked files in Downloads (and next to the pack file) while the
+    /// dialog is open: a full scan first, then the Downloads watcher's incremental polls.
+    fn start_manual_watch(&mut self, preview: Arc<ImportPreview>, cx: &mut Context<Self>) {
+        let dirs = pack_import::manual_dirs_for(self.import_path.as_deref());
+        if dirs.is_empty() {
+            return;
+        }
+        let watcher = Arc::new(Mutex::new(DownloadsWatcher::new()));
+        self.manual_watch = Some(cx.spawn(async move |this, cx| {
+            let mut full = true;
+            loop {
+                let pass = this.update(cx, |this, cx| {
+                    let (manual, known, dirs, watcher) =
+                        (preview.clone(), this.manual_found.clone(), dirs.clone(), watcher.clone());
+                    crate::rt::spawn_blocking(cx, move || {
+                        if full {
+                            return pack_import::scan_manual(&manual.manual, &known, &dirs, None);
+                        }
+                        let mut w = watcher.lock().unwrap_or_else(|p| p.into_inner());
+                        pack_import::scan_manual(&manual.manual, &known, &dirs, Some(&mut w))
+                    })
+                });
+                let Ok(pass) = pass else { break };
+                let Ok(found) = pass.await else { break };
+                let alive = this.update(cx, |this, cx| {
+                    if this.manual_found != found {
+                        this.manual_found = found;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                full = false;
+                cx.background_executor().timer(POLL_INTERVAL).await;
+            }
+        }));
     }
 
     fn can_create(&self) -> bool {
@@ -505,11 +655,11 @@ impl NewInstanceView {
                 AppModels::get(cx).jobs.update(cx, |jobs, cx| {
                     jobs.submit(
                         JobRequest::new(JobKind::InstallInstance, title),
-                        move |_ctx| {
+                        move |ctx| {
                             let repo = repo.clone();
                             let spec = spec.clone();
                             async move {
-                                tokio::task::spawn_blocking(move || {
+                                let id = tokio::task::spawn_blocking(move || {
                                     let mut li = repo.create(spec)?;
                                     li.config.sandbox.profile = sandbox;
                                     repo.save(&li.config)?;
@@ -517,7 +667,9 @@ impl NewInstanceView {
                                 })
                                 .await
                                 .map_err(crate::services::errors::internal_error)?
-                                .map_err(|e| user_error(&e))
+                                .map_err(|e| user_error(&e))?;
+                                ctx.bind_instance(&id);
+                                Ok(id)
                             }
                         },
                         on_done,
@@ -529,27 +681,28 @@ impl NewInstanceView {
                 let (Some(path), Some(preview)) = (self.import_path.clone(), self.import.ready().cloned()) else {
                     return;
                 };
-                let group = self.group.clone();
-                let icon = self.icon.clone();
+                let deps = ImportDeps { repo, icons: services.icons.clone(), http, parallel };
+                let req = ImportRequest {
+                    path,
+                    preview,
+                    name,
+                    group: self.group.clone(),
+                    // The user's pick, else the modpack icon (found now or by the job).
+                    icon: if self.icon_edited { self.icon.clone() } else { self.pack_icon_key.clone() },
+                    identity: match &self.identity {
+                        Load::Ready(i) => Some(i.clone().unwrap_or(PackIdentity { icon: None, source: None })),
+                        _ => None,
+                    },
+                    sandbox,
+                    found: self.manual_found.iter().map(|(i, p)| (*i, p.clone())).collect(),
+                };
                 AppModels::get(cx).jobs.update(cx, |jobs, cx| {
                     jobs.submit(
                         JobRequest::new(JobKind::ImportPack, title),
                         move |ctx| {
-                            let (repo, http, path, preview, name, group, icon) = (
-                                repo.clone(),
-                                http.clone(),
-                                path.clone(),
-                                preview.clone(),
-                                name.clone(),
-                                group.clone(),
-                                icon.clone(),
-                            );
+                            let (deps, req) = (deps.clone(), req.clone());
                             async move {
-                                pack_import::install(
-                                    repo, http, parallel, path, preview, name, group, icon, sandbox, ctx,
-                                )
-                                .await
-                                .map_err(|e| {
+                                pack_import::install(deps, req, ctx).await.map_err(|e| {
                                     user_error_from(Message::new("newinst-import-failed"), e.message(), e.to_string())
                                 })
                             }
@@ -576,6 +729,7 @@ impl NewInstanceView {
                 Rc::new(move |key, _, cx| {
                     let _ = me.update(cx, |this, cx| {
                         this.icon = key;
+                        this.icon_edited = true;
                         this.icon_picker = None;
                         cx.notify();
                     });
@@ -677,11 +831,31 @@ impl NewInstanceView {
             .child(field_label(t(cx, "newinst-group"), &c))
             .map(|d| {
                 if self.creating_group {
+                    // Enter creates, Esc cancels (before the modal's own Esc closes the dialog).
                     d.child(
-                        div().flex().gap(px(6.)).child(div().flex_1().child(Input::new(&self.new_group))).child(
-                            icon_button("newinst-group-ok", IconName::Check, 34., true, cx)
-                                .on_click(cx.listener(|this, _, w, cx| this.commit_new_group(w, cx))),
-                        ),
+                        div()
+                            .id("newinst-group-new")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, w, cx| {
+                                if ev.keystroke.key == "escape" {
+                                    cx.stop_propagation();
+                                    this.cancel_new_group(w, cx);
+                                }
+                            }))
+                            .child(div().flex_1().child(Input::new(&self.new_group).with_size(Size::Medium)))
+                            .child(
+                                // Same height and radius as the input (32 px, 8 px).
+                                icon_button("newinst-group-ok", IconName::Check, INPUT_HEIGHT, true, cx)
+                                    .tooltip({
+                                        let tip = t(cx, "newinst-group-create-tip");
+                                        move |w, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                        }
+                                    })
+                                    .on_click(cx.listener(|this, _, w, cx| this.commit_new_group(w, cx))),
+                            ),
                     )
                 } else {
                     d.child(dropdown_trigger(
@@ -1061,13 +1235,26 @@ impl NewInstanceView {
 
     fn render_import(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
+        // Once a pack is loaded the drop zone shrinks to one row, so the plan (and its list of
+        // blocked files) fits without scrolling.
+        let compact = matches!(self.import, Load::Ready(_));
+        let choose = activatable(
+            button(
+                "newinst-import-choose",
+                if compact { ButtonKind::Secondary } else { ButtonKind::Primary },
+                Some(IconName::FolderOpen),
+                t(cx, "newinst-import-choose"),
+                compact,
+                cx,
+            )
+            .when(!compact, |b| b.border_1().border_color(gpui_kit::transparent_black())),
+            cx,
+            |this, _, cx| this.choose_import_file(cx),
+        );
         let picker = div()
             .id("newinst-import-drop")
             .flex()
-            .flex_col()
             .items_center()
-            .gap(px(8.))
-            .p(px(20.))
             .rounded(px(12.))
             .border_1()
             .border_dashed()
@@ -1079,23 +1266,32 @@ impl NewInstanceView {
                     this.start_import(p.clone(), cx);
                 }
             }))
-            .child(icon(IconName::FileArchive, 26., c.accent))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "newinst-import-drop")))
-            .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "newinst-import-formats")))
-            .child(activatable(
-                button(
-                    "newinst-import-choose",
-                    ButtonKind::Primary,
-                    Some(IconName::FolderOpen),
-                    t(cx, "newinst-import-choose"),
-                    false,
-                    cx,
-                )
-                .border_1()
-                .border_color(gpui_kit::transparent_black()),
-                cx,
-                |this, _, cx| this.choose_import_file(cx),
-            ));
+            .map(|d| {
+                if compact {
+                    d.gap(px(10.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .child(icon(IconName::FileArchive, 18., c.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(c.muted)
+                                .child(t(cx, "newinst-import-drop")),
+                        )
+                        .child(choose)
+                } else {
+                    d.flex_col()
+                        .gap(px(8.))
+                        .p(px(20.))
+                        .child(icon(IconName::FileArchive, 26., c.accent))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "newinst-import-drop")))
+                        .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "newinst-import-formats")))
+                        .child(choose)
+                }
+            });
         let body: AnyElement = match &self.import {
             Load::Idle => div().into_any_element(),
             Load::Loading => div().text_color(c.muted).child(t(cx, "newinst-import-reading")).into_any_element(),
@@ -1163,29 +1359,117 @@ impl NewInstanceView {
                     .child(stat(t(cx, "newinst-plan-manual"), p.manual.len().to_string()))
                     .child(stat(t(cx, "newinst-plan-size"), format_bytes(p.bytes, cx))),
             )
-            .when(!p.manual.is_empty(), |d| {
-                d.child(banner(
-                    Tone::Warning,
-                    ta(cx, "newinst-plan-manual-note", crate::args![("count", p.manual.len() as i64)]),
-                    None,
-                    &c,
-                ))
-                .children(p.manual.iter().take(6).enumerate().map(|(i, m)| {
-                    let url = m.page_url.clone();
-                    div()
-                        .id(("newinst-manual", i))
-                        .flex()
-                        .gap(px(8.))
-                        .text_size(px(12.))
-                        .text_color(c.accent)
-                        .cursor_pointer()
-                        .hover(|s| s.underline())
-                        .child(icon(IconName::ExternalLink, 13., c.accent))
-                        .child(m.file_name.clone())
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                }))
-            })
+            .when(!p.manual.is_empty(), |d| d.child(self.render_manual(p, cx)))
             .children(warnings.into_iter().map(|w| banner(Tone::Info, w, None, &c)))
+            .into_any_element()
+    }
+
+    /// Blocked files of the pack: a counter, then one row per file with its live state (found in
+    /// Downloads or still missing, with its download page). The list scrolls on its own.
+    fn render_manual(&self, p: &ImportPreview, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let total = p.manual.len();
+        let found = (0..total).filter(|i| self.manual_found.contains_key(i)).count();
+        let all_found = found == total;
+        let note: SharedString = if all_found {
+            ta(cx, "newinst-plan-manual-all-found", crate::args![("count", total as i64)])
+        } else {
+            ta(cx, "newinst-plan-manual-note", crate::args![("count", total as i64)])
+        };
+        let counter = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .text_color(c.muted)
+            .child(
+                div().font_weight(FontWeight::SEMIBOLD).text_color(if all_found { c.success } else { c.text }).child(
+                    ta(cx, "newinst-plan-manual-found", crate::args![("found", found as i64), ("count", total as i64)]),
+                ),
+            )
+            .child(div().flex_1())
+            .when(self.manual_watch.is_some() && !all_found, |d| {
+                d.child(crate::ui::widgets::spinner(12., c.muted)).child(t(cx, "newinst-manual-watching"))
+            });
+        let rows: Vec<AnyElement> = p
+            .manual
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let is_found = self.manual_found.contains_key(&i);
+                let url = m.page_url.clone();
+                let file_name: SharedString = m.file_name.clone().into();
+                let tip = file_name.clone();
+                div()
+                    .id(("newinst-manual", i))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(40.))
+                    .px(px(12.))
+                    .when(i > 0, |d| d.border_t_1().border_color(c.border))
+                    .child(if is_found {
+                        icon(IconName::CircleCheck, 15., c.success)
+                    } else {
+                        icon(IconName::Clock, 15., c.warning)
+                    })
+                    .child(
+                        div()
+                            .id(("newinst-manual-name", i))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
+                            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                            .child(file_name),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(if is_found { c.success } else { c.muted })
+                            .child(if is_found {
+                                t(cx, "newinst-manual-status-found")
+                            } else {
+                                t(cx, "newinst-manual-status-missing")
+                            }),
+                    )
+                    .when(!is_found && url.starts_with("https://"), |d| {
+                        d.child(
+                            button(
+                                ("newinst-manual-open", i),
+                                ButtonKind::Ghost,
+                                Some(IconName::ExternalLink),
+                                t(cx, "newinst-manual-download"),
+                                true,
+                                cx,
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(banner(if all_found { Tone::Success } else { Tone::Warning }, note, None, &c))
+            .child(counter)
+            .child(
+                div()
+                    .id("newinst-manual-list")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(200.))
+                    .overflow_y_scroll()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(c.border)
+                    .bg(c.bg)
+                    .children(rows),
+            )
             .into_any_element()
     }
 
@@ -1262,7 +1546,7 @@ fn sandbox_label_id(p: SandboxProfile) -> &'static str {
     }
 }
 
-fn loader_version_label(v: &str, list: &[LoaderVersion], cx: &App) -> SharedString {
+pub(crate) fn loader_version_label(v: &str, list: &[LoaderVersion], cx: &App) -> SharedString {
     let lv = list.iter().find(|l| l.version == v);
     let tag = match lv {
         Some(l) if l.recommended => Some(t(cx, "newinst-loader-recommended")),
@@ -1311,7 +1595,7 @@ fn mock_versions() -> Vec<VersionRow> {
     .collect()
 }
 
-fn mock_loader_versions(game: &str, loader: LoaderKind) -> Vec<LoaderVersion> {
+pub(crate) fn mock_loader_versions(game: &str, loader: LoaderKind) -> Vec<LoaderVersion> {
     let lv = |v: &str, rec: bool| LoaderVersion {
         version: v.into(),
         maven_version: v.into(),

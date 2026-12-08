@@ -59,6 +59,14 @@ pub fn run() -> anyhow::Result<()> {
         if mock && let Ok(tag) = std::env::var("HERMES_LANGUAGE") {
             settings.config.language = Some(hermes_core::Locale::negotiate(&tag));
         }
+        // Mock mode only: `HERMES_MOCK_LIBRARY={"group_by":"loader"}` (JSON of `[library]`) sets the
+        // library view preferences (screenshots).
+        if mock
+            && let Ok(src) = std::env::var("HERMES_MOCK_LIBRARY")
+            && let Ok(lib) = serde_json::from_str::<hermes_store::LibraryConfig>(&src)
+        {
+            settings.config.library = lib;
+        }
         let locale = settings.language().resolve();
         cx.set_global(settings);
         cx.set_global(I18n::new(locale));
@@ -66,6 +74,7 @@ pub fn run() -> anyhow::Result<()> {
         settings::apply_theme(cx);
         app::bind_keys(cx);
         services::AppModels::init(cx);
+        services::data_location::init(cx);
         services::updates::init(cx);
 
         cx.on_window_closed(|cx, _| {
