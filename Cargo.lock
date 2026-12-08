@@ -3480,6 +3480,7 @@ dependencies = [
  "hermes-meta",
  "hermes-net",
  "hermes-platforms",
+ "hermes-skin-render",
  "hermes-store",
  "hermes-theme",
  "hermes-update",
@@ -3501,6 +3502,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unic-langid",
+ "uuid",
  "windows-sys 0.61.2",
  "winresource",
  "zip",
@@ -3704,6 +3706,10 @@ dependencies = [
  "tracing",
  "windows 0.62.2",
 ]
+
+[[package]]
+name = "hermes-skin-render"
+version = "0.1.0"
 
 [[package]]
 name = "hermes-store"

@@ -1,0 +1,10 @@
+[package]
+name = "hermes-skin-render"
+description = "Software renderer of the Minecraft player model (skins and capes), no GPU and no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]

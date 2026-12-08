@@ -23,6 +23,7 @@ hermes-launch = { path = "crates/hermes-launch" }
 hermes-sandbox = { path = "crates/hermes-sandbox" }
 hermes-theme = { path = "crates/hermes-theme" }
 hermes-update = { path = "crates/hermes-update" }
+hermes-skin-render = { path = "crates/hermes-skin-render" }
 
 # common third-party (agents: prefer these versions; add new ones in your crate's Cargo.toml)
 serde = { version = "1", features = ["derive"] }
@@ -49,6 +50,10 @@ async-trait = "0.1"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The skin preview rasterizes every frame; keep it fast in debug builds too.
+[profile.dev.package.hermes-skin-render]
+opt-level = 3
 
 [profile.release]
 lto = "thin"
