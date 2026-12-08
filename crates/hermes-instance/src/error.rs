@@ -37,6 +37,10 @@ pub enum InstanceError {
     InvalidConfig { path: PathBuf, message: String },
     #[error("group not found: {0}")]
     GroupNotFound(String),
+    #[error("a group named \"{0}\" already exists")]
+    DuplicateGroupName(String),
+    #[error("the group name has more than {max} characters")]
+    GroupNameTooLong { max: usize },
     #[error("conflict: both \"{0}\" and its .disabled variant exist")]
     EnableConflict(PathBuf),
     #[error("invalid zip at {path}: {message}")]
@@ -73,6 +77,10 @@ impl Localize for InstanceError {
             }
             Self::InvalidConfig { .. } => Message::new("instance-error-invalid-config"),
             Self::GroupNotFound(g) => Message::new("instance-error-group-not-found").arg("group", g.as_str()),
+            Self::DuplicateGroupName(n) => Message::new("instance-error-duplicate-group-name").arg("name", n.as_str()),
+            Self::GroupNameTooLong { max } => {
+                Message::new("instance-error-group-name-too-long").arg("max", u32::try_from(*max).unwrap_or(u32::MAX))
+            }
             Self::EnableConflict(p) => Message::new("instance-error-enable-conflict")
                 .arg("file", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             Self::OptionsWithoutVersion => Message::new("instance-error-options-without-version"),

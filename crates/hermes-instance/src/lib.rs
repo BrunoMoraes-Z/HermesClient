@@ -26,7 +26,10 @@ pub use icons::{IconLibrary, IconSource};
 pub use lock::{InstanceLock, is_running};
 pub use options::{OptionsFile, PendingOptions};
 pub use playtime::PlaytimeTracker;
-pub use repo::{DuplicateOptions, Group, Groups, InstanceRepo, ListedInstance, LoadedInstance, NewInstance};
+pub use repo::{
+    DuplicateOptions, GROUP_NAME_MAX, Group, Groups, InstanceRepo, ListedInstance, LoadedInstance, NewInstance,
+    validate_group_name,
+};
 pub use servers::{ServerEntry, ServerList, TexturePolicy};
 pub use worlds::{BackupInfo, DataPack, GameMode, WorldInfo};
 

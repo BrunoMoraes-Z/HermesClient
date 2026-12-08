@@ -361,10 +361,14 @@ impl InstanceRepo {
         Ok(())
     }
 
-    /// Creates a group (at the end) and returns the generated id.
+    /// Creates a group (at the end) and returns the generated id. Names are unique
+    /// (case-insensitive) and at most [`GROUP_NAME_MAX`] characters.
     pub fn create_group(&self, name: &str) -> Result<GroupId> {
-        let name = validate_name(name)?;
+        let name = validate_group_name(name)?;
         let mut g = self.groups()?;
+        if g.name_taken(&name, None) {
+            return Err(InstanceError::DuplicateGroupName(name));
+        }
         let base = InstanceId::from_name(&name, "g").as_str().trim_end_matches("-g").to_owned();
         let mut id = base.clone();
         let mut n = 2;
@@ -378,10 +382,19 @@ impl InstanceRepo {
         Ok(GroupId(id))
     }
 
+    /// Renames a group (display name only; the id and the instances' references are stable).
     pub fn rename_group(&self, id: &GroupId, name: &str) -> Result<()> {
-        let name = validate_name(name)?;
+        let name = validate_group_name(name)?;
         let mut g = self.groups()?;
-        g.get_mut(id).ok_or_else(|| InstanceError::GroupNotFound(id.0.clone()))?.name = name;
+        if g.get(id).is_none() {
+            return Err(InstanceError::GroupNotFound(id.0.clone()));
+        }
+        if g.name_taken(&name, Some(id)) {
+            return Err(InstanceError::DuplicateGroupName(name));
+        }
+        if let Some(x) = g.get_mut(id) {
+            x.name = name;
+        }
         self.save_groups(&g)
     }
 
@@ -408,28 +421,56 @@ impl InstanceRepo {
         self.save_groups(&g)
     }
 
-    /// Deletes the group; its instances become ungrouped. Read-only instances keep the reference
-    /// (shown as ungrouped by the UI, since the id no longer exists).
-    pub fn delete_group(&self, id: &GroupId) -> Result<()> {
+    /// Deletes the group; its instances become ungrouped (they are never deleted). Returns how many
+    /// instances were ungrouped.
+    ///
+    /// All or nothing: every member's `instance.toml` is rewritten first and `groups.toml` last; if
+    /// any write fails, the configs already rewritten are restored and the group is kept.
+    /// Read-only instances (newer schema) keep the reference and show up as ungrouped, since the id
+    /// no longer exists.
+    pub fn delete_group(&self, id: &GroupId) -> Result<usize> {
+        self.delete_group_with(id, |repo, groups| repo.save_groups(groups))
+    }
+
+    fn delete_group_with(&self, id: &GroupId, save_groups: impl FnOnce(&Self, &Groups) -> Result<()>) -> Result<usize> {
         let mut g = self.groups()?;
         let before = g.groups.len();
         g.groups.retain(|x| &x.id != id);
         if g.groups.len() == before {
             return Err(InstanceError::GroupNotFound(id.0.clone()));
         }
-        self.save_groups(&g)?;
-        for item in self.list()? {
-            if let ListedInstance::Ok(mut inst) = item
-                && inst.config.instance.group.as_ref() == Some(id)
-                && !inst.read_only
-            {
-                inst.config.instance.group = None;
-                if let Err(e) = self.save(&inst.config) {
-                    tracing::warn!(instance = %inst.id, error = %e, "could not ungroup the instance");
+        let members: Vec<InstanceConfig> = self
+            .list()?
+            .into_iter()
+            .filter_map(|item| match item {
+                ListedInstance::Ok(inst) if inst.config.instance.group.as_ref() == Some(id) && !inst.read_only => {
+                    Some(inst.config)
+                }
+                _ => None,
+            })
+            .collect();
+        let mut written: Vec<&InstanceConfig> = Vec::with_capacity(members.len());
+        let rollback = |written: &[&InstanceConfig]| {
+            for original in written {
+                if let Err(e) = self.save(original) {
+                    tracing::warn!(instance = %original.instance.id, error = %e, "could not restore the group");
                 }
             }
+        };
+        for original in &members {
+            let mut cfg = original.clone();
+            cfg.instance.group = None;
+            if let Err(e) = self.save(&cfg) {
+                rollback(&written);
+                return Err(e);
+            }
+            written.push(original);
         }
-        Ok(())
+        if let Err(e) = save_groups(self, &g) {
+            rollback(&written);
+            return Err(e);
+        }
+        Ok(members.len())
     }
 }
 
@@ -478,6 +519,18 @@ pub fn validate_name(raw: &str) -> Result<String> {
         return Err(InstanceError::InvalidName(NameProblem::ControlChars));
     }
     Ok(name.to_owned())
+}
+
+/// Longest group name (characters). Shorter than instance names: it is a section header.
+pub const GROUP_NAME_MAX: usize = 64;
+
+/// Validates a group name: like [`validate_name`], at most [`GROUP_NAME_MAX`] characters.
+pub fn validate_group_name(raw: &str) -> Result<String> {
+    let name = validate_name(raw)?;
+    if name.chars().count() > GROUP_NAME_MAX {
+        return Err(InstanceError::GroupNameTooLong { max: GROUP_NAME_MAX });
+    }
+    Ok(name)
 }
 
 fn schema_of(text: &str) -> Option<u32> {
@@ -565,6 +618,12 @@ impl Groups {
     }
     pub fn get_mut(&mut self, id: &GroupId) -> Option<&mut Group> {
         self.groups.iter_mut().find(|g| &g.id == id)
+    }
+    /// `true` if another group (not `except`) already has this name, ignoring case and spaces
+    /// around it.
+    pub fn name_taken(&self, name: &str, except: Option<&GroupId>) -> bool {
+        let wanted = name.trim().to_lowercase();
+        self.groups.iter().any(|g| Some(&g.id) != except && g.name.trim().to_lowercase() == wanted)
     }
     fn normalize(&mut self) {
         self.groups.sort_by_key(|g| g.order);
@@ -677,8 +736,11 @@ mod tests {
         let l = r.create_group("Old Versions").unwrap();
         assert_eq!(m.0, "modpacks");
         assert_eq!(l.0, "old-versions");
-        let dup = r.create_group("Modpacks").unwrap();
+        // Names are unique (case-insensitive); ids stay unique when names slug the same.
+        assert!(matches!(r.create_group("modpacks "), Err(InstanceError::DuplicateGroupName(_))));
+        let dup = r.create_group("Modpacks!").unwrap();
         assert_eq!(dup.0, "modpacks-2");
+        r.delete_group(&dup).unwrap();
         r.reorder_groups(std::slice::from_ref(&l)).unwrap();
         let g = r.groups().unwrap();
         assert_eq!(g.groups[0].id, l);
@@ -688,10 +750,71 @@ mod tests {
         let mut spec = NewInstance::vanilla("Grouped", "1.21.1");
         spec.group = Some(m.clone());
         let inst = r.create(spec).unwrap();
-        r.delete_group(&m).unwrap();
+        assert_eq!(r.delete_group(&m).unwrap(), 1);
         assert_eq!(r.load(&inst.id).unwrap().config.instance.group, None);
         assert!(r.groups().unwrap().get(&m).is_none());
         let text = std::fs::read_to_string(r.dirs().root.join(GROUPS_FILE)).unwrap();
         assert!(text.contains("[[group]]"));
+    }
+
+    #[test]
+    fn rename_group_validates_names() {
+        let (_d, r) = repo();
+        let a = r.create_group("Tech").unwrap();
+        r.create_group("Adventure").unwrap();
+        r.rename_group(&a, "  Technology  ").unwrap();
+        assert_eq!(r.groups().unwrap().get(&a).unwrap().name, "Technology");
+        // Same name with another case is fine for the group itself, not for another group.
+        r.rename_group(&a, "TECHNOLOGY").unwrap();
+        assert!(matches!(r.rename_group(&a, "adventure"), Err(InstanceError::DuplicateGroupName(_))));
+        assert!(matches!(r.rename_group(&a, "   "), Err(InstanceError::InvalidName(NameProblem::Empty))));
+        let long = "x".repeat(GROUP_NAME_MAX + 1);
+        assert!(matches!(r.rename_group(&a, &long), Err(InstanceError::GroupNameTooLong { .. })));
+        r.rename_group(&a, &"y".repeat(GROUP_NAME_MAX)).unwrap();
+        let ghost = GroupId("ghost".into());
+        assert!(matches!(r.rename_group(&ghost, "Ghost"), Err(InstanceError::GroupNotFound(_))));
+        assert!(matches!(r.create_group(&long), Err(InstanceError::GroupNameTooLong { .. })));
+    }
+
+    #[test]
+    fn delete_group_ungroups_every_member_and_keeps_the_instances() {
+        let (_d, r) = repo();
+        let g = r.create_group("Packs").unwrap();
+        let other = r.create_group("Other").unwrap();
+        let mut ids = Vec::new();
+        for name in ["One", "Two", "Three"] {
+            let mut spec = NewInstance::vanilla(name, "1.21.1");
+            spec.group = Some(g.clone());
+            ids.push(r.create(spec).unwrap().id);
+        }
+        let mut spec = NewInstance::vanilla("Elsewhere", "1.21.1");
+        spec.group = Some(other.clone());
+        let elsewhere = r.create(spec).unwrap().id;
+        assert_eq!(r.delete_group(&g).unwrap(), 3);
+        for id in &ids {
+            assert_eq!(r.load(id).unwrap().config.instance.group, None, "{id}");
+        }
+        assert_eq!(r.load(&elsewhere).unwrap().config.instance.group, Some(other));
+        assert_eq!(r.list().unwrap().len(), 4, "no instance is deleted");
+        assert!(r.groups().unwrap().get(&g).is_none());
+        assert!(matches!(r.delete_group(&g), Err(InstanceError::GroupNotFound(_))));
+    }
+
+    #[test]
+    fn delete_group_rolls_back_when_a_write_fails() {
+        let (_d, r) = repo();
+        let g = r.create_group("Packs").unwrap();
+        let mut ids = Vec::new();
+        for name in ["One", "Two"] {
+            let mut spec = NewInstance::vanilla(name, "1.21.1");
+            spec.group = Some(g.clone());
+            ids.push(r.create(spec).unwrap().id);
+        }
+        let result = r.delete_group_with(&g, |_, _| Err(InstanceError::Timeout));
+        assert!(matches!(result, Err(InstanceError::Timeout)));
+        for id in &ids {
+            assert_eq!(r.load(id).unwrap().config.instance.group.as_ref(), Some(&g), "{id} restored");
+        }
+        assert!(r.groups().unwrap().get(&g).is_some(), "the group is kept");
     }
 }
