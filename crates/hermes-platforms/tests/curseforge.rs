@@ -181,3 +181,73 @@ async fn fingerprint_lookup() {
     assert_eq!(v.id, "4712345");
     assert!(c.version_by_hash(&FileHashes::default()).await.is_err());
 }
+
+#[tokio::test]
+async fn data_pack_class_is_looked_up() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/categories"))
+        .and(query_param("gameId", "432"))
+        .and(query_param("classesOnly", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": [
+            { "id": 6, "name": "Mods", "slug": "mc-mods", "isClass": true },
+            { "id": 9999, "name": "Data Packs", "slug": "data-packs", "isClass": true },
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/mods/search"))
+        .and(query_param("classId", "9999"))
+        .and(query_param("gameVersion", "1.21.1"))
+        .respond_with(json("search.json"))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let c = client(&server);
+    assert_eq!(c.class_id(ProjectType::Mod).await, 6, "other types keep their built-in ids");
+    let q = SearchQuery {
+        project_type: ProjectType::DataPack,
+        game_version: Some("1.21.1".into()),
+        loader: Some(LoaderKind::Fabric),
+        ..SearchQuery::default()
+    };
+    c.search(&q).await.unwrap();
+    // Second search: the class id comes from the cache (the categories mock expects one call).
+    c.search(&q).await.unwrap();
+    let p = CurseForgeClient::search_params_with_class(&q, 9999);
+    assert!(!p.iter().any(|(k, _)| *k == "modLoaderType"), "data packs are not filtered by loader");
+}
+
+#[tokio::test]
+async fn data_pack_class_falls_back_when_the_lookup_fails() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/categories"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    assert_eq!(client(&server).class_id(ProjectType::DataPack).await, 6945);
+}
+
+#[tokio::test]
+async fn file_changelog_is_returned_or_none() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/mods/925200/files/6000001/changelog"))
+        .and(header("x-api-key", "test-key"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(r#"{"data":"<p>Updated <b>Create</b></p>"}"#, "application/json"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/mods/925200/files/6000002/changelog"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(r#"{"data":"  "}"#, "application/json"))
+        .mount(&server)
+        .await;
+    let c = client(&server);
+    assert_eq!(c.file_changelog(925_200, 6_000_001).await.unwrap().as_deref(), Some("<p>Updated <b>Create</b></p>"));
+    assert_eq!(c.file_changelog(925_200, 6_000_002).await.unwrap(), None);
+    assert_eq!(c.file_changelog(925_200, 404).await.unwrap(), None, "unknown file: no changelog");
+}

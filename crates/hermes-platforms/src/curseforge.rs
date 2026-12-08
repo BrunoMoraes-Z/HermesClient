@@ -162,14 +162,16 @@ impl CurseForgeClient {
         Ok(self.http.post_json(url, body, &[("x-api-key", key.expose()), ("accept", "application/json")]).await?)
     }
 
-    /// Search parameters (`GET /v1/mods/search`).
+    /// Search parameters (`GET /v1/mods/search`) with the built-in `classId` of the type.
     pub fn search_params(q: &SearchQuery) -> Vec<(&'static str, String)> {
+        Self::search_params_with_class(q, q.project_type.curseforge_class_id())
+    }
+
+    /// Search parameters with an explicit `classId` (see [`CurseForgeClient::class_id`]).
+    pub fn search_params_with_class(q: &SearchQuery, class_id: u32) -> Vec<(&'static str, String)> {
         let page_size = q.limit.clamp(1, MAX_PAGE_SIZE);
         let index = q.offset.min(MAX_RESULT_WINDOW.saturating_sub(page_size));
-        let mut p = vec![
-            ("gameId", MINECRAFT_GAME_ID.to_string()),
-            ("classId", q.project_type.curseforge_class_id().to_string()),
-        ];
+        let mut p = vec![("gameId", MINECRAFT_GAME_ID.to_string()), ("classId", class_id.to_string())];
         if !q.text.is_empty() {
             p.push(("searchFilter", q.text.clone()));
         }
@@ -195,7 +197,8 @@ impl CurseForgeClient {
     }
 
     pub async fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
-        let url = self.url(&["v1", "mods", "search"], &Self::search_params(q))?;
+        let class_id = self.class_id(q.project_type).await;
+        let url = self.url(&["v1", "mods", "search"], &Self::search_params_with_class(q, class_id))?;
         let resp: wire::Paged<wire::Mod> = self.get(&url).await?;
         let (offset, limit, total) = resp.pagination.map(|p| (p.index, p.page_size, p.total_count)).unwrap_or_default();
         Ok(SearchResults { hits: resp.data.into_iter().map(wire::Mod::into_hit).collect(), offset, limit, total })
@@ -290,6 +293,57 @@ impl CurseForgeClient {
         }
     }
 
+    /// The classes of Minecraft (`GET /v1/categories?gameId=432&classesOnly=true`).
+    pub async fn classes(&self) -> Result<Vec<CfCategory>> {
+        let q = [("gameId", MINECRAFT_GAME_ID.to_string()), ("classesOnly", "true".to_owned())];
+        let url = self.url(&["v1", "categories"], &q)?;
+        let resp: wire::Data<Vec<wire::Category>> = self.get(&url).await?;
+        Ok(resp.data.into_iter().map(wire::Category::into_model).collect())
+    }
+
+    /// `classId` of a project type. Data packs are looked up by slug/name in [`Self::classes`]
+    /// (cached per base URL for the process) because the class is newer than the others; the
+    /// built-in id is the fallback when the lookup fails. Other types use the built-in ids.
+    pub async fn class_id(&self, t: ProjectType) -> u32 {
+        if t != ProjectType::DataPack {
+            return t.curseforge_class_id();
+        }
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(Default::default);
+        if let Some(id) = cache.lock().ok().and_then(|c| c.get(&self.cfg.base_url).copied()) {
+            return id;
+        }
+        match self.classes().await {
+            Ok(classes) => {
+                let found = classes
+                    .iter()
+                    .find(|c| c.slug.eq_ignore_ascii_case("data-packs") || c.name.eq_ignore_ascii_case("data packs"));
+                match found {
+                    Some(c) => {
+                        if let Ok(mut m) = cache.lock() {
+                            m.insert(self.cfg.base_url.clone(), c.id);
+                        }
+                        c.id
+                    }
+                    None => t.curseforge_class_id(),
+                }
+            }
+            // Offline or the endpoint changed: the built-in id still works for searches.
+            Err(_) => t.curseforge_class_id(),
+        }
+    }
+
+    /// `GET /v1/mods/{modId}/files/{fileId}/changelog`: the file's changelog (HTML, untrusted:
+    /// sanitize before showing). `None` when the file has none.
+    pub async fn file_changelog(&self, mod_id: u64, file_id: u64) -> Result<Option<String>> {
+        let url = self.url(&["v1", "mods", &mod_id.to_string(), "files", &file_id.to_string(), "changelog"], &[])?;
+        match self.get::<wire::Data<Option<String>>>(&url).await {
+            Ok(d) => Ok(d.data.filter(|s| !s.trim().is_empty())),
+            Err(PlatformError::Net(NetError::Status { status: 404, .. })) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// `GET /v1/categories?gameId=432[&classId=…]`.
     pub async fn categories(&self, class_id: Option<u32>) -> Result<Vec<CfCategory>> {
         let mut q = vec![("gameId", MINECRAFT_GAME_ID.to_string())];
@@ -298,19 +352,7 @@ impl CurseForgeClient {
         }
         let url = self.url(&["v1", "categories"], &q)?;
         let resp: wire::Data<Vec<wire::Category>> = self.get(&url).await?;
-        Ok(resp
-            .data
-            .into_iter()
-            .map(|c| CfCategory {
-                id: c.id,
-                name: c.name,
-                slug: c.slug,
-                class_id: c.class_id,
-                parent_category_id: c.parent_category_id,
-                is_class: c.is_class.unwrap_or(false),
-                icon_url: c.icon_url,
-            })
-            .collect())
+        Ok(resp.data.into_iter().map(wire::Category::into_model).collect())
     }
 
     /// Fills `manual` for files without `downloadUrl` (fetches projects in batch for the page URL).
@@ -719,5 +761,19 @@ pub(crate) mod wire {
         pub is_class: Option<bool>,
         #[serde(default)]
         pub icon_url: Option<String>,
+    }
+
+    impl Category {
+        pub fn into_model(self) -> CfCategory {
+            CfCategory {
+                id: self.id,
+                name: self.name,
+                slug: self.slug,
+                class_id: self.class_id,
+                parent_category_id: self.parent_category_id,
+                is_class: self.is_class.unwrap_or(false),
+                icon_url: self.icon_url,
+            }
+        }
     }
 }

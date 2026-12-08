@@ -637,6 +637,9 @@ pub fn add_datapack(world: &Path, source: &Path) -> Result<PathBuf> {
     if !is_zip && !(source.is_dir() && source.join("pack.mcmeta").is_file()) {
         return Err(InstanceError::InvalidPath(format!("{} is not a data pack", source.display())));
     }
+    if is_zip {
+        check_pack_zip(source)?;
+    }
     if read_mcmeta(source, is_zip).is_none() {
         return Err(InstanceError::InvalidPath(format!("{} has no pack.mcmeta", source.display())));
     }
@@ -656,6 +659,20 @@ pub fn add_datapack(world: &Path, source: &Path) -> Result<PathBuf> {
     };
     copy_tree(source, &dest, &|_| CopyMode::Copy)?;
     Ok(dest)
+}
+
+/// Rejects data pack zips with entries that would escape the pack when extracted (absolute
+/// paths, `..`): the game reads them in place, but such an archive is not a well-formed pack.
+pub fn check_pack_zip(path: &Path) -> Result<()> {
+    let bad = || InstanceError::InvalidPath(format!("{} is not a valid zip data pack", path.display()));
+    let mut z = zip::ZipArchive::new(BufReader::new(File::open(path).map_err(io_err(path))?)).map_err(|_| bad())?;
+    for i in 0..z.len() {
+        let entry = z.by_index_raw(i).map_err(|_| bad())?;
+        if entry.enclosed_name().is_none() {
+            return Err(bad());
+        }
+    }
+    Ok(())
 }
 
 /// Moves a data pack to the trash (returns its location there).
@@ -790,6 +807,14 @@ mod tests {
         add_datapack(&w, &src.join("folderpack")).unwrap();
         add_datapack(&w, &zp).unwrap();
         assert!(add_datapack(&w, &src).is_err(), "not a pack");
+        // A zip with an entry escaping the pack is refused.
+        let evil = src.join("evil.zip");
+        let mut z = zip::ZipWriter::new(File::create(&evil).unwrap());
+        z.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(br#"{"pack":{"pack_format":48,"description":"x"}}"#).unwrap();
+        z.start_file("../../escape.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        z.finish().unwrap();
+        assert!(add_datapack(&w, &evil).is_err(), "zip-slip entry");
         let packs = list_datapacks(&w).unwrap();
         assert_eq!(packs.len(), 2);
         assert_eq!(packs[0].description.as_deref(), Some("Green pack"));
