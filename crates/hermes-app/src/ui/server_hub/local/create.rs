@@ -757,48 +757,45 @@ impl Wizard {
             grid = grid.child(div().flex().gap(px(12.)).children(row));
         }
         // Hybrid flavours (the card stays one; the choice shows under the grid).
+        // The choice is inline (wrapping pills), not a dropdown: a menu at the bottom of the dialog
+        // would open past the window edge.
         let hybrid_pick = (self.card() == TypeCard::Hybrid).then(|| {
             let current = self.hybrid;
-            let open = self.open_dropdown == Some("hybrid");
+            let label = t(cx, "local-hybrid-pick");
+            let pills = logic::HYBRIDS.iter().enumerate().map(|(i, &kind)| {
+                let selected = kind == current;
+                let pill = div()
+                    .id(gpui_kit::ElementId::NamedInteger("local-hybrid-pill".into(), i as u64))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(30.))
+                    .px(px(12.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if selected { c.accent } else { c.border })
+                    .bg(if selected { c.accent_soft } else { c.surface })
+                    .text_size(px(13.))
+                    .text_color(if selected { c.text } else { c.muted })
+                    .when(selected, |d| d.child(icon(IconName::Check, 13., c.accent)))
+                    .child(kind.display_name());
+                activatable(pill, cx, move |this: &mut Self, _, cx| {
+                    if this.hybrid != kind {
+                        this.hybrid = kind;
+                        this.versions = Load::Idle;
+                        this.version = None;
+                        cx.notify();
+                    }
+                })
+                .into_any_element()
+            });
+            let pills: Vec<AnyElement> = pills.collect();
             div()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(10.))
-                .child(div().text_color(c.muted).child(t(cx, "local-hybrid-pick")))
-                .child(
-                    div()
-                        .relative()
-                        .w(px(280.))
-                        .child(dropdown_trigger(
-                            "local-hybrid",
-                            None,
-                            current.display_name().into(),
-                            open,
-                            cx,
-                            |this: &mut Self, _, cx| {
-                                this.open_dropdown =
-                                    if this.open_dropdown == Some("hybrid") { None } else { Some("hybrid") };
-                                cx.notify();
-                            },
-                        ))
-                        .when(open, |d| {
-                            d.child(float(dropdown_menu(
-                                "local-hybrid-menu",
-                                logic::HYBRIDS
-                                    .iter()
-                                    .map(|k| (SharedString::from(k.display_name()), *k == current))
-                                    .collect(),
-                                cx,
-                                |this: &mut Self, i, _, cx| {
-                                    this.hybrid = logic::HYBRIDS[i];
-                                    this.open_dropdown = None;
-                                    this.versions = Load::Idle;
-                                    this.version = None;
-                                    cx.notify();
-                                },
-                            )))
-                        }),
-                )
+                .child(div().flex_none().pt(px(6.)).text_color(c.muted).child(label))
+                .child(div().flex().flex_wrap().flex_1().min_w_0().gap(px(8.)).children(pills))
         });
         div()
             .flex()
