@@ -90,6 +90,22 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
         .unwrap();
     assert!(st.success(), "javac failed");
     std::fs::write(ro.join("readonly.txt"), "r").unwrap();
+    // A reparse point inside the data root (a junction; OneDrive/Dropbox placeholders and
+    // other cloud files are reparse points too): the JDK's `toRealPath` then returns
+    // `GetFinalPathNameByHandle`, i.e. the *host* path, and resolving that one again
+    // needs list rights on the user profile (Fabric `LibClassifier` regression).
+    let target = ro.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("linked.txt"), "l").unwrap();
+    let junction = ro.join("junction");
+    let st = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success(), "mklink /J failed");
     let jar = hermes_launch::shim::ensure_shim_jar(&dirs).unwrap();
 
     let drive = VirtualDrive::acquire(&dirs.root).unwrap();
@@ -107,7 +123,14 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
             std::fs::create_dir_all(&rw).unwrap();
             let mut jvm = vec![Arg::Plain(format!("-Djava.io.tmpdir={}", m(&rw).display()))];
             if with_shim {
-                jvm.extend(hermes_launch::shim::shim_jvm_args(&m(&jar)).into_iter().map(Arg::Plain));
+                jvm.extend(
+                    hermes_launch::shim::shim_jvm_args(
+                        &m(&jar),
+                        &drive.mapping().into_iter().cloned().collect::<Vec<_>>(),
+                    )
+                    .into_iter()
+                    .map(Arg::Plain),
+                );
                 jvm.push(Arg::plain("-Dhermesclient.nio.debug=true"));
             }
             jvm.extend([Arg::plain("-cp"), Arg::Plain(m(&classes).display().to_string())]);
@@ -124,6 +147,10 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
                     // `toRealPath` on a read-only file and on a jar under `libraries/`.
                     Arg::Plain(m(&ro.join("readonly.txt")).display().to_string()),
                     Arg::Plain(m(&jar).display().to_string()),
+                    Arg::Plain(m(&junction.join("linked.txt")).display().to_string()),
+                    // A *host* path (what the application class loader hands Fabric when a
+                    // class path entry crosses a reparse point and Windows resolves it).
+                    Arg::Plain(jar.display().to_string()),
                 ],
                 cwd: m(&rw),
                 env,
@@ -164,7 +191,14 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
                 get("watch"),
                 get("probeLeftovers"),
             );
-            eprintln!("    toRealPath file: {} / jar: {}", get("toRealPath.2"), get("toRealPath.3"));
+            eprintln!(
+                "    toRealPath file: {} / jar: {} / through a junction: {} (again: {}) / host path: {}",
+                get("toRealPath.2"),
+                get("toRealPath.3"),
+                get("toRealPath.4"),
+                get("toRealPathTwice.4"),
+                get("toRealPath.5")
+            );
             eprintln!("    java.io temp file: {} / file store: {}", get("ioTempFile"), get("fileStore"));
             if !stderr.trim().is_empty() {
                 eprintln!("{}", stderr.trim_end());
@@ -192,7 +226,16 @@ async fn shim_fixes_is_writable_in_the_appcontainer() {
                 &[("isWritable.dir", "false"), ("zipfs.readOnly", "true")]
             };
             if with_shim {
-                for k in ["toRealPath.2", "toRealPath.3"] {
+                for k in [
+                    "toRealPath.2",
+                    "toRealPath.3",
+                    "toRealPath.4",
+                    "toRealPath.5",
+                    "toRealPathTwice.2",
+                    "toRealPathTwice.3",
+                    "toRealPathTwice.4",
+                    "toRealPathTwice.5",
+                ] {
                     if !get(k).starts_with(&format!("{}:\\", drive.letter().unwrap_or('?'))) {
                         failures.push(format!("{} shim=true: {k}={}", get("java"), get(k)));
                     }

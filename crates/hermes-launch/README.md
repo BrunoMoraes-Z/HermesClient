@@ -36,7 +36,8 @@ Other public items: `LaunchError`/`LaunchWarning`/`ExitInfo` (`Localize`, ids `l
 `auto_join_server`), `InstanceLayout`, `LogParser`/`Redactor`, `args::Substitutions`,
 `natives::extract_natives`, `files::LibraryPins`, `java::find_managed`,
 `LoaderInstaller`/`LoaderInstallRequest`, `FLUENT_EN_US`/`FLUENT_PT_BR`,
-`shim::{SHIM_JAR, SHIM_SHA256, SHIM_PROVIDER_CLASS, shim_jar_path, ensure_shim_jar, shim_jvm_args}`,
+`shim::{SHIM_JAR, SHIM_SHA256, SHIM_PROVIDER_CLASS, SHIM_DRIVES_PROPERTY, shim_jar_path, ensure_shim_jar,
+shim_jvm_args}`, `plan::map_embedded_paths`, `BuiltPlan::map_embedded_paths`,
 `LaunchOptions::writability_shim` (default `true`).
 
 `prepare` and `launch` return `Send` futures (checked at compile time by a unit test that
@@ -128,14 +129,22 @@ instances should store the returned `path`).
    `tmp`, `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` → instance `home`, CPU variables) plus the
    instance `launch.env`. Grants: read-only `libraries/`, `assets/`, `versions/<game>/`,
    `natives/`, `launch/` (+ Java home, by the sandbox); read-write `.minecraft/`, `home/`, `tmp/`.
-3. **Writability shim** (sandboxed launches only, `LaunchOptions::writability_shim`): see below;
+3. **No host paths** (sandboxed launches): `BuiltPlan::map_embedded_paths` rewrites host paths
+   under a drive's folder that are embedded in free-form strings the plan does not map itself
+   (instance JVM arguments such as `-javaagent:C:\...\data\...`, instance environment values),
+   at path boundaries only; `plan::tests::sandboxed_plan_hands_the_jvm_no_host_path` checks that
+   no argument, environment value, classpath `@argfile` line, grant, `java` or `cwd` of a
+   Fabric-like plan in the exe-dir layout spells the host data root. Mapping the drive fails
+   closed: `VirtualDrive::acquire` errors abort the launch (no silent fallback to host paths).
+4. **Writability shim** (sandboxed launches only, `LaunchOptions::writability_shim`): see below;
    `-Xbootclasspath/a:Z:\libraries\hermesclient\hermes-nio-shim\<hash>\hermes-nio-shim.jar
-   -Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider` are
-   prepended to the JVM arguments after the jar's SHA-256 is verified (rewritten if it differs).
-4. `Sandbox::spawn` with the ACL ledger at `<instance>/.hermes/acl-ledger.json` (host paths)
+   -Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider
+   -Dhermesclient.nio.drives=Z=<host data root>` are prepended to the JVM arguments after the
+   jar's SHA-256 is verified (rewritten if it differs).
+5. `Sandbox::spawn` with the ACL ledger at `<instance>/.hermes/acl-ledger.json` (host paths)
    and the drive mapping (the sandbox adds "list this folder only" grants on the drive root and
    the folders leading to each grant, so `Path.toRealPath()` works).
-5. Supervision task: stdout/stderr → `LogParser` (incremental log4j XML + plain text, access
+6. Supervision task: stdout/stderr → `LogParser` (incremental log4j XML + plain text, access
    token redacted) → `GameEvent::Log` and `<instance>/logs/launch-<time>.log`; sandbox events;
    `PlaytimeTracker` checkpoint every 60 s; on exit: crash detection (non-zero code and a new file
    in `crash-reports/`), play time recorded, then process → virtual drive → instance lock are
@@ -172,6 +181,23 @@ can't be written`. `java-shim/` is our own (Apache-2.0) default `FileSystemProvi
   `FileSystemException` for an existing path the shim returns a `DriveFileStore` whose space
   figures come from `java.io.File.getTotalSpace()`/`getUsableSpace()`/`getFreeSpace()` on the
   folder (`GetDiskFreeSpaceExW`, which works there); type `unknown`.
+- `toRealPath` stays on the virtual drive (`DriveMap`, `-Dhermesclient.nio.drives=Z=<host
+  folder>|...`, set by `shim_jvm_args` from the drive guards). The JDK's `toRealPath` returns the
+  *final* path as soon as a component is a reparse point (a junction, a OneDrive/Dropbox
+  placeholder): `GetFinalPathNameByHandle` (denied to the container on the drive on our test
+  machine, `AccessDeniedException`) or, when that answers, the **host** path. The application
+  class loader resolves every class path entry this way at startup, so Fabric's own code source
+  could be `C:\Users\<user>\Desktop\Hermes\data\libraries\...\fabric-loader.jar`, and
+  `LibClassifier` → `LoaderUtil.normalizeExistingPath` → `toRealPath` on it needs list rights on
+  `C:\Users\<user>` → `UncheckedIOException: AccessDeniedException` (user report, Fabric 0.20.1).
+  `ShimPath.toRealPath` now (1) resolves a host path inside a drive's folder through the drive,
+  (2) translates a host result back to the drive, and (3) when following links fails on the
+  drive, resolves without following them (still the real case, no `.`/`..`). Measured by
+  `tests/nio_shim.rs` on Java 8u51/17/21/25: a file behind a junction failed with
+  `AccessDeniedException` before and resolves to `Z:\...` after; a host path resolves to `Z:\...`.
+  Not covered: class path entries crossing a reparse point whose final path is denied are dropped
+  by the JDK's boot class loader setup itself, before any provider runs (keep `libraries/` and
+  `versions/` free of junctions).
 - `java.io.File.canWrite()` is not affected (on Windows it only checks the read-only attribute;
   it answers `true` even for read-only grants inside the container).
 - Build: `java-shim/build.ps1 -Jdk <JDK 17>` (javac `--release 8`, `-Xlint:all -Werror`, jar

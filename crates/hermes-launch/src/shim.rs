@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hermes_sandbox::DriveMapping;
 use hermes_store::DataDirs;
 use sha2::{Digest, Sha256};
 
@@ -26,9 +27,12 @@ use crate::error::{LaunchError, Result, io_err};
 /// The jar built by `java-shim/build.ps1` (JDK 17 javac, `--release 8`).
 pub const SHIM_JAR: &[u8] = include_bytes!("../java-shim/hermes-nio-shim.jar");
 /// SHA-256 of [`SHIM_JAR`] (printed by `build.ps1`).
-pub const SHIM_SHA256: &str = "22bea2e64b222a485b1715ac97145c48944f9d9da527ed4c6f3bb16d7979db98";
+pub const SHIM_SHA256: &str = "9c9d743653fff9773276ee039d95c56e69511569bf8b722de6ed6200afa51995";
 /// Provider class passed to `java.nio.file.spi.DefaultFileSystemProvider`.
 pub const SHIM_PROVIDER_CLASS: &str = "hermesclient.nio.WritableAccessProvider";
+/// System property listing the virtual drives (`Z=C:\data|Y=C:\jdk`); the shim keeps
+/// `toRealPath()` results on them (`java-shim/src/hermesclient/nio/DriveMap.java`).
+pub const SHIM_DRIVES_PROPERTY: &str = "hermesclient.nio.drives";
 
 fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -70,12 +74,24 @@ pub fn ensure_shim_jar(dirs: &DataDirs) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// JVM arguments that install the shim from `jar` (as the game sees it, e.g. `Z:\...`).
-pub fn shim_jvm_args(jar: &Path) -> [String; 2] {
-    [
+/// JVM arguments that install the shim from `jar` (as the game sees it, e.g. `Z:\...`) and tell
+/// it which host folders the virtual `drives` expose.
+///
+/// The JDK returns a *host* path from `toRealPath()` when a component is a reparse point (a
+/// junction, a cloud placeholder), and the application class loader resolves every class path
+/// entry that way at startup; resolving that host path again needs list rights on the user
+/// profile, which the AppContainer lacks (Fabric: `AccessDeniedException` in
+/// `LibClassifier`). The shim translates such paths back to the drive.
+pub fn shim_jvm_args(jar: &Path, drives: &[DriveMapping]) -> Vec<String> {
+    let mut args = vec![
         format!("-Xbootclasspath/a:{}", jar.display()),
         format!("-Djava.nio.file.spi.DefaultFileSystemProvider={SHIM_PROVIDER_CLASS}"),
-    ]
+    ];
+    let spec: Vec<String> = drives.iter().map(|d| format!("{}={}", d.letter, d.host_root.display())).collect();
+    if !spec.is_empty() {
+        args.push(format!("-D{SHIM_DRIVES_PROPERTY}={}", spec.join("|")));
+    }
+    args
 }
 
 #[cfg(test)]
@@ -107,8 +123,23 @@ mod tests {
 
     #[test]
     fn jvm_args_install_the_provider() {
-        let [boot, prop] = shim_jvm_args(Path::new(r"Z:\libraries\hermesclient\hermes-nio-shim.jar"));
-        assert_eq!(boot, r"-Xbootclasspath/a:Z:\libraries\hermesclient\hermes-nio-shim.jar");
-        assert_eq!(prop, "-Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider");
+        let jar = Path::new(r"Z:\libraries\hermesclient\hermes-nio-shim.jar");
+        let args = shim_jvm_args(jar, &[]);
+        assert_eq!(
+            args,
+            [
+                r"-Xbootclasspath/a:Z:\libraries\hermesclient\hermes-nio-shim.jar",
+                "-Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider",
+            ]
+        );
+        let drives = [
+            DriveMapping::new('Z', r"C:\Users\Me\Desktop\Hermes\data"),
+            DriveMapping::new('Y', r"C:\Program Files\Java\jdk-25\"),
+        ];
+        let args = shim_jvm_args(jar, &drives);
+        assert_eq!(
+            args[2],
+            r"-Dhermesclient.nio.drives=Z=C:\Users\Me\Desktop\Hermes\data|Y=C:\Program Files\Java\jdk-25"
+        );
     }
 }

@@ -4,7 +4,9 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.FileSystem;
+import java.nio.file.FileSystemException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
@@ -129,9 +131,58 @@ final class ShimPath implements Path {
         return wrap(delegate.toAbsolutePath());
     }
 
+    /**
+     * The platform's real path, kept on the launcher's virtual drive (see {@link DriveMap}).
+     *
+     * <ul>
+     *   <li>A host path inside a drive's folder is resolved through the drive: on the host path
+     *       the JDK lists every ancestor ({@code C:\Users\<user>}), which the AppContainer may
+     *       not do ({@code AccessDeniedException}).
+     *   <li>A host result (the JDK returns the final path when a component is a reparse point)
+     *       is translated back to the drive.
+     *   <li>When following links fails on the drive (the final path of a reparse point is
+     *       denied to the AppContainer), the path is resolved without following them: still
+     *       canonical (real case, no {@code .}/{@code ..}), and on the drive.
+     * </ul>
+     */
     @Override
     public Path toRealPath(LinkOption... options) throws IOException {
-        return wrap(delegate.toRealPath(options));
+        DriveMap drives = fs.provider.drives;
+        if (drives.isEmpty()) {
+            return wrap(delegate.toRealPath(options));
+        }
+        Path abs = delegate.toAbsolutePath();
+        Path onDrive = drives.toDrive(abs, delegate.getFileSystem());
+        Path target = onDrive != null ? onDrive : abs;
+        Path real;
+        try {
+            real = target.toRealPath(options);
+        } catch (NoSuchFileException missing) {
+            throw missing;
+        } catch (FileSystemException failed) {
+            if (!drives.onDrive(target) || !followsLinks(options)) {
+                throw failed;
+            }
+            try {
+                real = target.toRealPath(LinkOption.NOFOLLOW_LINKS);
+            } catch (IOException ignored) {
+                throw failed;
+            }
+            if (WritableAccessProvider.DEBUG) {
+                System.err.println("[hermesclient.nio] real path of " + target + " resolved without links: " + failed);
+            }
+        }
+        Path back = drives.toDrive(real, delegate.getFileSystem());
+        return wrap(back != null ? back : real);
+    }
+
+    private static boolean followsLinks(LinkOption... options) {
+        for (LinkOption o : options) {
+            if (o == LinkOption.NOFOLLOW_LINKS) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use hermes_core::instance::WindowSettings;
 use hermes_core::{Arg, FsGrants, LaunchPlan, LogFormat, NetworkIntent, SandboxPolicy};
 use hermes_instance::{InstanceLock, LoadedInstance};
+use hermes_sandbox::DriveMapping;
 use hermes_store::DataDirs;
 
 use crate::account::Credentials;
@@ -371,6 +372,104 @@ impl PreparedLaunch {
     }
 }
 
+/// Characters that may precede a path embedded in a free-form argument (`-Dx=C:\..`,
+/// `-javaagent:C:\..`, `a;C:\..`, `@C:\..`, quotes).
+fn embedded_path_starts_after(c: char) -> bool {
+    matches!(c, '=' | ';' | ':' | '@' | '"' | '\'' | ',' | ' ' | '|')
+}
+
+/// Characters that may follow the folder of a mapping in an embedded path.
+fn embedded_path_continues_with(c: char) -> bool {
+    matches!(c, '\\' | '/' | ';' | '"' | '\'' | ',' | '|')
+}
+
+/// If `s[i..]` starts with `root` (case-insensitive, `\` and `/` equivalent), the byte length
+/// of the match.
+fn match_root_at(s: &str, i: usize, root: &str) -> Option<usize> {
+    let mut chars = s[i..].char_indices();
+    for rc in root.chars() {
+        let (_, c) = chars.next()?;
+        let same = if rc == '\\' || rc == '/' { c == '\\' || c == '/' } else { c.to_lowercase().eq(rc.to_lowercase()) };
+        if !same {
+            return None;
+        }
+    }
+    Some(chars.next().map_or(s.len() - i, |(j, _)| j))
+}
+
+/// Rewrites host paths inside a virtual drive's folder that are embedded in a free-form string
+/// (instance JVM arguments and environment typed by the user, or any argument the plan did not
+/// map) to the drive. `None` when nothing changed.
+///
+/// With the sandbox, every path the game sees must be on the drive: `toRealPath()` on a host
+/// path lists every ancestor (`C:\Users\<user>`), which the AppContainer may not do.
+pub fn map_embedded_paths(s: &str, mappings: &[DriveMapping]) -> Option<String> {
+    let mut roots: Vec<(&DriveMapping, String)> =
+        mappings.iter().map(|m| (m, m.host_root.to_string_lossy().into_owned())).filter(|(_, r)| r.len() > 2).collect();
+    // The most specific folder wins when folders are nested.
+    roots.sort_by_key(|(_, r)| std::cmp::Reverse(r.len()));
+    let mut out = String::with_capacity(s.len());
+    let mut changed = false;
+    let mut i = 0;
+    let mut prev: Option<char> = None;
+    while i < s.len() {
+        if prev.is_none_or(embedded_path_starts_after) {
+            let hit = roots.iter().find_map(|(m, root)| {
+                let len = match_root_at(s, i, root)?;
+                let next = s[i + len..].chars().next();
+                next.is_none_or(embedded_path_continues_with).then_some((m, len, next))
+            });
+            if let Some((m, len, next)) = hit {
+                out.push(m.letter);
+                out.push(':');
+                if !matches!(next, Some('\\' | '/')) {
+                    out.push('\\');
+                }
+                changed = true;
+                i += len;
+                prev = Some('\\');
+                continue;
+            }
+        }
+        let Some(c) = s[i..].chars().next() else { break };
+        out.push(c);
+        prev = Some(c);
+        i += c.len_utf8();
+    }
+    changed.then_some(out)
+}
+
+impl BuiltPlan {
+    /// Applies [`map_embedded_paths`] to every argument, environment value and the classpath
+    /// `@argfile`. Returns how many strings were rewritten (a plan built through the drive
+    /// mapping only needs it for user-provided values).
+    pub fn map_embedded_paths(&mut self, mappings: &[DriveMapping]) -> usize {
+        if mappings.is_empty() {
+            return 0;
+        }
+        let mut n = 0;
+        let mut fix = |s: &mut String, what: &str| {
+            if let Some(mapped) = map_embedded_paths(s, mappings) {
+                tracing::warn!(what, "host path rewritten to the virtual drive");
+                *s = mapped;
+                n += 1;
+            }
+        };
+        for a in self.plan.jvm_args.iter_mut().chain(self.plan.game_args.iter_mut()) {
+            if let Arg::Plain(s) = a {
+                fix(s, "argument");
+            }
+        }
+        for (k, v) in self.plan.env.iter_mut() {
+            fix(v, k);
+        }
+        if let Some((_, contents)) = &mut self.argfile {
+            fix(contents, "classpath argfile");
+        }
+        n
+    }
+}
+
 /// Minimal environment: the game never inherits the launcher's environment.
 /// `LOCALAPPDATA` is mandatory for AppContainer launches (see hermes-sandbox).
 pub fn base_env(home: &str, tmp: &str) -> BTreeMap<String, String> {
@@ -429,6 +528,178 @@ mod tests {
         let l = InstanceLayout::new(Path::new("/data/instances/a-1"));
         assert!(l.game_dir.ends_with(".minecraft"));
         assert!(l.acl_ledger().starts_with(&l.hermes));
+    }
+
+    #[cfg(windows)]
+    /// A Fabric-like prepared launch in the exe-dir layout (`<base>/data`, `config`, `cache`), with
+    /// every kind of path the plan hands to the JVM, plus user values spelling host paths.
+    fn fabric_like(base: &Path, major: u32) -> PreparedLaunch {
+        let dirs = DataDirs { root: base.join("data"), config: base.join("config"), cache: base.join("cache") };
+        dirs.ensure().unwrap();
+        let repo = hermes_instance::InstanceRepo::new(dirs.clone());
+        let instance = repo.create(hermes_instance::NewInstance::vanilla("mapping test", "1.21.1")).unwrap();
+        let layout = InstanceLayout::new(&instance.dir);
+        let lib = |rel: &str| dirs.libraries().join(rel);
+        let classpath = vec![
+            lib(r"net\fabricmc\fabric-loader\0.20.1\fabric-loader-0.20.1.jar"),
+            lib(r"org\ow2\asm\asm\9.8\asm-9.8.jar"),
+            dirs.versions().join("1.21.1").join("1.21.1.jar"),
+        ];
+        let java_home = dirs.java().join("mojang-21-windows-x64");
+        let user_agent = layout.game_dir.join("agent.jar");
+        let mut user_env = BTreeMap::new();
+        user_env.insert("MY_MOD_DIR".to_owned(), layout.game_dir.join("mods").display().to_string());
+        PreparedLaunch {
+            lock: None,
+            dirs: dirs.clone(),
+            java: SelectedJava {
+                path: java_home.join("bin").join("javaw.exe"),
+                home: java_home,
+                major,
+                vm: hermes_java::VmKind::HotSpot,
+                managed: true,
+            },
+            version_id: "fabric-loader-0.20.1-1.21.1".into(),
+            game_version: "1.21.1".into(),
+            version_type: "release".into(),
+            main_class: "net.fabricmc.loader.impl.launch.knot.KnotClient".into(),
+            raw_jvm: [
+                "-Djava.library.path=${natives_directory}",
+                "-DlibraryDirectory=${library_directory}",
+                "-Dhermes.launch=${hermes_launch_directory}",
+                "-p",
+                "${library_directory}/a/a.jar${classpath_separator}${library_directory}/b/b.jar",
+                "-cp",
+                "${classpath}",
+            ]
+            .map(String::from)
+            .to_vec(),
+            raw_game: [
+                "--gameDir",
+                "${game_directory}",
+                "--assetsDir",
+                "${assets_root}",
+                "--quickPlayPath",
+                "${quickPlayPath}",
+            ]
+            .map(String::from)
+            .to_vec(),
+            base_jvm: vec!["-Xmx2G".into()],
+            extra_jvm: vec![format!("-javaagent:{}=x", user_agent.display())],
+            extra_game: vec![],
+            classpath,
+            files: GameFiles {
+                client_jar: dirs.versions().join("1.21.1").join("1.21.1.jar"),
+                log_config: Some((
+                    "-Dlog4j.configurationFile=${path}".into(),
+                    dirs.assets().join("log_configs").join("client-1.12.xml"),
+                )),
+                asset_index_id: "17".into(),
+                asset_layout: hermes_meta::AssetLayout::Modern,
+                game_assets: dirs.assets(),
+            },
+            credentials: Credentials::offline("Tester"),
+            window: WindowSettings::default(),
+            legacy_arguments: false,
+            quick_play: None,
+            quick_play_native: true,
+            jna_boot_path: true,
+            lwjgl_library_path: Some(layout.natives.clone()),
+            natives_writable: vec![layout.natives.join("runtime")],
+            runtime_extract_properties: vec!["jna.tmpdir", "io.netty.native.workdir"],
+            user_env,
+            appdata_override: None,
+            policy: hermes_core::SandboxPolicy::for_profile(hermes_core::SandboxProfile::Balanced),
+            log_format: LogFormat::Log4jXml,
+            warnings: vec![],
+            instance,
+            layout,
+        }
+    }
+
+    #[cfg(windows)]
+    /// Every string of the plan that could carry a path.
+    fn plan_strings(b: &BuiltPlan) -> Vec<String> {
+        let p = &b.plan;
+        let mut v: Vec<String> = p.jvm_args.iter().chain(&p.game_args).map(|a| a.expose().to_owned()).collect();
+        v.extend(p.env.values().cloned());
+        v.extend([p.java.display().to_string(), p.cwd.display().to_string()]);
+        v.extend(p.fs.read_only.iter().chain(&p.fs.read_write).map(|d| d.display().to_string()));
+        v.extend(b.argfile.iter().map(|(_, c)| c.clone()));
+        v
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn sandboxed_plan_hands_the_jvm_no_host_path() {
+        for major in [21, 8] {
+            let tmp = tempfile::tempdir().unwrap();
+            let base = tmp.path().join("Desktop").join("Hermes Test");
+            let prepared = fabric_like(&base, major);
+            let root = prepared.dirs.root.clone();
+            let mappings = [DriveMapping::new('Z', &root)];
+            let mut built = prepared.build_plan(&|p: &Path| hermes_sandbox::map_any(&mappings, p)).unwrap();
+            // Only the user's values spell host paths; the plan maps everything else itself.
+            assert_eq!(built.map_embedded_paths(&mappings), 2, "java {major}");
+            let host = root.display().to_string().to_lowercase();
+            let leaked: Vec<String> =
+                plan_strings(&built).into_iter().filter(|s| s.to_lowercase().contains(&host)).collect();
+            assert!(leaked.is_empty(), "java {major}: host paths handed to the JVM: {leaked:#?}");
+            let jvm: Vec<&str> = built.plan.jvm_args.iter().map(|a| a.expose()).collect();
+            assert!(jvm.iter().any(|a| a.starts_with(r"-DlibraryDirectory=Z:\libraries")), "{jvm:?}");
+            assert!(
+                jvm.contains(&r"-Djava.library.path=Z:\instances")
+                    || jvm.iter().any(|a| a.starts_with(r"-Djava.library.path=Z:\instances\"))
+            );
+            assert!(
+                jvm.iter()
+                    .any(|a| a.starts_with(r"-javaagent:Z:\instances\") && a.ends_with(r"\.minecraft\agent.jar=x"))
+            );
+            let classpath = match &built.argfile {
+                // The `@argfile` escapes backslashes.
+                Some((_, contents)) => contents.replace(r"\\", r"\"),
+                None => jvm[jvm.iter().position(|a| *a == "-cp").unwrap() + 1].to_owned(),
+            };
+            assert!(
+                classpath.contains(r"Z:\libraries\net\fabricmc\fabric-loader\0.20.1\fabric-loader-0.20.1.jar"),
+                "{classpath}"
+            );
+            assert!(built.plan.env["MY_MOD_DIR"].starts_with(r"Z:\instances\"));
+            assert!(built.plan.java.starts_with(r"Z:\java\mojang-21-windows-x64"));
+            // The config and cache folders (siblings of the data root) are never handed over.
+            for other in [&prepared.dirs.config, &prepared.dirs.cache] {
+                let o = other.display().to_string().to_lowercase();
+                assert!(!plan_strings(&built).iter().any(|s| s.to_lowercase().contains(&o)));
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_host_paths_map_at_path_boundaries_only() {
+        let m = [
+            DriveMapping::new('Z', r"C:\Users\Me\Desktop\Hermes\data"),
+            DriveMapping::new('Y', r"C:\Program Files\Java\jdk-25"),
+        ];
+        let map = |s: &str| map_embedded_paths(s, &m);
+        assert_eq!(
+            map(r"-javaagent:c:/users/me/desktop/hermes/data/instances/a/agent.jar=opt").as_deref(),
+            Some(r"-javaagent:Z:/instances/a/agent.jar=opt")
+        );
+        assert_eq!(map(r"-Dx=C:\Users\Me\Desktop\Hermes\data").as_deref(), Some(r"-Dx=Z:\"));
+        assert_eq!(
+            map(r"C:\Users\Me\Desktop\Hermes\data\a.jar;C:\Program Files\Java\jdk-25\lib\x.jar;D:\other.jar")
+                .as_deref(),
+            Some(r"Z:\a.jar;Y:\lib\x.jar;D:\other.jar")
+        );
+        assert_eq!(map(r#""C:\Users\Me\Desktop\Hermes\data""#).as_deref(), Some(r#""Z:\""#));
+        // Not the same folder, or not a path.
+        assert_eq!(map(r"C:\Users\Me\Desktop\Hermes\data-old\a.jar"), None);
+        assert_eq!(map(r"C:\Users\Me\Desktop\Hermes\data copy\a.jar"), None);
+        assert_eq!(map(r"XC:\Users\Me\Desktop\Hermes\data\a.jar"), None);
+        assert_eq!(map("-Xmx4G"), None);
+        // Unicode user names.
+        let u = [DriveMapping::new('Z', r"C:\Users\Jürgen\Hermes\data")];
+        assert_eq!(map_embedded_paths(r"-Dp=C:\USERS\JÜRGEN\Hermes\data\x", &u).as_deref(), Some(r"-Dp=Z:\x"));
     }
 
     #[test]

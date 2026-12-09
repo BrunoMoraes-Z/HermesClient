@@ -366,9 +366,20 @@ pub async fn launch(mut prepared: PreparedLaunch, opts: LaunchOptions) -> Result
         mappings.push(alias.clone());
     }
     let mut built = prepared.build_plan(&|p: &Path| map_any(&mappings, p))?;
+    // Paths the plan does not map itself (instance JVM arguments, environment) must not reach
+    // the game as host paths either.
+    let rewritten = built.map_embedded_paths(&mappings);
+    if rewritten > 0 {
+        tracing::info!(rewritten, "host paths in the launch plan rewritten to the virtual drive");
+    }
     if drives_wanted && opts.writability_shim {
         let jar = crate::shim::ensure_shim_jar(&prepared.dirs)?;
-        let args = crate::shim::shim_jvm_args(&map_any(&mappings, &jar));
+        // The guards' canonical folders (what the JDK's final paths are spelled with) and the
+        // plan's spelling of a system Java home.
+        let mut shim_drives: Vec<DriveMapping> =
+            drive.iter().chain(java_drive.iter().map(|(g, _)| g)).filter_map(|g| g.mapping().cloned()).collect();
+        shim_drives.extend(mappings.iter().filter(|m| !shim_drives.contains(m)).cloned().collect::<Vec<_>>());
+        let args = crate::shim::shim_jvm_args(&map_any(&mappings, &jar), &shim_drives);
         built.plan.jvm_args.splice(0..0, args.into_iter().map(Arg::Plain));
     }
     if let Some((path, contents)) = &built.argfile {

@@ -53,8 +53,9 @@ impl ProgressSink for PrintProgress {
     }
 }
 
-/// Log fragments that mean "the main menu is up" (OpenGL context + resources + sound).
-const READY: &[&str] = &["Sound engine started", "OpenAL initialized"];
+/// Log fragments that mean "the main menu is up" (OpenGL context + resources + sound; without
+/// a usable audio device the game turns sound off and still shows the menu).
+const READY: &[&str] = &["Sound engine started", "OpenAL initialized", "Turning off sounds & music"];
 /// Fatal startup errors (the game may stay open behind an error window).
 const FATAL: &[&str] =
     &["error remapping game jars", "Exception in thread \"main\"", "Exception in thread \"Render thread\""];
@@ -221,6 +222,20 @@ async fn system_jdk_24_plus(dirs: &DataDirs) -> Option<PathBuf> {
 }
 
 async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java: Option<JavaChoice>) {
+    run_case_opts(name, game, loader, java, false).await;
+}
+
+/// `junction_mods`: `.minecraft/mods` is a junction to a folder of the instance, i.e. a reparse
+/// point inside the data root. The JDK's `toRealPath` then asks Windows for the final path, which
+/// the AppContainer is denied (or which comes back as a host path); Fabric resolves every mod
+/// path. The writability shim keeps those real paths on the virtual drive.
+async fn run_case_opts(
+    name: &str,
+    game: Option<&str>,
+    loader: LoaderKind,
+    java: Option<JavaChoice>,
+    junction_mods: bool,
+) {
     if !enabled() {
         eprintln!("HERMES_E2E != 1; skipping");
         return;
@@ -290,6 +305,19 @@ async fn run_case_with(name: &str, game: Option<&str>, loader: LoaderKind, java:
         install_fabric_api(&http, &mods, &game).await;
         if let Ok(slugs) = std::env::var("HERMES_E2E_MODRINTH") {
             install_modrinth_mods(&http, &mods, &game, &slugs).await;
+        }
+        if junction_mods {
+            let real = inst.game_dir().join("mods-real");
+            std::fs::rename(&mods, &real).unwrap();
+            let st = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&mods)
+                .arg(&real)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(st.success(), "mklink /J failed");
+            eprintln!("[e2e] mods folder is a junction to {}", real.display());
         }
     }
     eprintln!("[e2e] {name}: Minecraft {game} {loader:?} instance {}", inst.id);
@@ -433,6 +461,16 @@ async fn e2e_vanilla_1_21_1() {
 #[ignore = "real launch: needs HERMES_E2E=1, network, a GPU and an interactive desktop"]
 async fn e2e_fabric_1_21_1() {
     run_case("fabric-1.21.1", Some("1.21.1"), LoaderKind::Fabric).await;
+}
+
+/// Fabric whose `mods` folder is a junction (a reparse point inside the data root, like cloud
+/// placeholders): run it with the data root under the user profile (the default `%TEMP%`, or
+/// `HERMES_E2E_ROOT=%USERPROFILE%\Desktop\Hermes\data`), whose ancestors the AppContainer
+/// cannot list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "real launch: needs HERMES_E2E=1, network, a GPU and an interactive desktop"]
+async fn e2e_fabric_1_21_1_reparse_point() {
+    run_case_opts("fabric-1.21.1-junction", Some("1.21.1"), LoaderKind::Fabric, None, true).await;
 }
 
 /// Quilt Loader (with Fabric API, which Quilt runs) — same remapping path as Fabric.

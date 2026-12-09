@@ -67,10 +67,13 @@ public class ShimProbe {
 
         Path real = dir.toRealPath();
         System.out.println("toRealPath=" + real);
-        // Extra arguments: files whose real path is resolved (what Fabric's Knot does).
+        // Extra arguments: files whose real path is resolved, twice (what Fabric's
+        // `LoaderUtil.normalizeExistingPath` does with already normalized code sources).
         for (int i = 2; i < args.length; i++) {
             try {
-                System.out.println("toRealPath." + i + "=" + Paths.get(args[i]).toRealPath());
+                Path once = Paths.get(args[i]).toRealPath();
+                System.out.println("toRealPath." + i + "=" + once);
+                System.out.println("toRealPathTwice." + i + "=" + once.toRealPath());
             } catch (Exception e) {
                 System.out.println("toRealPath." + i + "=FAILED " + e);
             }

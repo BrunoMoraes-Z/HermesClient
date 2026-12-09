@@ -61,10 +61,12 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class WritableAccessProvider extends FileSystemProvider {
     private static final AtomicLong PROBE_COUNTER = new AtomicLong();
     /** {@code -Dhermesclient.nio.debug=true}: report write probes on stderr. */
-    private static final boolean DEBUG = Boolean.getBoolean("hermesclient.nio.debug");
+    static final boolean DEBUG = Boolean.getBoolean("hermesclient.nio.debug");
 
     final FileSystemProvider delegate;
     final ShimFileSystem fileSystem;
+    /** {@code -Dhermesclient.nio.drives}: the launcher's virtual drives (see {@link DriveMap}). */
+    final DriveMap drives = new DriveMap(System.getProperty("hermesclient.nio.drives"));
 
     /** Called by {@code java.nio.file.FileSystems} with the platform provider. */
     public WritableAccessProvider(FileSystemProvider delegate) {
