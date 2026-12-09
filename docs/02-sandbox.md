@@ -95,7 +95,7 @@ AppContainer is Windows' native sandbox (the same one used by UWP/MSIX apps, leg
 
 - Has a **package SID** (`S-1-15-2-...`) derived from the profile name; the token runs at **Low integrity**.
 - Can only access securable objects (files, registry keys, named objects) whose DACL grants access **to the AppContainer SID**, to a **capability SID** present in the token, or to the `ALL APPLICATION PACKAGES` group (`S-1-15-2-1`). Grants to `Everyone`, `Users` or the user themselves **are not enough**: the access check requires both the user SID **and** the AppContainer SID (or a capability) to be authorized.
-- Has no network by default; it only gets network access through capabilities: `internetClient` (`S-1-15-3-1`, outbound internet), `internetClientServer` (`S-1-15-3-2`, also accepts inbound connections) and `privateNetworkClientServer` (`S-1-15-3-3`, home/corporate network). **Loopback (`127.0.0.1`/`::1`) is blocked** even with these capabilities, unless explicitly exempted (`CheckNetIsolation LoopbackExempt` / `NetworkIsolationSetAppContainerConfig`, which require elevation and change global firewall state).
+- Has no network by default; it only gets network access through capabilities: `internetClient` (`S-1-15-3-1`, outbound internet), `internetClientServer` (`S-1-15-3-2`, also accepts inbound connections) and `privateNetworkClientServer` (`S-1-15-3-3`, home/corporate network). **Loopback is blocked** even with these capabilities: not only `127.0.0.1`/`::1` but **every address of the PC itself** (its LAN IP, Hyper-V/WSL/Docker adapters), in both directions, unless the container SID is in the firewall's loopback exemption list (`CheckNetIsolation LoopbackExempt -a` / `NetworkIsolationSetAppContainerConfig`). Measured on Windows 11 26200 (§5.3.2): changing the exemption of the user's **own** AppContainer profile works **without elevation** (Medium IL, admin group deny-only); the exemption lifts the block for **outbound** connections only.
 - Has its own named-object namespace (`\Sessions\N\AppContainerNamedObjects\<SID>`) and its own storage area (`%LOCALAPPDATA%\Packages\<name>\AC\...`, obtained via `GetAppContainerFolderPath`).
 - Being Low IL, it is subject to **UIPI**: it cannot send window messages "upwards" nor install hooks (`SetWindowsHookEx`) into Medium IL processes.
 
@@ -154,6 +154,21 @@ UI restrictions (`JOB_OBJECT_UILIMIT_*`) and their impact on Minecraft:
 | `DISPLAYSETTINGS` | Prevents `ChangeDisplaySettings` | **Careful:** LWJGL 2 exclusive fullscreen (MC ≤ 1.12) and the LWJGL 3/GLFW video mode switch resolutions. On only in the Strict profile, or when the fullscreen resolution equals the native one. |
 | `READCLIPBOARD` / `WRITECLIPBOARD` | Blocks clipboard reads/writes | Configurable per instance (see §5.2.1). |
 
+**Mouse capture is not a UI limit (measured, fixed).** With the sandbox on, the captured cursor
+escaped the game window. GLFW (LWJGL 3) confines the hidden cursor with `ClipCursor` and
+re-centres it with `SetCursorPos`, LWJGL 2 does the same; both require `WINSTA_WRITEATTRIBUTES`
+on the window station, which `WinSta0` grants only to the logon SID. Inside the AppContainer both
+returned `ERROR_ACCESS_DENIED`, even with the window in the foreground; none of the flags above
+changes that (each measured alone in a plain Job). `spawn` therefore adds one ACE for the
+container SID with exactly `WINSTA_WRITEATTRIBUTES` before `CreateProcessW` (access to the window
+station is evaluated when the process connects to it) and removes the container's ACEs when the
+process handle is dropped. What else that right allows stays closed by `SYSTEMPARAMETERS`,
+`DISPLAYSETTINGS` (Strict) and the clipboard limits. `SetCursorPos` from the Low-IL process is
+also refused while a higher-IL window has the focus (UIPI); the game only re-centres the cursor
+while its own window is focused. Test: `hermes-sandbox/tests/cursor_clip.rs` (ignored,
+interactive desktop). Alternative kept in reserve: a launcher-side broker that clips the cursor to
+the game's client area while its window is foreground and the cursor is hidden.
+
 #### 2.1.5 ACLs for the instance and shared resources
 
 Proposed on-disk layout (Hermes root under `%LOCALAPPDATA%\Hermes`, never under `Documents`, to avoid interaction with Defender's Controlled Folder Access and OneDrive). With the virtual-drive decision (§2.8), this data root is also exposed through a drive letter during game sessions:
@@ -211,7 +226,7 @@ The table gathers what is documented or observed in similar projects and what we
 | **Audio** | UWP apps use WASAPI normally (`AudioSrv` brokers it). LWJGL 3 ships OpenAL Soft with a WASAPI backend. LWJGL 2 (MC ≤ 1.12) ships an old OpenAL Soft with DirectSound/WinMM, which on Vista+ are emulated on top of the same pipeline. **Measured:** sound starts inside the AppContainer on 1.12.2 (no capability needed). LWJGL 2 has a latent bug that is *not* sandbox-specific: `AL.create()` hands `alcCreateContext` a pointer past the end of its (unflipped) attribute buffer, so OpenAL Soft parses uninitialised heap memory and can crash in `OpenAL64.dll` (`EXCEPTION_ACCESS_VIOLATION`). | `hermes-launch` adds `-Dsun.nio.PageAlignDirectMemory=true` for LWJGL 2 classpaths, which guarantees zeroed memory after every direct buffer (details: `crates/hermes-launch/docs/lwjgl2-startup-crashes.md`). Still **[to be validated]**: default device switching (MMDevice notifications). |
 | **Microphone** (voice mods: Simple Voice Chat, Plasmo Voice) | In packaged apps this is the `microphone` *device capability*, subject to Windows privacy settings. **Measured (Windows 11 26200, `hermes-sandbox/tests/microphone_wasapi.rs`):** for our *unpackaged* AppContainer the capability is **not enforced**: WASAPI capture (and Java's `TargetDataLine`) opens and delivers packets with or without it, exactly as unsandboxed. The only gate is the global privacy switch "Let desktop apps access your microphone" (with it off, unsandboxed, allowed and denied runs all fail at `GetDefaultAudioEndpoint` with `0x80070490`). | Per-instance override (`SandboxSettings.overrides.microphone`), independent of the profile. `Allow` adds the `microphone` capability (SID from `DeriveCapabilitySidsFromName`; verified in the token through `TokenCapabilities`), so the policy is right once Windows enforces it; `Deny` and `Ask` grant nothing. "Ask" is not offered in the UI: the capability is fixed at process creation and no broker could grant it later. The UI states that "Blocked" cannot stop the microphone on Windows yet. Real enforcement needs LPAC or an audio broker **[open]**. Strict additionally refuses natives that mods extract (`IMAGE_LOAD_NO_LOW_LABEL`), which some voice mods need. |
 | **Named pipes** | A pipe created by another process is only accessible if its DACL grants the AppContainer SID (and the integrity label allows it). E.g. Discord IPC (`\\.\pipe\discord-ipc-0`) will **not** be accessible, and Rich Presence mods stop working. | Desirable from a security standpoint. Offer a **filtered Rich Presence proxy** in the broker (only `SET_ACTIVITY`) in a later phase. |
-| **Loopback** | Blocked for AppContainer. Integrated singleplayer uses an in-memory channel (Netty `LocalChannel` since 1.7; `MemoryConnection` in 1.3–1.6) and **should not** depend on loopback. **[to be validated]** on 1.2.5 (no integrated server) and on mods that open local HTTP servers (web maps such as BlueMap/Dynmap on the client, debug). "Open to LAN" requires `privateNetworkClientServer` plus the firewall prompt. | Document breakages; LAN as a toggle. |
+| **Loopback** | Blocked for AppContainer unless the instance's "Servers on this PC" permission exempts the container (§5.3.2; outbound only). Integrated singleplayer uses an in-memory channel (Netty `LocalChannel` since 1.7; `MemoryConnection` in 1.3–1.6) and **should not** depend on loopback. **[to be validated]** on 1.2.5 (no integrated server) and on mods that open local HTTP servers (web maps such as BlueMap/Dynmap on the client, debug). "Open to LAN" requires `privateNetworkClientServer` plus the firewall prompt. | Document breakages; LAN as a toggle. |
 | **Narrator / TTS** (`com.mojang:text2speech`) | Uses SAPI/COM and screen readers. COM activation from an AppContainer requires the COM server to allow apps. **[to be validated]** | Accessibility: if it breaks, offer an explicit, documented exception. |
 | **JIT, CDS, page sizes** | The JIT needs executable memory (do not use ACG). The default CDS archive (`classes.jsa`) is read from the runtime (RO, OK). `-XX:+UseLargePages` requires `SeLockMemoryPrivilege`, absent in the sandbox. | Remove `UseLargePages` from default arguments in the sandbox; warn if the user adds it. |
 | **Crash reports and `hs_err_pid*.log`** | Written to `user.dir`/tmp. | Already inside the instance. `-XX:ErrorFile=<instance>\logs\hs_err_%p.log`. |
@@ -373,6 +388,24 @@ The `toRealPath` problem (§2.7) had three candidate fixes. **Decision (user): o
 - **Lifetime:** the mapping exists only while at least one sandboxed session is running and is removed afterwards. The letter is chosen from free letters at session start (preferring a stable one per user); the cost is a drive letter visible in Explorer during play.
 - **Ownership across processes (implemented).** A `DefineDosDevice` mapping belongs to the logon session, not to a process, so two Hermes processes on the same data root (the app and a test, two app windows) share it, and a startup `cleanup_stale` or the last guard of one process must not remove a mapping another *live* process still uses. Each process that uses a mapping holds a **lease**: a named kernel event `Local\HermesClient.vdrive.<logon LUID>.<letter>.<hash of the NT target>`. A mapping is removed only when no other process holds its lease. Kernel objects live exactly as long as some process has a handle to them, and Windows closes every handle of a process that exits or crashes, so a crashed launcher cannot leave a lease behind and PID reuse cannot fake ownership (we rejected a ledger file of PID + process start time: it needs a writable shared location, liveness checks and its own crash recovery, all of which the kernel gives for free). Map/lease and unlease/unmap/cleanup are serialized across processes by a named mutex `Local\HermesClient.vdrive-lock.<logon LUID>` (abandoned → taken over). The game process needs no lease: it is in the launcher's kill-on-close Job Object and never outlives it. If the lock cannot be taken on release, the mapping is left in place (the safe side) for the next `cleanup_stale`/`acquire`.
 - **Volume queries (implemented).** `GetVolumeInformationW` on the drive root needs to query the DOS device link (`\??\Z:`), whose default DACL denies AppContainers; inside the container it failed with `ERROR_DIR_NOT_ROOT` ("The directory is not a subdirectory of the root directory"). JDK 21.0.2+ calls it in every `java.io.File.createTempFile` (`WinNTFileSystem.getNameMax`), so JNA's native extraction (Controlify's SDL3/hidapi) failed. `spawn` grants the container SID `SYMBOLIC_LINK_QUERY` on the link (reveals only the drive's target path; the ACE disappears with the mapping). `Files.getFileStore` still fails at `GetFinalPathNameByHandle` (access denied); the writability shim (§2.9) answers it from the folder itself.
+- **Host paths must never reach the game (implemented).** A user report (Fabric 0.20.1, data
+  next to the executable on the Desktop) failed in `LibClassifier` with
+  `AccessDeniedException: C:\Users\<user>\Desktop\Hermes\data\libraries\...\fabric-loader-0.20.1.jar`
+  at `WindowsPath.toRealPath`: a *host* path, whose canonicalization lists `C:\Users\<user>`.
+  The plan itself only hands drive paths to the JVM (a unit test checks every argument,
+  environment value, classpath `@argfile` line and grant of a Fabric-like plan in the exe-dir
+  layout; free-form user values spelling host paths are rewritten to the drive). The host path
+  comes from the JDK: `toRealPath` returns the **final path** as soon as a path component is a
+  reparse point (a junction, a OneDrive/Dropbox cloud placeholder), via
+  `GetFinalPathNameByHandle` or the link target, and the application class loader resolves every
+  class path entry that way at startup, so Fabric's own code source became a host path. Fix: the
+  writability shim (§2.9) is told the drives (`-Dhermesclient.nio.drives`) and keeps
+  `toRealPath` on them (host input resolved through the drive, host result translated back, and,
+  when following links on the drive is denied, resolution without following links). Measured:
+  a file behind a junction under the root failed (`AccessDeniedException`) on Java 8u51/17/21/25
+  and now resolves on the drive; Fabric 1.21.1 with `mods/` as a junction reaches the main menu
+  with the data root on the Desktop. Mapping the drive fails closed: if `VirtualDrive::acquire`
+  fails, the launch fails; there is no fallback to host paths.
 - **To be validated with a prototype:** interaction with Defender/OneDrive and with a letter taken by another device mid-session, and whether `DefineDosDevice` per logon session is visible to the AppContainer exactly like `subst` in the test.
 
 **B — Elevated "list folder" grants (alternative).** A one-time elevated step grants "list folder, this folder only" to a custom capability SID on `C:\`, `C:\Users`, the profile folder and the other ancestors of the data root. Leaks folder *names* (not contents) and requires elevation once; it would also make system-installed JDK 24+ usable.
@@ -398,7 +431,8 @@ source and a reproducible `build.ps1` (JDK 17 javac, fixed entry order and times
 SHA-256 is pinned in `hermes_launch::shim` and checked for the embedded bytes and the copy under
 `<data>/libraries/hermesclient/` before every launch. Java 8u51 also fails to *evaluate* the check
 on the virtual drive (`FileSystemException: The directory is not a subdirectory of the root
-directory`); the shim then answers READ and WRITE by real opens. Results: Fabric 1.21.1 + Fabric
+directory`); the shim then answers READ and WRITE by real opens. It also keeps `toRealPath`
+results on the virtual drive (§2.8, "Host paths must never reach the game"). Results: Fabric 1.21.1 + Fabric
 API, Quilt 1.21.1 and Fabric 26.3 reach the main menu in Balanced (see the hermes-launch README).
 
 **Low-label images (decision 2).** `IMAGE_LOAD_NO_LOW_LABEL` is on for Strict and off for
@@ -570,7 +604,7 @@ Note: the shim is loaded with `-javaagent`, which the JVM argument sanitizer rem
 
 ### 5.3 Per-instance network policy
 
-Three modes in the UI: **Allow all**, **Server list only**, **Block** (offline/singleplayer). Orthogonal: **LAN** (off by default) and **localhost** (always off, except as an advanced exception).
+Three modes in the UI: **Allow all**, **Server list only**, **Block** (offline/singleplayer). Orthogonal: **LAN** (off by default) and **servers on this PC** (loopback, §5.3.2: allowed by Balanced, blocked by Strict).
 
 Endpoints the game needs even in "Server list only" (implicit *allowlist*, maintained and updatable by Hermes): `sessionserver.mojang.com` (join), `api.minecraftservices.com` (signed-chat certificates, profile, blocklist), `textures.minecraft.net` (skins), `pc.realms.minecraft.net` (Realms, toggle), telemetry endpoints (we prefer to **block** them). Assets and libraries are downloaded by the **launcher**, not by the game.
 
@@ -595,6 +629,28 @@ Pre-1.6 versions run with the launcher's legacy agent (`hermes-launch/java/legac
 **Decision:** the **launcher**, outside the sandbox and already talking to Mojang, fetches the launching player's own skin and cape before the launch whenever the policy is not "Allow all" (`hermes_launch::legacy::textures`), validates them (bounded sizes, profile id format, texture URLs restricted to `textures.minecraft.net/texture/<hex>`, PNG with plausible dimensions) and writes them to `<instance>/launch/legacy-textures/` (`skin.png` or `skin-slim.png`, `cape.png`), a launcher-owned folder that is **read-only** for the game. The agent gets `textures=<that folder>` and serves the player's own skin/cape from disk without any request. Failures (offline, timeout after 15 s, invalid answers) only log a warning; the game then shows the default skin.
 
 **Trade-offs:** (a) only the launching player's own textures are available; other players' skins (multiplayer) and the legacy online-mode join cannot work without game network access anyway; (b) the textures are a snapshot taken at launch; (c) the game never gets any network access, so the Strict guarantee is unchanged, and the `hermes-sandbox` crate is untouched by this (no `hermes-net` dependency). When the F4 WFP allow-list exists, `hermes_launch::legacy::fixes::AGENT_HOSTS` lists the hosts to permit for `ServerList`, and the prefetch remains the path for `Blocked`.
+
+#### 5.3.2 Decision: servers on this PC (AppContainer loopback exemption)
+
+**Problem.** A sandboxed instance could not join a server running on the same PC: `localhost:25565`, the PC's own LAN address (`192.168.x.y:25565`) and Docker/WSL host addresses all timed out. AppContainer network isolation treats every address of the local machine as loopback; `internetClient`/`privateNetworkClientServer` do not lift it.
+
+**Findings (Windows 11 26200, `hermes-sandbox/tests/server_io.rs`, JDK 21):**
+
+| Experiment | Result |
+|---|---|
+| Sandboxed client → unsandboxed listener on `127.0.0.1` and on the LAN IP, no exemption | both time out |
+| Same, after `NetworkIsolationSetAppContainerConfig` adds the container SID (called from a **non-elevated** Medium-IL process; also `CheckNetIsolation LoopbackExempt -a -n=...` non-elevated) | both connect, also **without** `privateNetworkClientServer` |
+| Unsandboxed client → sandboxed listener (`internetClientServer` + `privateNetworkClientServer`) with the exemption | still times out: the exemption is outbound only. Inbound loopback into an AppContainer needs `CheckNetIsolation LoopbackExempt -is` (a debug mode that lasts while the tool runs) or IoT Core's `IoTInboundLoopbackPolicy` |
+
+Microsoft's documentation does not state an elevation requirement for `NetworkIsolationSetAppContainerConfig`/`NetworkIsolationGetAppContainerConfig` (it says the Set call takes the full list, so callers must read and preserve the existing entries); the IPC guide says unpackaged-to-packaged loopback exemptions are for "sideload or debugging scenarios where you have local access to the machine, and you have administrator privileges". Measured here: the user's own profiles can be exempted without elevation. Not verified on a true standard (non-admin) account.
+
+Sources: [NetworkIsolationSetAppContainerConfig](https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-networkisolationsetappcontainerconfig), [NetworkIsolationGetAppContainerConfig](https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-networkisolationgetappcontainerconfig), [Interprocess communication: loopback](https://learn.microsoft.com/en-us/windows/apps/develop/communication/interprocess-communication), [Communicating with localhost (IoT Core)](https://learn.microsoft.com/en-us/previous-versions/windows/iot-core/develop-your-app/loopback).
+
+**Alternatives rejected.** (b) A launcher-side relay: the AppContainer cannot reach *anything* on its own PC, including a Hermes listener, so a relay would itself need the exemption (or a named-pipe shim plus a Java `SocketImpl`/proxy hack in the game). (c) Running local servers in the same AppContainer: the exemption only helps outbound, inbound into an AppContainer stays blocked, and Docker or third-party servers are not ours to start. (d) WFP permit filters keyed on the package SID: need elevation and a service (F4).
+
+**Decision.** A per-instance permission **"Servers on this PC"** (`SandboxPolicy::loopback`, override `PermissionOverrides::loopback`): **Allow** in Balanced (and Off, where nothing is isolated), **Deny** in Strict. `Sandbox::spawn` keeps the firewall's exemption list in sync at every isolated launch (`hermes_sandbox::loopback_exempt_for`: Allow **and** network "Allow all"): it adds the instance's container SID, or removes it when the policy denies it, always preserving the other entries (read-modify-write). Adding is best effort: on failure the game still starts, `SpawnReport::loopback` is `Failed { code }` and the UI shows a notice with the manual `CheckNetIsolation` command. Removing fails closed (the launch aborts if a no-longer-allowed exemption cannot be removed). Deleting an instance removes its exemption. "Ask" is not offered (the exemption must exist before the game connects; no broker prompt yet).
+
+**Trade-off.** The exemption opens every local service to the game, not only Minecraft servers (local databases, dev servers, admin UIs, Discord's local RPC, a Docker API bound to localhost). That is why Strict denies it and the UI explains it; Balanced already allows the whole internet, and joining one's own server is the common case. Isolated **local servers** (`ServerIsolation::AppContainer`) never get the exemption: it would not let clients on this PC in, only let the server reach local services.
 
 ---
 
@@ -812,7 +868,7 @@ Guidelines:
 | R3 | **Non-obvious leaks** (volumes without ACLs, GDI capture, keyboard state, objects with an `ALL APPLICATION PACKAGES` DACL) | Medium | High | Canaries; document residuals honestly in the UI and docs. |
 | R4 | The **Minecraft token** remains stealable with an open network | Certain | Medium (24 h, game account) | §7.3; more restrictive default network for instances with "unknown" mods (open decision). |
 | R5 | **Kernel surface via the GPU** (kernel-mode driver) remains | Certain | High (rare) | Out of scope; recommend up-to-date drivers; Windows Sandbox/VM as a future "lab". |
-| R6 | **Features that require elevation** (WFP, loopback exemption, firewall rules) | Certain | Medium | Optional, minimal helper service; without it: Allow/Block. |
+| R6 | **Features that require elevation** (WFP, firewall rules; the loopback exemption did not need it on the machines measured, §5.3.2) | Certain | Medium | Optional, minimal helper service; without it: Allow/Block. |
 | R7 | Breaking mods that depend on `user.home`, child processes, loopback, Discord IPC, natives in `tmp`, or `toRealPath` | High | Medium | Map them in a mod compatibility database; per-instance exceptions with a warning; the broker covers common cases; virtual drive for canonicalization (§2.8). |
 | R8 | **`sandbox-exec` removed** in a future macOS version | Low–medium | High (macOS) | Monitor betas; plan B: App Sandbox with a helper process per profile (degraded). |
 | R9 | **Restricted user namespaces** (Ubuntu/AppArmor, corporate hardening) | Medium | Medium | System `bwrap`; fallback to Landlock + seccomp without namespaces. |
