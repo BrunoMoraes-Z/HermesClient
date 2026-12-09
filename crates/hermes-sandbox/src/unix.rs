@@ -133,6 +133,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
             acl_grants: vec![],
             virtual_drive: None,
             extra_drives: Vec::new(),
+            loopback: crate::LoopbackStatus::NotApplicable,
         },
         stdout,
         stderr,

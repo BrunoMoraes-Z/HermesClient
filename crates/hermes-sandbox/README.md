@@ -38,7 +38,12 @@ Other items:
   Technical English `Display`; `SandboxError` and `SandboxEvent` implement `hermes_core::Localize`
   (Fluent ids `sandbox-*` in `locales/en-US` and `locales/pt-BR`, same ids, checked by a unit test).
 - `SpawnOptions::stdin_pipe` → `GameProcess::take_stdin()` (`ProcessInput`, tokio `AsyncWrite`); `GameProcess::resource_usage()` → `ResourceUsage { cpu_time, working_set_bytes, private_bytes }` (`GetProcessTimes` + `GetProcessMemoryInfo`; Linux `/proc`).
-- `SpawnOptions::allow_inbound` grants `internetClientServer` + `privateNetworkClientServer` (listening servers, see "Inbound connections").
+- `SpawnOptions::allow_inbound` grants `internetClientServer` + `privateNetworkClientServer` (listening servers, see "Servers on this PC").
+- Servers on this PC: `loopback_exempt_for(&SandboxPolicy)` (Allow + network "Allow all" + isolated);
+  `Sandbox::spawn` syncs the container's loopback exemption with it and reports
+  `SpawnReport::loopback: LoopbackStatus { NotApplicable, Exempt, Blocked, Failed { code } }`.
+  Windows: `set_loopback_exemption(&InstanceId, bool)` (e.g. on instance deletion) and
+  `is_loopback_exempt(&InstanceId)`.
 - `Capability { InternetClient, InternetClientServer, PrivateNetworkClientServer, Microphone }` and
   `capabilities_for(&SandboxPolicy, &SpawnOptions)`: network capabilities per `NetworkPolicy`
   (+ LAN), `microphone` only for `Permission::Allow` (`Ask`/`Deny` grant nothing). The microphone
@@ -140,6 +145,21 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
    inheritably for directories. So `C:\Program Files\Java` is never touched. Every change is
    returned in `SpawnReport::acl_grants` and merged into the JSON ledger (`acl_ledger`);
    `revoke_ledger` removes the SID's explicit ACEs (and the Low label if we set it).
+   **Mouse capture:** `ClipCursor` and `SetCursorPos` need `WINSTA_WRITEATTRIBUTES` on the
+   window station, which `WinSta0` grants only to the logon SID, so inside the AppContainer both
+   failed with `ERROR_ACCESS_DENIED` and the captured (hidden) cursor left the game window
+   (GLFW/LWJGL 3 and LWJGL 2 confine it with `ClipCursor` and re-centre it with `SetCursorPos`).
+   No `JOB_OBJECT_UILIMIT_*` flag is involved (each one alone, measured). `spawn` adds an ACE
+   for the container SID with exactly `WINSTA_WRITEATTRIBUTES` before `CreateProcessW` (the
+   access is evaluated when the process connects to the window station) and removes the
+   container's ACEs when the `GameProcess` is dropped (`windows/winsta.rs`). The rest of that
+   right stays closed by the Job: `SYSTEMPARAMETERS` (`SystemParametersInfo` writes),
+   `DISPLAYSETTINGS` (Strict) and the clipboard limits. `SetCursorPos` is also refused (UIPI,
+   no error code) while a higher-IL window has the focus; the game only re-centres the cursor
+   while its own window is focused. Measured by `tests/cursor_clip.rs` (ignored: interactive
+   desktop), window in the foreground: without the ACE Balanced/Strict `ClipCursor` and
+   `SetCursorPos` → `0x80070005`; with it both succeed and take effect (`GetClipCursor`,
+   `GetCursorPos`), like unsandboxed and `Off`.
 5. `CreateProcessW` with `STARTUPINFOEXW`: `HANDLE_LIST` (only NUL stdin + stdout/stderr pipes are
    inherited), `JOB_LIST` (process is in the Job from creation, no race),
    `CHILD_PROCESS_POLICY = RESTRICTED` when children are not allowed, `MITIGATION_POLICY`,
@@ -311,14 +331,30 @@ Practical findings that shaped the code:
 11. **WMI/PDH (oshi)** queries are denied inside the AppContainer (`Win32_Processor`,
     `Win32_PhysicalMemory`, Perflib registry): harmless warnings, missing data in crash reports.
 
-## Inbound connections (local servers)
+## Servers on this PC (loopback)
 
-`SpawnOptions::allow_inbound` lets a sandboxed process listen (`internetClientServer`,
-`privateNetworkClientServer`). **Measured on Windows 11 26200** (`tests/server_io.rs`, ignored
-tests, JDK 21): with those capabilities a sandboxed Java listener on `0.0.0.0` is **not**
-reachable from an unsandboxed process on the same PC, neither via `127.0.0.1` nor via the PC's
-LAN address (connection times out); and a sandboxed client cannot reach an unsandboxed listener
-on this PC either. AppContainer loopback isolation covers every local address; only
-`CheckNetIsolation LoopbackExempt` / `NetworkIsolationSetAppContainerConfig` (elevation, global
-state) lift it, and Hermes does not use them. Remote machines can connect once a firewall rule
-allows the port.
+AppContainer network isolation treats **every address of the PC itself** as loopback:
+`127.0.0.1`, `::1`, the PC's LAN address and Hyper-V/WSL/Docker adapters, in both directions. The
+network capabilities do not lift it; only the firewall's loopback exemption list does
+(`NetworkIsolationGetAppContainerConfig` / `NetworkIsolationSetAppContainerConfig`, the list
+`CheckNetIsolation LoopbackExempt` edits). `windows/loopback.rs` edits it read-modify-write (the
+Set call replaces the whole list; other apps' entries are kept).
+
+**Measured on Windows 11 26200** (`tests/server_io.rs`, ignored tests, JDK 21):
+
+- Without the exemption a sandboxed client cannot reach a listener of this PC over `127.0.0.1`
+  nor the LAN address (timeouts).
+- With it (`loopback_permission_lets_sandboxed_client_reach_this_pc`) both connect, even without
+  `privateNetworkClientServer`. Adding/removing the exemption of the user's own profile needs
+  **no elevation** (Medium IL, admin group deny-only; a true standard account is not verified:
+  a failure is reported as `LoopbackStatus::Failed` and the game still starts).
+- The exemption is **outbound only**: with `allow_inbound` (`internetClientServer` +
+  `privateNetworkClientServer`) and the exemption, a sandboxed listener on `0.0.0.0` is still
+  unreachable from this PC (`inbound_listener_reachability`). Inbound loopback needs
+  `CheckNetIsolation LoopbackExempt -is` (a debug mode that lasts while the tool runs), which
+  Hermes does not use. Remote machines can connect once a firewall rule allows the port. Hence
+  local servers run JobOnly by default, and isolated local servers get no exemption.
+
+Policy: `SandboxPolicy::loopback` is Allow in Balanced, Deny in Strict (see
+`docs/02-sandbox.md` §5.3.2). The exemption also opens other local services (databases, dev
+servers, local RPC endpoints) to the game, which is why Strict denies it.

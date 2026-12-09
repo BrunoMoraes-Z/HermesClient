@@ -4,8 +4,10 @@
 pub mod acl;
 pub mod appcontainer;
 mod job;
+pub(crate) mod loopback;
 mod util;
 pub(crate) mod vdrive;
+mod winsta;
 
 use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
@@ -57,6 +59,8 @@ pub struct ProcessInner {
     process: Arc<OwnedHandle>,
     job: OwnedHandle,
     port: Arc<OwnedHandle>,
+    /// Removes the window-station ACE added for this process when it is dropped.
+    _cursor_grant: Option<winsta::CursorGrant>,
 }
 
 impl Drop for ProcessInner {
@@ -176,6 +180,54 @@ pub fn revoke_ledger(path: &Path) -> Result<(), SandboxError> {
             message: format!("{} grants could not be revoked", ledger.grants.len()),
         }),
     }
+}
+
+/// Makes the loopback exemption of `container` match the policy before the process starts.
+///
+/// Adding is best effort: without it the game still runs, only servers on this PC are
+/// unreachable ([`crate::LoopbackStatus::Failed`]). Removing fails closed: an exemption the
+/// policy no longer allows but that cannot be removed aborts the launch. If the list cannot even
+/// be read, a stale exemption cannot be confirmed (and none was installed by this launch).
+fn sync_loopback(container: &str, want: bool) -> Result<crate::LoopbackStatus, SandboxError> {
+    use crate::LoopbackStatus;
+    if want {
+        return Ok(match loopback::set_exempt(container, true) {
+            Ok(changed) => {
+                tracing::debug!(container, changed, "loopback exemption on");
+                LoopbackStatus::Exempt
+            }
+            Err(e) => {
+                tracing::warn!(container, error = %e, "could not exempt the AppContainer from loopback isolation");
+                let code = match e {
+                    SandboxError::Os { code, .. } => code,
+                    _ => 0,
+                };
+                LoopbackStatus::Failed { code }
+            }
+        });
+    }
+    match loopback::is_exempt(container) {
+        Ok(true) => {
+            loopback::set_exempt(container, false)?;
+            tracing::debug!(container, "loopback exemption removed");
+        }
+        Ok(false) => {}
+        Err(e) => tracing::warn!(container, error = %e, "could not read the loopback exemption list"),
+    }
+    Ok(LoopbackStatus::Blocked)
+}
+
+/// Adds or removes the loopback exemption of `instance`'s AppContainer (e.g. removing it when the
+/// instance is deleted). [`crate::Sandbox::spawn`] already keeps it in sync with the policy at
+/// every launch ([`crate::loopback_exempt_for`]). Returns whether the firewall's exemption list
+/// changed; other entries are preserved. Works whether or not the profile exists.
+pub fn set_loopback_exemption(instance: &hermes_core::InstanceId, exempt: bool) -> Result<bool, SandboxError> {
+    loopback::set_exempt(&crate::appcontainer_name(instance), exempt)
+}
+
+/// Whether `instance`'s AppContainer is loopback-exempt (can reach servers on this PC).
+pub fn is_loopback_exempt(instance: &hermes_core::InstanceId) -> Result<bool, SandboxError> {
+    loopback::is_exempt(&crate::appcontainer_name(instance))
 }
 
 fn java_home(java: &Path) -> Option<PathBuf> {
@@ -392,6 +444,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
         acl_grants: vec![],
         virtual_drive: opts.virtual_drive.clone(),
         extra_drives: opts.extra_drives.clone(),
+        loopback: crate::LoopbackStatus::NotApplicable,
     };
 
     let container_name = crate::appcontainer_name(&plan.instance);
@@ -399,6 +452,7 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
     let mut cap_sids: Vec<LocalSid> = Vec::new();
     let mut caps: Vec<SID_AND_ATTRIBUTES> = Vec::new();
     let mut sec_caps = SECURITY_CAPABILITIES::default();
+    let mut cursor_grant = None;
     if let Some(sid) = &container_sid {
         let sid_str = sid_to_string(sid.0)?;
         report.appcontainer_name = Some(container_name.clone());
@@ -431,6 +485,18 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
                 }
             }
         }
+
+        // Mouse capture (`ClipCursor`/`SetCursorPos`) needs `WINSTA_WRITEATTRIBUTES`; see
+        // `winsta`. Not fatal: only cursor confinement depends on it.
+        cursor_grant = match winsta::allow_cursor(sid.0) {
+            Ok(grant) => Some(grant),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not let the AppContainer capture the cursor");
+                None
+            }
+        };
+
+        report.loopback = sync_loopback(&container_name, crate::loopback_exempt_for(policy))?;
 
         let wanted_caps = crate::capabilities_for(policy, opts);
         for c in wanted_caps {
@@ -564,6 +630,6 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
         stderr: Some(ProcessOutput { inner: stderr }),
         stdin,
         events: Some(rx),
-        inner: ProcessInner { process, job: job.job, port: job.port },
+        inner: ProcessInner { process, job: job.job, port: job.port, _cursor_grant: cursor_grant },
     })
 }

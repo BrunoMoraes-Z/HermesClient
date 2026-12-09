@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use hermes_core::InstanceId;
 use hermes_core::launch::{Arg, FsGrants, LaunchPlan, LogFormat, NetworkIntent};
-use hermes_core::sandbox::{NetworkPolicy, SandboxPolicy, SandboxProfile};
-use hermes_sandbox::{Sandbox, SpawnOptions};
+use hermes_core::sandbox::{NetworkPolicy, Permission, SandboxPolicy, SandboxProfile};
+use hermes_sandbox::{LoopbackStatus, Sandbox, SpawnOptions, SpawnReport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn system32(exe: &str) -> PathBuf {
@@ -80,7 +80,10 @@ async fn stdin_is_nul_by_default() {
 }
 
 /// Measures whether a sandboxed listener (inbound capabilities granted) is reachable from this
-/// (unsandboxed) process over loopback and over the machine's LAN address. Ignored: needs a
+/// (unsandboxed) process over loopback and over the machine's LAN address. Measured on Windows 11
+/// 26200: it is not, **even with the loopback exemption** the Balanced launch installs (inbound
+/// loopback into an AppContainer needs `CheckNetIsolation LoopbackExempt -is`, a debug mode that
+/// lasts while that tool runs). Ignored: needs a
 /// JDK 11–23 (`HERMES_TEST_JAVA`, default `C:\Program Files\Java\jdk-21\bin\java.exe`), opens a
 /// port and may trigger a firewall prompt. Run with
 /// `cargo test -p hermes-sandbox --test server_io -- --ignored --nocapture`.
@@ -134,7 +137,9 @@ async fn inbound_listener_reachability() {
 
 /// The reverse direction: a sandboxed **client** (`internetClient` + LAN) connecting to a
 /// listener of this unsandboxed process over loopback and the LAN address (what a sandboxed game
-/// joining a server on the same PC does). Ignored, same requirements as above.
+/// joining a server on the same PC does). Works because the Balanced policy exempts the
+/// container from loopback isolation (see `loopback_permission_lets_sandboxed_client_reach_this_pc`
+/// for the denied case). Ignored, same requirements as above.
 #[tokio::test]
 #[ignore]
 async fn sandboxed_client_reaches_host_listener() {
@@ -177,4 +182,81 @@ async fn sandboxed_client_reaches_host_listener() {
         accepted += 1;
     }
     eprintln!("sandboxed client: {s:?}; host accepted {accepted} connection(s)");
+}
+
+/// Runs `Connect.java` in the AppContainer of `id` against a listener of this (unsandboxed)
+/// process, over `127.0.0.1` and this PC's LAN address. Returns (program output, accepted).
+async fn connect_from_sandbox(java: &Path, id: &str, policy: &SandboxPolicy) -> (String, usize, SpawnReport) {
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let lan = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|u| u.connect("192.0.2.1:9").map(|_| u))
+        .and_then(|u| u.local_addr())
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".into());
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("Connect.java");
+    std::fs::write(
+        &src,
+        format!(
+            "public class Connect {{ public static void main(String[] a) {{ for (String h : new String[]{{\"127.0.0.1\", \"{lan}\"}}) {{\n\
+             try (var s = new java.net.Socket()) {{ s.connect(new java.net.InetSocketAddress(h, {port}), 3000); System.out.println(h + \" ok\"); }}\n\
+             catch (Exception e) {{ System.out.println(h + \" \" + e); }} }} }} }}"
+        ),
+    )
+    .unwrap();
+    let mut p = plan(id, java.to_path_buf(), &src.display().to_string(), &[], dir.path());
+    p.fs.read_only.push(src.clone());
+    // No `allow_lan`: what a default game launch gets.
+    let mut proc = Sandbox::spawn(&p, policy, &SpawnOptions::default()).unwrap();
+    let report = proc.report().clone();
+    let mut out = proc.take_stdout().unwrap();
+    let mut s = String::new();
+    out.read_to_string(&mut s).await.unwrap();
+    proc.wait().await.unwrap();
+    let mut accepted = 0;
+    while listener.accept().is_ok() {
+        accepted += 1;
+    }
+    (s, accepted, report)
+}
+
+/// "Servers on this PC": with the policy's loopback permission the launch exempts the container
+/// and the sandboxed client reaches a listener of this PC over `127.0.0.1` and the LAN address;
+/// with it denied (Strict's default) the same launch removes the exemption and both time out.
+/// Ignored: needs a JDK 11–23 (`HERMES_TEST_JAVA`) and changes the firewall's loopback exemption
+/// list (only for the test container, removed at the end). Run with
+/// `cargo test -p hermes-sandbox --test server_io loopback -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn loopback_permission_lets_sandboxed_client_reach_this_pc() {
+    let java = PathBuf::from(
+        std::env::var("HERMES_TEST_JAVA").unwrap_or_else(|_| r"C:\Program Files\Java\jdk-21\bin\java.exe".into()),
+    );
+    if !java.is_file() {
+        eprintln!("skipped: no {}", java.display());
+        return;
+    }
+    let id = "hermes-test-loopback";
+    let instance = InstanceId::parse(id).unwrap();
+    let allowed = policy(NetworkPolicy::AllowAll);
+    assert_eq!(allowed.loopback, Permission::Allow, "Balanced allows servers on this PC");
+    let (out, accepted, report) = connect_from_sandbox(&java, id, &allowed).await;
+    eprintln!("allowed: {out:?}; host accepted {accepted}; {:?}", report.loopback);
+    assert_eq!(report.loopback, LoopbackStatus::Exempt);
+    assert!(hermes_sandbox::is_loopback_exempt(&instance).unwrap());
+    assert_eq!(out.matches(" ok").count(), 2, "{out}");
+    assert_eq!(accepted, 2);
+
+    let denied = SandboxPolicy { loopback: Permission::Deny, ..allowed };
+    let (out, accepted, report) = connect_from_sandbox(&java, id, &denied).await;
+    eprintln!("denied: {out:?}; host accepted {accepted}; {:?}", report.loopback);
+    assert_eq!(report.loopback, LoopbackStatus::Blocked);
+    assert!(!hermes_sandbox::is_loopback_exempt(&instance).unwrap());
+    assert_eq!(out.matches(" ok").count(), 0, "{out}");
+    assert_eq!(accepted, 0);
+
+    // Idempotent and harmless when already removed.
+    assert!(!hermes_sandbox::set_loopback_exemption(&instance, false).unwrap());
 }

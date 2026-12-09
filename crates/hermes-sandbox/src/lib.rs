@@ -46,7 +46,9 @@ pub use crate::cmdline::appcontainer_name;
 pub use crate::ledger::{AclGrant, AclLedger, GrantAccess};
 pub use crate::vdrive::{DriveMapping, VirtualDrive, VirtualDriveGuard, host_any, map_any, mapping_for};
 #[cfg(windows)]
-pub use crate::windows::{capability_sid_string, delete_appcontainer_profile, revoke_ledger};
+pub use crate::windows::{
+    capability_sid_string, delete_appcontainer_profile, is_loopback_exempt, revoke_ledger, set_loopback_exemption,
+};
 
 #[cfg(unix)]
 mod unix;
@@ -145,9 +147,9 @@ pub struct SpawnOptions {
     pub stdin_pipe: bool,
     /// Lets the process **accept inbound connections** (a server listening on a port): grants
     /// `internetClientServer` and `privateNetworkClientServer`. Only effective with
-    /// [`NetworkPolicy::AllowAll`]. Default: `false`. Loopback stays blocked by the
-    /// AppContainer (no exemption is ever installed): clients on the same PC cannot connect to
-    /// a sandboxed listener (see `README.md`, "Inbound connections").
+    /// [`NetworkPolicy::AllowAll`]. Default: `false`. Clients on the same PC can only connect to
+    /// a sandboxed listener when the container is loopback-exempt ([`loopback_exempt_for`]; see
+    /// `README.md`, "Servers on this PC").
     pub allow_inbound: bool,
 }
 
@@ -301,6 +303,37 @@ pub struct SpawnReport {
     /// Other virtual drives (e.g. a system JDK home), see [`SpawnOptions::extra_drives`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_drives: Vec<DriveMapping>,
+    /// Whether the process can reach servers on this PC (loopback exemption, Windows).
+    #[serde(default)]
+    pub loopback: LoopbackStatus,
+}
+
+/// Servers on this PC (`localhost`, the PC's LAN addresses, Docker/WSL host addresses) as
+/// applied at launch; see [`loopback_exempt_for`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum LoopbackStatus {
+    /// No AppContainer (`Off` profile, or not Windows): nothing restricts loopback.
+    #[default]
+    NotApplicable,
+    /// The container is loopback-exempt.
+    Exempt,
+    /// The policy does not allow it: the container is not exempt.
+    Blocked,
+    /// The policy allows it but the exemption could not be installed (Win32 error `code`, e.g.
+    /// `5` = access denied for accounts that may not change the firewall's exemption list).
+    /// The game runs without it.
+    Failed { code: u32 },
+}
+
+/// Whether an isolated launch with `policy` exempts the instance's AppContainer from loopback
+/// isolation: [`SandboxPolicy::loopback`] is [`Permission::Allow`] and the network is
+/// [`NetworkPolicy::AllowAll`] (Strict's server list and "Blocked" never get it). Without the
+/// exemption an AppContainer cannot connect to any address of its own PC, in either direction.
+pub fn loopback_exempt_for(policy: &SandboxPolicy) -> bool {
+    policy.profile != SandboxProfile::Off
+        && policy.network == NetworkPolicy::AllowAll
+        && policy.loopback == Permission::Allow
 }
 
 /// Job Object (completion port) and process lifecycle events.
@@ -511,7 +544,7 @@ mod tests {
     use hermes_core::instance::{PermissionOverrides, SandboxSettings};
     use hermes_core::sandbox::{NetworkPolicy, Permission, SandboxPolicy, SandboxProfile};
 
-    use super::{Capability, SpawnOptions, capabilities_for};
+    use super::{Capability, SpawnOptions, capabilities_for, loopback_exempt_for};
 
     fn caps(settings: &SandboxSettings, lan: bool) -> Vec<Capability> {
         capabilities_for(&settings.resolve(), &SpawnOptions { allow_lan: lan, ..SpawnOptions::default() })
@@ -578,5 +611,28 @@ mod tests {
         assert!(capabilities_for(&blocked, &opts).is_empty());
         let both = SpawnOptions { allow_lan: true, ..opts };
         assert_eq!(capabilities_for(&allow, &both).len(), 3, "no duplicate LAN capability");
+    }
+
+    #[test]
+    fn loopback_exemption_needs_allow_and_open_network() {
+        let balanced = SandboxPolicy::for_profile(SandboxProfile::Balanced);
+        assert!(loopback_exempt_for(&balanced));
+        assert!(!loopback_exempt_for(&SandboxPolicy::for_profile(SandboxProfile::Strict)));
+        // No container, nothing to exempt.
+        assert!(!loopback_exempt_for(&SandboxPolicy::for_profile(SandboxProfile::Off)));
+        for (network, loopback) in [
+            (NetworkPolicy::Blocked, Permission::Allow),
+            (NetworkPolicy::ServerList, Permission::Allow),
+            (NetworkPolicy::AllowAll, Permission::Ask),
+            (NetworkPolicy::AllowAll, Permission::Deny),
+        ] {
+            let p = SandboxPolicy { network: network.clone(), loopback, ..balanced.clone() };
+            assert!(!loopback_exempt_for(&p), "{network:?} {loopback:?}");
+        }
+        let mut strict = SandboxSettings { profile: SandboxProfile::Strict, ..Default::default() };
+        strict.overrides.network = Some(NetworkPolicy::AllowAll);
+        assert!(!loopback_exempt_for(&strict.resolve()), "Strict stays strict unless loopback is overridden too");
+        strict.overrides.loopback = Some(Permission::Allow);
+        assert!(loopback_exempt_for(&strict.resolve()));
     }
 }
