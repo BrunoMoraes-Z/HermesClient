@@ -370,6 +370,7 @@ local-friends-title = Como seus amigos entram
 local-friends-this-pc = Neste PC
 local-friends-lan = Mesma rede (Wi-Fi)
 local-friends-internet = Pela internet é preciso abrir a porta no roteador ou usar uma VPN.
+local-friends-sandbox = Pelo Hermes neste PC: as instâncias precisam da permissão “Servidores neste PC” (permitida no Equilibrado, bloqueada no Estrito).
 local-install-output = Saída do servidor
 local-wizard-install-hint = Pode fechar: a instalação continua no painel de tarefas e o servidor aparece na Central.
 local-install-cancel = Cancelar instalação

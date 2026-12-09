@@ -1472,6 +1472,11 @@ impl HermesApp {
         if profile == SandboxProfile::Strict && policy.microphone == Permission::Allow {
             mic_notes.push((t(cx, "perm-microphone-strict-note"), c.warning));
         }
+        let mut loopback_notes = Vec::new();
+        if isolated && policy.loopback == Permission::Allow && policy.network != NetworkPolicy::AllowAll {
+            // `hermes_sandbox::loopback_exempt_for`: only with the network allowed.
+            loopback_notes.push((t(cx, "perm-loopback-network-note"), c.warning));
+        }
         let rows: Vec<PermRow> = vec![
             PermRow {
                 glyph: IconName::FolderLock,
@@ -1490,6 +1495,19 @@ impl HermesApp {
                 kind: Some(PermKind::Network),
                 source: source(overrides.network.is_some()),
                 notes: net_notes,
+            },
+            PermRow {
+                glyph: IconName::Monitor,
+                title: "perm-loopback",
+                desc: "perm-loopback-desc",
+                // "Ask" cannot be honoured (the exemption is set at launch): it grants nothing.
+                value: perm_label(
+                    if policy.loopback == Permission::Allow { Permission::Allow } else { Permission::Deny },
+                    cx,
+                ),
+                kind: Some(PermKind::Loopback),
+                source: source(overrides.loopback.is_some()),
+                notes: loopback_notes,
             },
             PermRow {
                 glyph: IconName::Gpu,
@@ -1882,6 +1900,7 @@ enum PermSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PermKind {
     Network,
+    Loopback,
     Microphone,
     ServerPacks,
     Clipboard,
@@ -1905,6 +1924,8 @@ enum PermChoice {
 
 /// Values offered for `kind`. The microphone has no "Ask": the capability is fixed in the
 /// process token at launch and there is no broker to grant it later (`hermes_sandbox::capabilities_for`).
+/// Neither has "servers on this PC": the loopback exemption is set at launch
+/// (`hermes_sandbox::loopback_exempt_for`).
 fn perm_choices(kind: PermKind) -> Vec<(PermChoice, &'static str)> {
     match kind {
         PermKind::Network => vec![
@@ -1912,7 +1933,7 @@ fn perm_choices(kind: PermKind) -> Vec<(PermChoice, &'static str)> {
             (PermChoice::Network(NetworkPolicy::ServerList), "perm-net-list"),
             (PermChoice::Network(NetworkPolicy::Blocked), "perm-net-blocked"),
         ],
-        PermKind::Microphone => vec![
+        PermKind::Microphone | PermKind::Loopback => vec![
             (PermChoice::Permission(Permission::Allow), "perm-allow"),
             (PermChoice::Permission(Permission::Deny), "perm-deny"),
         ],
@@ -1929,6 +1950,7 @@ fn get_override(o: &hermes_core::instance::PermissionOverrides, kind: PermKind) 
     match kind {
         PermKind::Network => o.network.clone().map(PermChoice::Network),
         PermKind::Microphone => o.microphone.map(PermChoice::Permission),
+        PermKind::Loopback => o.loopback.map(PermChoice::Permission),
         PermKind::ServerPacks => o.server_resource_packs.map(PermChoice::Permission),
         PermKind::Clipboard => o.clipboard.map(PermChoice::Permission),
         PermKind::Links => o.open_links.map(PermChoice::Permission),
@@ -1949,6 +1971,7 @@ fn set_override(o: &mut hermes_core::instance::PermissionOverrides, kind: PermKi
             }
         }
         PermKind::Microphone => o.microphone = perm(&v),
+        PermKind::Loopback => o.loopback = perm(&v),
         PermKind::ServerPacks => o.server_resource_packs = perm(&v),
         PermKind::Clipboard => o.clipboard = perm(&v),
         PermKind::Links => o.open_links = perm(&v),
@@ -1963,6 +1986,9 @@ fn profile_choice(profile: SandboxProfile, kind: PermKind) -> PermChoice {
         // Only Allow grants the capability.
         PermKind::Microphone => {
             PermChoice::Permission(if p.microphone == Permission::Allow { Permission::Allow } else { Permission::Deny })
+        }
+        PermKind::Loopback => {
+            PermChoice::Permission(if p.loopback == Permission::Allow { Permission::Allow } else { Permission::Deny })
         }
         PermKind::ServerPacks => PermChoice::Permission(p.server_resource_packs),
         PermKind::Clipboard => PermChoice::Permission(p.clipboard),

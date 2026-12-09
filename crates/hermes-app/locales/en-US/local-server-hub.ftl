@@ -370,6 +370,7 @@ local-friends-title = How your friends join
 local-friends-this-pc = On this PC
 local-friends-lan = Same network (Wi-Fi)
 local-friends-internet = Over the internet you need to open the port on the router or use a VPN.
+local-friends-sandbox = From Hermes on this PC: instances need the “Servers on this PC” permission (allowed in Balanced, blocked in Strict).
 local-install-output = Server output
 local-wizard-install-hint = You can close this: the install continues in the tasks panel and the server shows in the Hub.
 local-install-cancel = Cancel install

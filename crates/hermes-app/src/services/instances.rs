@@ -207,7 +207,16 @@ impl InstanceList {
         self.instances.retain(|i| i.id != id);
         cx.notify();
         self.mutate(
-            move |r| r.delete(&iid),
+            move |r| {
+                let trash_path = r.delete(&iid)?;
+                // The firewall's loopback exemption outlives the instance otherwise. Restoring
+                // from the trash gets it back at the next launch (`Sandbox::spawn` syncs it).
+                #[cfg(windows)]
+                if let Err(e) = hermes_sandbox::set_loopback_exemption(&iid, false) {
+                    tracing::warn!(instance = %iid, "could not remove the loopback exemption: {e}");
+                }
+                Ok(trash_path)
+            },
             move |_, trash_path, cx| {
                 let Some(dest) = dest else { return };
                 let undo = ToastAction {

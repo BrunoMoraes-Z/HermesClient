@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use hermes_core::InstanceId;
 use hermes_core::launch::{Arg, FsGrants, LaunchPlan, LogFormat, NetworkIntent};
-use hermes_core::sandbox::{NetworkPolicy, SandboxPolicy, SandboxProfile};
+use hermes_core::sandbox::{NetworkPolicy, Permission, SandboxPolicy, SandboxProfile};
 use hermes_sandbox::{DriveMapping, GameProcess, Sandbox, SpawnOptions, VirtualDrive, VirtualDriveGuard, map_any};
 
 use crate::error::{Result, io_err};
@@ -160,6 +160,10 @@ pub fn spawn(req: &SpawnRequest) -> Result<Spawned> {
     policy.allow_child_processes = false;
     policy.extra_mounts.clear();
     policy.memory_limit_mb = req.memory_limit_mb;
+    // No loopback exemption for an isolated server: it would not let clients on this PC in
+    // (inbound loopback into an AppContainer stays blocked, measured), only let the server reach
+    // services on this PC.
+    policy.loopback = Permission::Deny;
     let process = Sandbox::spawn(&plan, &policy, &options)?;
     tracing::info!(
         identity = %req.identity,

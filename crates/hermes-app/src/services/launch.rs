@@ -144,6 +144,7 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     .map_err(internal_error)?
     .map_err(|e| user_error(&e))?;
     let pid = session.pid();
+    let (loopback, container) = (session.report().loopback, session.report().appcontainer_name.clone());
     let mut events = session.take_events().ok_or_else(|| internal_error("game events already taken"))?;
     let (tx, rx) = mpsc::unbounded_channel();
     let mut notices = Vec::new();
@@ -152,6 +153,14 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
         if notable {
             notices.push(message);
         }
+    }
+    if let hermes_sandbox::LoopbackStatus::Failed { code } = loopback {
+        // The game runs, but servers on this PC (localhost, LAN IP, Docker) are unreachable.
+        let message = Message::new("launch-loopback-failed")
+            .arg("code", u64::from(code))
+            .arg("container", container.unwrap_or_default());
+        let _ = tx.send(LogLine::localized(clock(None), LogKind::Warn, "hermes", message.clone()));
+        notices.push(message);
     }
     let (exit_tx, exit_rx) = oneshot::channel();
     let kill = CancellationToken::new();

@@ -474,6 +474,8 @@ perm-files = Files
 perm-files-desc = Only the instance folder (read and write). mods/, Java, libraries and assets are read-only.
 perm-network = Network
 perm-network-desc = Servers in the list + Mojang/Microsoft services. The strict list on Windows needs the helper service.
+perm-loopback = Servers on this PC
+perm-loopback-desc = Join servers running on this computer: localhost, its own network address and Docker or WSL. Also lets the game reach other local services, so Strict blocks it.
 perm-gpu = GPU and audio
 perm-gpu-desc = Access to the graphics driver and audio output.
 perm-microphone = Microphone
@@ -502,6 +504,7 @@ perm-reset-all = Reset all
 perm-microphone-windows-note = Windows applies its own microphone privacy setting to all desktop apps, so “Blocked” cannot stop the game from using the microphone yet.
 perm-microphone-strict-note = Strict blocks native libraries that mods extract. If voice chat does not start, use Balanced.
 perm-network-list-windows-note = “Restricted” needs the helper service, which is not available yet: on Windows the game runs with the network blocked.
+perm-loopback-network-note = Only applies while the network is “Allowed”.
 perm-off-note = The sandbox is off: overrides are kept, but only enforced when the instance runs isolated.
 mounts-title = Extra folders
 mounts-desc = Mapped into the instance. Useful to share screenshots or schematics.
@@ -523,6 +526,7 @@ memory-recommendation = Recommended for { $mods } mods: { $min }–{ $max } GB. 
 
 ## Launch
 launch-no-account = Add an account (Accounts and skins) before playing, or use “Play offline”.
+launch-loopback-failed = Windows did not let Hermes allow this instance to reach servers on this PC (error { $code }), so localhost and this PC's address will not connect. An administrator can allow it with: CheckNetIsolation LoopbackExempt -a -n={ $container }
 
 ## Logs console: selection and copy
 logs-copied = Copied

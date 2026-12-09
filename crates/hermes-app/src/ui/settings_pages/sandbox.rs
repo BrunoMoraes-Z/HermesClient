@@ -69,6 +69,13 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
             permission(policy.microphone, &c, cx),
         ),
         (
+            IconName::Monitor,
+            "settings-sandbox-perm-loopback",
+            "settings-sandbox-perm-loopback-desc",
+            // Only "Allow" exempts the container ("Ask" grants nothing).
+            permission(if policy.loopback == Permission::Allow { Permission::Allow } else { Permission::Deny }, &c, cx),
+        ),
+        (
             IconName::Package,
             "settings-sandbox-perm-packs",
             "settings-sandbox-perm-packs-desc",

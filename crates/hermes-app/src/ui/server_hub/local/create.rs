@@ -1928,7 +1928,11 @@ impl Wizard {
                         cx,
                     ))
                     .when_some(lan, |d, lan| d.child(copy_row(t(cx, "local-friends-lan"), lan, "local-copy-lan", cx)))
-                    .child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "local-friends-internet"))),
+                    .child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "local-friends-internet")))
+                    .when(cfg!(windows), |d| {
+                        // AppContainer loopback isolation (`hermes_sandbox::loopback_exempt_for`).
+                        d.child(div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "local-friends-sandbox")))
+                    }),
             );
         let right = div()
             .flex()

@@ -477,6 +477,8 @@ perm-files = Arquivos
 perm-files-desc = Somente a pasta da instância (leitura e escrita). mods/, Java, bibliotecas e assets em somente leitura.
 perm-network = Rede
 perm-network-desc = Servidores da lista + serviços Mojang/Microsoft. A lista estrita no Windows requer o serviço auxiliar.
+perm-loopback = Servidores neste PC
+perm-loopback-desc = Entrar em servidores rodando neste computador: localhost, o próprio endereço de rede e Docker ou WSL. Também deixa o jogo acessar outros serviços locais, por isso o Estrito bloqueia.
 perm-gpu = GPU e áudio
 perm-gpu-desc = Acesso ao driver gráfico e saída de áudio.
 perm-microphone = Microfone
@@ -505,6 +507,7 @@ perm-reset-all = Restaurar tudo
 perm-microphone-windows-note = O Windows aplica a própria configuração de privacidade do microfone a todos os apps da área de trabalho, então “Bloqueado” ainda não impede o jogo de usar o microfone.
 perm-microphone-strict-note = O Estrito bloqueia bibliotecas nativas extraídas por mods. Se o chat de voz não iniciar, use o Equilibrado.
 perm-network-list-windows-note = “Restrita” precisa do serviço auxiliar, ainda indisponível: no Windows o jogo roda com a rede bloqueada.
+perm-loopback-network-note = Só vale enquanto a rede estiver “Liberada”.
 perm-off-note = O sandbox está desligado: as substituições são mantidas, mas só valem quando a instância roda isolada.
 mounts-title = Pastas extras
 mounts-desc = Mapeadas para dentro da instância. Úteis para compartilhar screenshots ou schematics.
@@ -526,6 +529,7 @@ memory-recommendation = Recomendado para { $mods } mods: { $min }–{ $max } GB.
 
 ## Launch
 launch-no-account = Adicione uma conta (Contas e skins) antes de jogar, ou use “Jogar offline”.
+launch-loopback-failed = O Windows não deixou o Hermes permitir que esta instância acesse servidores neste PC (erro { $code }), então localhost e o endereço deste PC não vão conectar. Um administrador pode permitir com: CheckNetIsolation LoopbackExempt -a -n={ $container }
 
 ## Logs console: selection and copy
 logs-copied = Copiado
