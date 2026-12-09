@@ -1016,6 +1016,7 @@ impl Wizard {
                         let el = div()
                             .id(("local-build", i))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap(px(10.))
                             .h(px(36.))
@@ -1038,13 +1039,16 @@ impl Wizard {
                         .into_any_element()
                     })
                     .collect();
+                // Long build lists (e.g. Youer, "All builds") scroll inside a bounded box.
                 div()
+                    .id("local-build-list")
                     .flex()
                     .flex_col()
+                    .max_h(px(252.))
+                    .overflow_y_scroll()
                     .rounded(px(10.))
                     .border_1()
                     .border_color(c.border)
-                    .overflow_hidden()
                     .children(rows)
                     .into_any_element()
             }
