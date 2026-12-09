@@ -220,6 +220,9 @@ impl SandboxSettings {
         if let Some(v) = o.open_links {
             p.open_links = v;
         }
+        if let Some(v) = o.loopback {
+            p.loopback = v;
+        }
         p.extra_mounts = self.extra_mounts.clone();
         p
     }
@@ -238,6 +241,9 @@ pub struct PermissionOverrides {
     pub clipboard: Option<Permission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_links: Option<Permission>,
+    /// Servers on this PC (loopback), see [`SandboxPolicy::loopback`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback: Option<Permission>,
 }
 
 impl PermissionOverrides {
@@ -248,7 +254,7 @@ impl PermissionOverrides {
     /// Number of permissions overridden for the instance (e.g. the "+1" on the Sandbox chip).
     pub fn count(&self) -> usize {
         usize::from(self.network.is_some())
-            + [self.microphone, self.server_resource_packs, self.clipboard, self.open_links]
+            + [self.microphone, self.server_resource_packs, self.clipboard, self.open_links, self.loopback]
                 .iter()
                 .filter(|p| p.is_some())
                 .count()
@@ -414,6 +420,24 @@ mod tests {
         })
         .unwrap();
         assert!(text.contains("microphone = \"allow\""), "{text}");
+    }
+
+    #[test]
+    fn loopback_follows_the_profile_and_its_override() {
+        let strict = SandboxSettings { profile: SandboxProfile::Strict, ..Default::default() };
+        assert_eq!(strict.resolve().loopback, Permission::Deny);
+        let mut balanced = SandboxSettings::default();
+        assert_eq!(balanced.resolve().loopback, Permission::Allow);
+        balanced.overrides.loopback = Some(Permission::Deny);
+        assert_eq!(balanced.resolve().loopback, Permission::Deny);
+        assert_eq!(balanced.overrides.count(), 1);
+        let text = toml::to_string(&balanced).unwrap();
+        assert!(text.contains("loopback = \"deny\""), "{text}");
+        // A policy serialized before the field existed fails closed.
+        let mut json = serde_json::to_value(SandboxPolicy::for_profile(SandboxProfile::Balanced)).unwrap();
+        json.as_object_mut().unwrap().remove("loopback");
+        let old: SandboxPolicy = serde_json::from_value(json).unwrap();
+        assert_eq!(old.loopback, Permission::Deny);
     }
 
     #[test]

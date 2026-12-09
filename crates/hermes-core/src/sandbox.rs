@@ -49,6 +49,10 @@ pub enum MountMode {
     ReadWrite,
 }
 
+fn deny() -> Permission {
+    Permission::Deny
+}
+
 /// Effective resolved policy (profile + individual overrides).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxPolicy {
@@ -58,6 +62,13 @@ pub struct SandboxPolicy {
     pub server_resource_packs: Permission,
     pub clipboard: Permission,
     pub open_links: Permission,
+    /// Servers on this PC: connections to `localhost`, the PC's own LAN addresses and local
+    /// virtual networks (Docker, WSL). On Windows the AppContainer blocks them unless the
+    /// instance's container is loopback-exempt; only [`Permission::Allow`] exempts it ("Ask"
+    /// cannot be honoured and grants nothing). Only effective with [`NetworkPolicy::AllowAll`].
+    /// Missing in older serialized policies: denied (fail closed).
+    #[serde(default = "deny")]
+    pub loopback: Permission,
     /// Always `false` except for the `Off` profile.
     pub allow_child_processes: bool,
     pub extra_mounts: Vec<ExtraMount>,
@@ -75,6 +86,7 @@ impl SandboxPolicy {
                 server_resource_packs: Permission::Deny,
                 clipboard: Permission::Deny,
                 open_links: Permission::Deny,
+                loopback: Permission::Deny,
                 allow_child_processes: false,
                 extra_mounts: vec![],
                 memory_limit_mb: None,
@@ -86,6 +98,7 @@ impl SandboxPolicy {
                 server_resource_packs: Permission::Ask,
                 clipboard: Permission::Ask,
                 open_links: Permission::Ask,
+                loopback: Permission::Allow,
                 allow_child_processes: false,
                 extra_mounts: vec![],
                 memory_limit_mb: None,
@@ -97,6 +110,7 @@ impl SandboxPolicy {
                 server_resource_packs: Permission::Allow,
                 clipboard: Permission::Allow,
                 open_links: Permission::Allow,
+                loopback: Permission::Allow,
                 allow_child_processes: true,
                 extra_mounts: vec![],
                 memory_limit_mb: None,
