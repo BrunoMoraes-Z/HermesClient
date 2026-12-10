@@ -12,6 +12,7 @@ use crate::app::{GoBack, GoForward, HermesApp, Overlay, Route, SettingsSection, 
 use crate::i18n::{t, ta};
 use crate::services::AppModels;
 use crate::services::shortcuts::primary_display;
+use crate::services::updates::UpdateStatus;
 use crate::shortcuts::ShortcutAction;
 use crate::theme::colors;
 use crate::ui::widgets::{icon, keycap};
@@ -182,6 +183,42 @@ impl HermesApp {
                         }),
                     ),
             )
+            .child(self.render_rail_version(cx))
+            .into_any_element()
+    }
+
+    /// Launcher version under the account avatar; opens Settings → About & updates. Highlighted
+    /// (accent color and a dot) when an update is available or ready to install.
+    fn render_rail_version(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let version = crate::services::updates::CURRENT_VERSION;
+        let update = match &crate::services::updates::model(cx).read(cx).status {
+            UpdateStatus::Available(info) | UpdateStatus::Downloading { info, .. } => Some(info.version.to_string()),
+            UpdateStatus::Ready(staged) => Some(staged.version.clone()),
+            _ => None,
+        };
+        let tip = match &update {
+            Some(v) => ta(cx, "rail-update-available", crate::args![("version", v.clone())]),
+            None => ta(cx, "rail-version-tip", crate::args![("version", version)]),
+        };
+        let color = if update.is_some() { c.accent } else { c.subtle };
+        div()
+            .id("nav-version")
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(3.))
+            .max_w(px(64.))
+            .px(px(4.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.surface2))
+            .text_size(px(10.))
+            .text_color(color)
+            .when(update.is_some(), |d| d.child(div().flex_none().size(px(5.)).rounded_full().bg(c.accent)))
+            .child(div().truncate().child(ta(cx, "rail-version", crate::args![("version", version)])))
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(click(cx, |this, _, cx| this.navigate(Route::Settings(SettingsSection::About), cx)))
             .into_any_element()
     }
 

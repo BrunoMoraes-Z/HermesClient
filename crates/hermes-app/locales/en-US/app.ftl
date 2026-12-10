@@ -8,6 +8,9 @@ nav-discover = Discover
 nav-skins = Skins
 nav-settings = Settings
 topbar-search = Search or run a command…
+rail-version = v{ $version }
+rail-version-tip = Hermes Client { $version } — About & updates
+rail-update-available = Update available: { $version }
 
 ## Common actions
 action-play = Play
@@ -207,6 +210,8 @@ action-delete = Delete
 action-stop-instance = Stop instance
 action-preparing = Preparing…
 action-join-server = Join server
+action-open-world = Open world
+action-quick-join = Join a server or world
 breadcrumb-accounts = Accounts and skins
 palette-play-instance = Play { $name }
 instance-copy-name = { $name } (copy)
