@@ -130,9 +130,10 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
 2. **Job Object, always** (also for `Off`): `KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`;
    `ACTIVE_PROCESS = 1` when `allow_child_processes == false`; `JOB_MEMORY` when
    `memory_limit_mb` is set; completion port -> `SandboxEvent` thread.
-   UI restrictions (not in `Off`): `HANDLES`, `GLOBALATOMS`, `DESKTOP`, `EXITWINDOWS`,
-   `SYSTEMPARAMETERS`; `Strict` adds `DISPLAYSETTINGS`; clipboard read/write blocked in `Strict` or
-   when `clipboard == Deny`.
+   UI restrictions (not in `Off`): `GLOBALATOMS`, `DESKTOP`, `EXITWINDOWS`, `SYSTEMPARAMETERS`;
+   `Strict` adds `DISPLAYSETTINGS`; `HANDLES` plus clipboard read/write blocked in `Strict` or
+   when `clipboard == Deny`. `HANDLES` alone makes `GetClipboardData` fail
+   (`ERROR_INVALID_HANDLE`), which broke pasting into the game (`tests/clipboard.rs`).
 3. **AppContainer** (`Balanced`/`Strict`): `CreateAppContainerProfile` or, if it exists,
    `DeriveAppContainerSidFromAppContainerName` (`HermesClient.<instance-id>`; note the design doc
    says `Hermes.Instance.<uuid>`, the task spec's name was used). Capabilities: `internetClient`
@@ -291,7 +292,8 @@ Practical findings that shaped the code:
    machine also has an AMD iGPU, unused by the game).
    Original note: It is the main
    reason for the fallback in (2).
-4. **`HANDLES` UI restriction** may break IMEs/overlays (unvalidated with a real window).
+4. **`HANDLES` UI restriction** breaks pasting (measured) and may break IMEs/overlays; only
+   applied with the clipboard limits.
 5. **`extra_mounts`**: only the host path is granted; projecting `game_path` into the gameDir
    (junction) is TODO.
 6. ACL propagation on large trees is slow; grants are skipped when already present, but the first

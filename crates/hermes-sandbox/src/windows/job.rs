@@ -56,8 +56,7 @@ impl JobConfig {
         let ui = match policy.profile {
             SandboxProfile::Off => JOB_OBJECT_UILIMIT(0),
             SandboxProfile::Balanced | SandboxProfile::Strict => {
-                let mut ui = JOB_OBJECT_UILIMIT_HANDLES
-                    | JOB_OBJECT_UILIMIT_GLOBALATOMS
+                let mut ui = JOB_OBJECT_UILIMIT_GLOBALATOMS
                     | JOB_OBJECT_UILIMIT_DESKTOP
                     | JOB_OBJECT_UILIMIT_EXITWINDOWS
                     | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS;
@@ -66,7 +65,13 @@ impl JobConfig {
                     ui |= JOB_OBJECT_UILIMIT_DISPLAYSETTINGS;
                 }
                 if policy.profile == SandboxProfile::Strict || policy.clipboard == Permission::Deny {
-                    ui |= JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
+                    // `HANDLES` also makes `GetClipboardData` fail (`ERROR_INVALID_HANDLE`: the
+                    // data handle belongs to the process that copied), so it only comes with the
+                    // clipboard limits; measured in `tests/clipboard.rs`. Without it, UIPI still
+                    // stops the Low-IL container from messaging or hooking higher-IL windows.
+                    ui |= JOB_OBJECT_UILIMIT_HANDLES
+                        | JOB_OBJECT_UILIMIT_READCLIPBOARD
+                        | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
                 }
                 ui
             }
