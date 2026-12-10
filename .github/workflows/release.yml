@@ -2,7 +2,14 @@ name: Release
 
 # Pushing a tag `vX.Y.Z` (stable) or `vX.Y.Z-beta.N` (pre-release) builds the Windows installer and
 # portable zip, writes the signed update manifest (latest.json + latest.json.minisig) and publishes
-# a GitHub release. See docs/06-release.md.
+# a GitHub release. The launcher's self-update reads that manifest from the GitHub release.
+# See docs/06-release.md.
+#
+# Secrets come from the `production` environment (Settings -> Environments -> production):
+#   HERMES_MSA_CLIENT_ID        Microsoft Entra application id (same value as `.env`), required
+#   HERMES_CURSEFORGE_API_KEY   CurseForge API key (same value as `.env`), required
+#   HERMES_UPDATE_SIGNING_KEY   minisign secret key matching crates/hermes-update/keys/release.pub, required
+#   HERMES_MSA_SCOPE            optional OAuth scope override
 
 on:
   push:
@@ -23,6 +30,7 @@ jobs:
   windows:
     name: Build, sign and publish (Windows x86_64)
     runs-on: windows-latest
+    environment: production
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -45,6 +53,21 @@ jobs:
           "CHANNEL=$(if ($pre) { 'prerelease' } else { 'stable' })" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "PRERELEASE=$(if ($pre) { 'true' } else { 'false' })" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
+      # Fail fast (before the long build) when the environment is missing a secret: a release
+      # without them would ship without Microsoft login, CurseForge or self-update.
+      - name: Check the production secrets
+        shell: pwsh
+        env:
+          MSA_CLIENT_ID: ${{ secrets.HERMES_MSA_CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.HERMES_CURSEFORGE_API_KEY }}
+          UPDATE_SIGNING_KEY: ${{ secrets.HERMES_UPDATE_SIGNING_KEY }}
+        run: |
+          $missing = @()
+          if (-not $env:MSA_CLIENT_ID) { $missing += "HERMES_MSA_CLIENT_ID" }
+          if (-not $env:CURSEFORGE_API_KEY) { $missing += "HERMES_CURSEFORGE_API_KEY" }
+          if (-not $env:UPDATE_SIGNING_KEY) { $missing += "HERMES_UPDATE_SIGNING_KEY" }
+          if ($missing.Count -gt 0) { throw "missing secrets in the 'production' environment: $($missing -join ', ')" }
+
       - name: Install NSIS
         shell: pwsh
         run: |
@@ -60,7 +83,7 @@ jobs:
       - name: Build packages (installer + portable zip)
         shell: pwsh
         env:
-          # Optional: credentials baked into the release binary (empty when the secret is unset).
+          # Credentials baked into the release binary (checked above; the scope is optional).
           HERMES_BUILD_MSA_CLIENT_ID: ${{ secrets.HERMES_MSA_CLIENT_ID }}
           HERMES_BUILD_MSA_SCOPE: ${{ secrets.HERMES_MSA_SCOPE }}
           HERMES_BUILD_CURSEFORGE_API_KEY: ${{ secrets.HERMES_CURSEFORGE_API_KEY }}

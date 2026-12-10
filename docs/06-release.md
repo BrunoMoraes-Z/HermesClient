@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document | 06-release |
-| Status | Implemented for Windows x86_64 (installer, portable zip, self-update). Linux/macOS packaging not started. |
-| Date | 2026-12-07 |
+| Status | Implemented for Windows x86_64 (installer, portable zip, self-update). Signing key configured (key id `4BC4190277EFF9DF`). Linux/macOS packaging not started. |
+| Date | 2026-12-10 |
 | Scope | Windows packaging, release workflow, update manifest format, signing key management, update client behaviour |
 | Code | `packaging/windows/hermes.nsi`, `scripts/package-windows.ps1`, `crates/hermes-update`, `.github/workflows/{ci,release}.yml`, Settings → About & updates (`crates/hermes-app/src/ui/settings_pages/about.rs`, `src/services/updates.rs`) |
 
@@ -80,20 +80,36 @@ Uninstaller: `uninstall.exe` (`/S` for silent).
 ## 2. Release process
 
 1. Bump `version` in the root `Cargo.toml` (`[workspace.package]`), run the tests, merge.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`. A tag with a pre-release suffix
+2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`. A tag with a pre-release suffix
    (`v0.3.0-beta.1`) publishes a GitHub *pre-release* on the `prerelease` update channel.
-3. `.github/workflows/release.yml` (Windows runner):
-   1. checks that the tag equals the Cargo version;
-   2. runs the tests, builds the installer and the portable zip (`scripts/package-windows.ps1`);
+3. `.github/workflows/release.yml` (Windows runner, GitHub environment **`production`**):
+   1. checks that the tag equals the Cargo version and that the `production` environment defines
+      the required secrets (below), before the long build;
+   2. runs the tests, builds the installer and the portable zip (`scripts/package-windows.ps1`) with
+      the Microsoft client ID and the CurseForge API key baked in (`HERMES_BUILD_*`, read with
+      `option_env!`);
    3. creates a **draft** release with generated notes and uses them as the manifest notes;
    4. writes `latest.json` with `hermes-release manifest` (sizes and SHA-256 computed from the files);
    5. signs it with `hermes-release sign --key-env HERMES_UPDATE_SIGNING_KEY --expect-pubkey crates/hermes-update/keys/release.pub`
       (refuses a secret that does not match the committed public key) and verifies the result;
    6. uploads everything and publishes the release (`--latest` for stable releases).
-4. Edit the release notes on GitHub if needed. **Do not** edit `latest.json` by hand: any change
+4. Edit the release notes on GitHub if needed.
+
+Secrets of the `production` environment (*Settings → Environments → production*). The first two
+hold the same values as the local `.env`:
+
+| Secret | Required | Use |
+|---|---|---|
+| `HERMES_MSA_CLIENT_ID` | yes | Microsoft Entra application ID baked into the binary (`HERMES_BUILD_MSA_CLIENT_ID`) |
+| `HERMES_CURSEFORGE_API_KEY` | yes | CurseForge API key baked into the binary (`HERMES_BUILD_CURSEFORGE_API_KEY`) |
+| `HERMES_UPDATE_SIGNING_KEY` | yes | minisign secret key that signs `latest.json` (§5) |
+| `HERMES_MSA_SCOPE` | no | OAuth scope override (`HERMES_BUILD_MSA_SCOPE`) |
+
+Values baked into the binary can be extracted from it by anyone; this is expected for a public
+OAuth client ID and an application API key, and the runtime variables of `.env` still override them. **Do not** edit `latest.json` by hand: any change
    breaks its signature and clients will reject it (re-run the workflow instead).
 
-Clients on the stable channel read `https://github.com/BrunoMoraes-Z/HermesClient/releases/latest/download/latest.json`
+Self-update always comes from GitHub Releases. Clients on the stable channel read `https://github.com/BrunoMoraes-Z/HermesClient/releases/latest/download/latest.json`
 (GitHub's *latest* release never points to a pre-release or a draft). The pre-release channel
 lists releases through the GitHub REST API and takes the highest SemVer that publishes both
 manifest files.
@@ -214,11 +230,12 @@ self-update disabled (the settings page says so) and the release workflow refuse
 
    This writes `hermes-update.key` (secret, unencrypted minisign format) and `hermes-update.pub`.
    `minisign -G -W` produces a compatible key pair as well.
-2. Commit the public key: replace the comments in `crates/hermes-update/keys/release.pub` with the
+2. Commit the public key: replace the contents of `crates/hermes-update/keys/release.pub` with the
    two lines of `hermes-update.pub`.
-3. Add the secret: GitHub → *Settings → Secrets and variables → Actions → New repository secret*,
-   name `HERMES_UPDATE_SIGNING_KEY`, value = the full contents of `hermes-update.key`. Consider
-   restricting it to a protected `release` environment that only tag builds can use.
+3. Add the secret to the `production` environment: GitHub → *Settings → Environments → production
+   → Add environment secret*, name `HERMES_UPDATE_SIGNING_KEY`, value = the full contents of
+   `hermes-update.key` (or `gh secret set HERMES_UPDATE_SIGNING_KEY --env production < hermes-update.key`).
+   Consider adding a deployment-tag rule (`v*`) to the environment so only tag builds can use it.
 4. Keep an offline backup of `hermes-update.key` (e.g. a password manager) and delete other copies.
 
 ### 5.2 Rotation and compromise
