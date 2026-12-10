@@ -11,7 +11,6 @@ use sha1::Digest;
 
 use crate::error::{InstanceError, Result, io_err};
 use crate::fsutil::Trash;
-use crate::lock::ensure_not_running;
 
 pub use icons::{CONTENT_ICON_SIZE, ContentIconCache, extract_icon};
 pub use lockfile::{CONTENT_LOCK_FILE, ContentLock, ContentSource, LockEntry};
@@ -99,9 +98,9 @@ fn strip_disabled(name: &str) -> Option<&str> {
 }
 
 /// Enables/disables by renaming `X` ↔ `X.disabled`. Returns the new path.
-/// Errors if both variants exist. Refuses while the instance runs.
-pub fn set_enabled(instance_dir: &Path, path: &Path, enabled: bool) -> Result<PathBuf> {
-    ensure_not_running(instance_dir)?;
+/// Errors if both variants exist. Allowed while the game runs: a file the game holds open
+/// (loaded mod jar, active resource pack) fails with [`InstanceError::InUse`].
+pub fn set_enabled(_instance_dir: &Path, path: &Path, enabled: bool) -> Result<PathBuf> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -121,9 +120,9 @@ pub fn set_enabled(instance_dir: &Path, path: &Path, enabled: bool) -> Result<Pa
     Ok(to)
 }
 
-/// Removes the item by moving it into the launcher trash.
-pub fn remove_content(instance_dir: &Path, path: &Path, trash: &Trash) -> Result<PathBuf> {
-    ensure_not_running(instance_dir)?;
+/// Removes the item by moving it into the launcher trash. Allowed while the game runs (see
+/// [`set_enabled`]).
+pub fn remove_content(_instance_dir: &Path, path: &Path, trash: &Trash) -> Result<PathBuf> {
     trash.put(path)
 }
 
@@ -157,6 +156,33 @@ pub fn hash_file(path: &Path) -> Result<FileHashes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The running game holds its loaded jars open without delete sharing (the JDK's
+    /// `ZipFile`); toggling or removing such a file reports `InUse` and leaves it in place,
+    /// while files the game does not hold stay editable with the instance running.
+    #[cfg(windows)]
+    #[test]
+    fn file_held_by_the_game_is_reported_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let mods = d.path().join(".minecraft/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let (held, free) = (mods.join("held.jar"), mods.join("free.jar"));
+        std::fs::write(&held, b"a").unwrap();
+        std::fs::write(&free, b"b").unwrap();
+        let _lock = crate::lock::InstanceLock::acquire(d.path()).unwrap();
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, as the JDK opens files.
+        let _open = std::fs::OpenOptions::new().read(true).share_mode(0x1 | 0x2).open(&held).unwrap();
+        let trash = Trash::new(d.path().join("trash"));
+
+        assert!(matches!(set_enabled(d.path(), &held, false), Err(InstanceError::InUse(_))));
+        assert!(matches!(remove_content(d.path(), &held, &trash), Err(InstanceError::InUse(_))));
+        assert!(held.is_file());
+        assert!(!trash.root().exists() || std::fs::read_dir(trash.root()).unwrap().next().is_none());
+
+        let off = set_enabled(d.path(), &free, false).unwrap();
+        assert!(remove_content(d.path(), &off, &trash).is_ok());
+    }
 
     #[test]
     fn list_and_toggle() {

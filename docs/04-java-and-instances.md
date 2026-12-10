@@ -893,7 +893,7 @@ Alternative valuable feature: **"Copy options from another instance"** (selectiv
 - **List columns:** [enabled checkbox], icon, name, version, authors, mod ID, declared loader, file, size, source (Modrinth/CurseForge/local), status (update available, missing dependency, incompatible).
 - **Details panel:** description, links (homepage, sources, issues), dependencies (required / optional / incompatible, with state), "Required by" (reverse), list of available versions with "Switch to this version", actions Enable/Disable, Update, Remove, Show in file explorer.
 - **Bulk actions:** enable, disable, remove, update selection.
-- **Locked state** while the instance is running.
+- **While the instance is running** content stays editable (an info banner explains that new mods load at the next start); a file the game holds open (loaded mod jar, active resource pack) cannot be toggled, removed or updated and reports "in use". Jar mods stay locked.
 
 ### A.3 Servers
 

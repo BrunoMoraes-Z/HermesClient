@@ -241,7 +241,7 @@ fn display_name(path: &Path) -> String {
 /// it from the pending list. `found` must already match `file` (see [`match_manual_file`]); the
 /// destination comes from the sanitized pending entry. Returns the destination.
 pub fn resolve_with_file(instance_dir: &Path, file: &PendingFile, found: &Path) -> Result<PathBuf, ManualError> {
-    hermes_instance::lock::ensure_not_running(instance_dir)?;
+    // Allowed while the game runs (a new file; see `content_install::install_versions`).
     let game_dir = instance_dir.join(hermes_instance::repo::GAME_DIR);
     let dest = place_manual_download(&game_dir, &file.download, found).map_err(PlatformError::Pack)?;
     if let Some(kind) = file.content_kind() {
@@ -497,9 +497,6 @@ pub fn handle_dropped(instance_dir: &Path, pending: &[PendingFile], path: &Path)
         DroppedKind::Unsafe => return reject(Message::new("missing-drop-unsafe")),
         DroppedKind::Unknown => return reject(Message::new("missing-drop-unknown")),
     };
-    if let Err(e) = hermes_instance::lock::ensure_not_running(instance_dir) {
-        return reject(e.message());
-    }
     if matches!(kind, ContentKind::ResourcePack | ContentKind::ShaderPack) {
         match scan_resource_pack(path) {
             Ok(report) if report.max_severity().is_some_and(|s| s >= Severity::High) => {

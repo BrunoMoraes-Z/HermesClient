@@ -30,7 +30,6 @@ use crate::services::content_watch::{POLL_INTERVAL, folder_signature};
 use crate::services::toasts::{ToastAction, ToastKind};
 use crate::services::{AppModels, JobRequest, Services, user_error};
 use crate::theme::{colors, hsla};
-use crate::ui::instance::running_lock_banner;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label, tag};
 
 const COL_CHECK: f32 = 36.;
@@ -328,7 +327,10 @@ impl HermesApp {
         let updates = mods.iter().filter(|m| m.status == ContentStatus::UpdateAvailable).count();
         let disabled = mods.iter().filter(|m| !m.enabled).count();
         let alerts = mods.iter().filter(|m| m.status == ContentStatus::Unverified).count();
-        let locked = AppModels::get(cx).sessions.read(cx).is_running(&inst.id) || inst.read_only;
+        // Content stays editable while the game runs (files the game holds open fail with
+        // `InstanceError::InUse`); jar mods rewrite the game jar, so they wait for it to close.
+        let running = AppModels::get(cx).sessions.read(cx).is_running(&inst.id);
+        let locked = inst.read_only;
 
         let mut kinds = vec![
             (ContentKind::Mods, t(cx, "content-kind-mods"), counts[0]),
@@ -369,7 +371,7 @@ impl HermesApp {
             })
             .collect::<Vec<_>>();
         if self.content_kind == ContentKind::JarMods {
-            return self.render_jar_mods(inst, kind_tabs, locked, window, cx);
+            return self.render_jar_mods(inst, kind_tabs, locked || running, window, cx);
         }
         let icons = self.screen::<ContentIcons>(cx, |cx| cx.new(ContentIcons::new));
 
@@ -459,7 +461,7 @@ impl HermesApp {
             .gap(px(14.))
             .px(px(28.))
             .py(px(18.))
-            .when_some(running_lock_banner(&inst.id, cx), |d, b| d.child(b))
+            .when(running, |d| d.child(running_content_banner(cx)))
             .when_some(missing_files, |d, b| d.child(b))
             .child(
                 div()
@@ -1051,6 +1053,24 @@ impl HermesApp {
         })
         .detach();
     }
+}
+
+/// Shown on the Content tab while the game runs: installing still works, but takes effect later.
+fn running_content_banner(cx: &mut Context<HermesApp>) -> AnyElement {
+    let c = colors(cx);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
+        .bg(c.surface2)
+        .border_1()
+        .border_color(c.border)
+        .child(icon(IconName::Info, 15., c.muted))
+        .child(div().flex_1().text_color(c.muted).child(t(cx, "content-running-hint")))
+        .into_any_element()
 }
 
 /// Localized size (MB) of a content file.

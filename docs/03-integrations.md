@@ -826,7 +826,7 @@ Cache hashes by `(path, size, mtime)` so files are not re-hashed on every start.
 2. Transaction: move the old file to `.hermes/backup/<timestamp>/`, move the new one into `mods/` and rewrite `.pw.toml`.
 3. If the file name changed, remove the old one (that is part of the backup).
 4. Roll back on failure. Backups expire (e.g. keep the last 5).
-5. Not allowed while the instance is running (locked files on Windows).
+5. Allowed while the instance is running, but on Windows the game holds its loaded jars open: removing the old file then fails (`InstanceError::InUse`), so the new file is deleted again and the user is asked to close the game. Installing new content always works; mods load at the next start.
 
 ### 6.5 Dependency and conflict resolution
 

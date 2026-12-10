@@ -266,8 +266,15 @@ pub async fn apply_update(
     downloader.download(&spec, &cancel).await.map_err(|e| user_error(&e))?;
     let was_disabled = old_path.to_string_lossy().ends_with(content::DISABLED_SUFFIX);
     tokio::task::spawn_blocking(move || -> Result<PathBuf, InstanceError> {
-        if dest != old_path {
-            content::remove_content(&instance_dir, &old_path, &trash)?;
+        if dest != old_path
+            && let Err(e) = content::remove_content(&instance_dir, &old_path, &trash)
+        {
+            // The running game holds the old file: drop the new one so the folder never ends
+            // up with two versions of the same mod.
+            if let Err(rm) = std::fs::remove_file(&dest) {
+                tracing::warn!("could not remove {} after a failed update: {rm}", dest.display());
+            }
+            return Err(e);
         }
         let final_path = if was_disabled { content::set_enabled(&instance_dir, &dest, false)? } else { dest };
         Ok(final_path)

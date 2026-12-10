@@ -1,8 +1,9 @@
 //! Per-instance lock (`<instance>/.lock`).
 //!
 //! Whoever launches the game (`hermes-launch`) acquires [`InstanceLock`] and holds it until the
-//! process exits. Write operations (content, `servers.dat`, `options.txt`, deletion…) check
-//! [`is_running`] and refuse with [`InstanceError::Running`].
+//! process exits. Write operations (`servers.dat`, `options.txt`, deletion…) check
+//! [`is_running`] and refuse with [`InstanceError::Running`]. Content (mods, packs) stays editable:
+//! files the game holds open fail with [`InstanceError::InUse`] instead.
 //!
 //! Uses the OS advisory lock (`File::try_lock`: `LockFileEx` on Windows, `flock` on Unix), so an
 //! "orphan" lock left by a crashed launcher is released by the OS automatically.

@@ -87,7 +87,7 @@ pub fn add_to_worlds(
     files: &[String],
     world_folders: &[String],
 ) -> Result<usize, InstanceError> {
-    hermes_instance::lock::ensure_not_running(instance_dir)?;
+    // Allowed while the game runs: the game picks data packs up on `/reload` or world load.
     let worlds = world_folders.iter().map(|f| world_dir(game_dir, f)).collect::<Result<Vec<_>, _>>()?;
     hermes_instance::datapack_library::add_to_worlds(&library_dir(instance_dir), files, &worlds)
 }
@@ -173,7 +173,6 @@ pub async fn install(
     progress: Arc<dyn ProgressSink>,
     cancel: &CancellationToken,
 ) -> Result<DatapackOutcome, InstallError> {
-    hermes_instance::lock::ensure_not_running(&target.instance_dir)?;
     let lib = library_dir(&target.instance_dir);
     let mut specs = Vec::new();
     let mut planned: Vec<(String, LibraryEntry)> = Vec::new();

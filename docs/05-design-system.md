@@ -108,8 +108,9 @@ but loads the theme anyway.
   Delete.
 - **Drag and drop:** jars/zip/mrpack onto the window imports them or adds them to the open instance; cards between
   groups; servers to reorder.
-- **Editing locked while playing:** while the instance is running, mods, controls and servers are read-only, with a
-  banner explaining why and a "Stop instance" action.
+- **Editing locked while playing:** while the instance is running, controls, servers and jar mods are read-only, with a
+  banner explaining why and a "Stop instance" action. Content (mods, resource packs, shaders, data packs) stays
+  editable with an info banner; files the game holds open report "in use".
 - **Settings inheritance:** each section shows "Override global". When off, the section shows the inherited values
   read-only, without hiding anything.
 - **Early validation:** JVM arguments, offline names, server addresses and Java paths are validated while typing.

@@ -485,7 +485,7 @@ pub async fn install_versions(
     progress: Arc<dyn ProgressSink>,
     cancel: &CancellationToken,
 ) -> Result<InstallOutcome, InstallError> {
-    hermes_instance::lock::ensure_not_running(&target.instance_dir)?;
+    // Allowed while the game runs: new files only (mods load at the next start).
     let mut specs = Vec::new();
     let mut planned = Vec::new();
     // (is the root version, manual download, lock source)

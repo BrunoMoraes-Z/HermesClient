@@ -27,6 +27,10 @@ pub enum InstanceError {
     NotFound(String),
     #[error("the instance is running")]
     Running,
+    /// Another process holds the file open without delete sharing (on Windows the running game
+    /// keeps its loaded mod jars and active resource packs open).
+    #[error("{0} is in use by another process")]
+    InUse(PathBuf),
     #[error("an instance named \"{0}\" already exists")]
     DuplicateName(String),
     #[error("invalid name: {0:?}")]
@@ -81,6 +85,8 @@ impl Localize for InstanceError {
             Self::GroupNameTooLong { max } => {
                 Message::new("instance-error-group-name-too-long").arg("max", u32::try_from(*max).unwrap_or(u32::MAX))
             }
+            Self::InUse(p) => Message::new("instance-error-in-use")
+                .arg("file", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             Self::EnableConflict(p) => Message::new("instance-error-enable-conflict")
                 .arg("file", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             Self::OptionsWithoutVersion => Message::new("instance-error-options-without-version"),
@@ -102,5 +108,11 @@ pub type Result<T, E = InstanceError> = std::result::Result<T, E>;
 
 pub(crate) fn io_err(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> InstanceError {
     let path = path.into();
-    move |source| InstanceError::Io { path, source }
+    move |source| if is_in_use(&source) { InstanceError::InUse(path) } else { InstanceError::Io { path, source } }
+}
+
+/// Whether the error means another process has the file open (`ERROR_SHARING_VIOLATION`,
+/// `ERROR_LOCK_VIOLATION`). Unix lets open files be renamed and deleted, so it never happens there.
+pub(crate) fn is_in_use(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
 }

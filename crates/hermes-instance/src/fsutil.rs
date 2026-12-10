@@ -70,6 +70,8 @@ impl Trash {
 pub(crate) fn move_path(from: &Path, to: &Path) -> Result<()> {
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
+        // Copying would leave the original in place (it cannot be deleted either).
+        Err(e) if crate::error::is_in_use(&e) => Err(io_err(from)(e)),
         Err(_) if from.exists() => {
             copy_tree(from, to, &|_| CopyMode::Copy)?;
             if from.is_dir() {

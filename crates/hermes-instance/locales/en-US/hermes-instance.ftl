@@ -3,6 +3,7 @@
 ## Errors
 instance-error-not-found = Instance not found: { $id }
 instance-error-running = The instance is running. Close the game to edit it.
+instance-error-in-use = "{ $file }" is in use, probably by the running game. Close the game and try again.
 instance-error-duplicate-name = An instance named "{ $name }" already exists.
 instance-error-name-empty = The name cannot be empty.
 instance-error-name-too-long = The name can have at most { $max } characters.
