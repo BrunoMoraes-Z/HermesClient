@@ -105,61 +105,164 @@ pub fn dir_size(path: &Path) -> u64 {
     total
 }
 
-/// Reads one world folder.
-pub fn read_world(path: &Path) -> WorldInfo {
-    let folder = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let icon = Some(path.join("icon.png")).filter(|p| p.is_file());
-    let size_bytes = dir_size(path);
-    let mut info = WorldInfo {
-        name: folder.clone(),
-        folder,
-        path: path.to_owned(),
-        game_mode: None,
-        hardcore: false,
-        last_played_ms: None,
-        version: None,
-        size_bytes,
-        icon,
-        damaged: false,
-    };
-    match read_level(path) {
-        Ok(root) => {
-            let data = root.compound.get_compound("Data").unwrap_or(&root.compound);
-            if let Some(n) = data.get_str("LevelName").map(str::trim).filter(|n| !n.is_empty()) {
-                info.name = n.to_owned();
-            }
-            info.game_mode = data.get_i64("GameType").and_then(GameMode::from_id);
-            info.hardcore = data.get_i64("hardcore").is_some_and(|h| h != 0);
-            info.last_played_ms = data.get_i64("LastPlayed").filter(|v| *v > 0);
-            info.version = data.get_compound("Version").and_then(|v| v.get_str("Name")).map(str::to_owned);
-        }
-        Err(e) => {
-            tracing::debug!(world = %path.display(), error = %e, "unreadable level.dat");
-            info.damaged = true;
-        }
-    }
-    info
+/// Fields read from `level.dat` (shared by the full and the lightweight listings).
+#[derive(Debug, Default)]
+struct LevelFields {
+    name: Option<String>,
+    game_mode: Option<GameMode>,
+    hardcore: bool,
+    last_played_ms: Option<i64>,
+    version: Option<String>,
 }
 
-/// Worlds of a game directory, most recently played first. A missing `saves/` is an empty list.
-pub fn list_worlds(game_dir: &Path) -> Result<Vec<WorldInfo>> {
+/// Reads the listing fields of `<world>/level.dat`; `None` when it cannot be read.
+fn read_level_fields(world: &Path) -> Option<LevelFields> {
+    match read_level(world) {
+        Ok(root) => {
+            let data = root.compound.get_compound("Data").unwrap_or(&root.compound);
+            Some(LevelFields {
+                name: data.get_str("LevelName").map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned),
+                game_mode: data.get_i64("GameType").and_then(GameMode::from_id),
+                hardcore: data.get_i64("hardcore").is_some_and(|h| h != 0),
+                last_played_ms: data.get_i64("LastPlayed").filter(|v| *v > 0),
+                version: data.get_compound("Version").and_then(|v| v.get_str("Name")).map(str::to_owned),
+            })
+        }
+        Err(e) => {
+            tracing::debug!(world = %world.display(), error = %e, "unreadable level.dat");
+            None
+        }
+    }
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Reads one world folder.
+pub fn read_world(path: &Path) -> WorldInfo {
+    let folder = folder_name(path);
+    let icon = Some(path.join("icon.png")).filter(|p| p.is_file());
+    let size_bytes = dir_size(path);
+    let level = read_level_fields(path);
+    let damaged = level.is_none();
+    let level = level.unwrap_or_default();
+    WorldInfo {
+        name: level.name.unwrap_or_else(|| folder.clone()),
+        folder,
+        path: path.to_owned(),
+        game_mode: level.game_mode,
+        hardcore: level.hardcore,
+        last_played_ms: level.last_played_ms,
+        version: level.version,
+        size_bytes,
+        icon,
+        damaged,
+    }
+}
+
+/// World folders of a game directory (folders under `saves/` holding a `level.dat`). A missing
+/// `saves/` is an empty list.
+fn world_dirs(game_dir: &Path) -> Result<Vec<PathBuf>> {
     let saves = game_dir.join(SAVES_DIR);
     let rd = match std::fs::read_dir(&saves) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_err(&saves)(e)),
     };
-    let mut out: Vec<WorldInfo> = rd
+    Ok(rd
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
         .filter(|p| p.join(LEVEL_DAT).is_file())
-        .map(|p| read_world(&p))
-        .collect();
-    out.sort_by(|a, b| {
-        b.last_played_ms.cmp(&a.last_played_ms).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+        .collect())
+}
+
+/// Most recently played first, then by name.
+fn newest_first(a: (Option<i64>, &str), b: (Option<i64>, &str)) -> std::cmp::Ordering {
+    b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+}
+
+/// Worlds of a game directory, most recently played first. A missing `saves/` is an empty list.
+pub fn list_worlds(game_dir: &Path) -> Result<Vec<WorldInfo>> {
+    let mut out: Vec<WorldInfo> = world_dirs(game_dir)?.iter().map(|p| read_world(p)).collect();
+    out.sort_by(|a, b| newest_first((a.last_played_ms, &a.name), (b.last_played_ms, &b.name)));
     Ok(out)
+}
+
+/// A world as listed by [`list_world_summaries`]: only what a "join world" menu needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldSummary {
+    /// Folder name under `saves/` (what the game's quick play option expects).
+    pub folder: String,
+    /// `LevelName` (falls back to the folder name).
+    pub name: String,
+    /// `LastPlayed`, milliseconds since the Unix epoch.
+    pub last_played_ms: Option<i64>,
+    /// `level.dat` could not be read.
+    pub damaged: bool,
+}
+
+impl From<&WorldInfo> for WorldSummary {
+    fn from(w: &WorldInfo) -> Self {
+        Self { folder: w.folder.clone(), name: w.name.clone(), last_played_ms: w.last_played_ms, damaged: w.damaged }
+    }
+}
+
+/// Lightweight [`list_worlds`]: reads `level.dat` only (no folder sizes, no icons), most recently
+/// played first. A missing `saves/` is an empty list.
+pub fn list_world_summaries(game_dir: &Path) -> Result<Vec<WorldSummary>> {
+    let mut out: Vec<WorldSummary> = world_dirs(game_dir)?
+        .iter()
+        .map(|path| {
+            let folder = folder_name(path);
+            match read_level_fields(path) {
+                Some(level) => WorldSummary {
+                    name: level.name.unwrap_or_else(|| folder.clone()),
+                    folder,
+                    last_played_ms: level.last_played_ms,
+                    damaged: false,
+                },
+                None => WorldSummary { name: folder.clone(), folder, last_played_ms: None, damaged: true },
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| newest_first((a.last_played_ms, &a.name), (b.last_played_ms, &b.name)));
+    Ok(out)
+}
+
+/// Whether a Minecraft version can open a singleplayer world straight from the launcher
+/// (`--quickPlaySingleplayer`, added in snapshot 23w14a / release 1.20).
+///
+/// The launch pipeline only passes the option when the version JSON declares the
+/// `is_quick_play_singleplayer` feature, and older games ignore it silently (they open the title
+/// screen). This answers from the version id alone, conservatively: releases, pre-releases and
+/// release candidates from 1.20 on, weekly snapshots from 23w14a on; anything else (old alphas and
+/// betas, April Fools versions, unknown ids) is `false`.
+pub fn supports_quick_play_singleplayer(mc_version: &str) -> bool {
+    let v = mc_version.trim();
+    if let Some((yy, ww, suffix)) = weekly_snapshot(v) {
+        return suffix.len() == 1 && (yy, ww) >= (23, 14);
+    }
+    // `1.20.1`, `1.20-pre1`, `1.20-rc1`, `1.20 Pre-release 1`, `26.1`, `26.1-snapshot-1`.
+    let base = v.split(['-', ' ']).next().unwrap_or_default();
+    let nums: Option<Vec<u32>> = base.split('.').map(|p| p.parse().ok()).collect();
+    match nums.as_deref() {
+        Some([major, minor, ..]) => (*major, *minor) >= (1, 20),
+        _ => false,
+    }
+}
+
+/// `YYwWWx` → `(YY, WW, "x")`.
+fn weekly_snapshot(v: &str) -> Option<(u32, u32, &str)> {
+    let (yy, rest) = v.split_once('w')?;
+    if yy.len() != 2 || rest.len() < 3 {
+        return None;
+    }
+    let (ww, suffix) = rest.split_at(2);
+    let yy = yy.parse().ok().filter(|_| yy.bytes().all(|b| b.is_ascii_digit()))?;
+    let ww = ww.parse().ok().filter(|_| ww.bytes().all(|b| b.is_ascii_digit()))?;
+    suffix.bytes().all(|b| b.is_ascii_lowercase()).then_some((yy, ww, suffix))
 }
 
 /// A folder name under `dir` that does not exist yet: `base`, `base (2)`, `base (3)`…
@@ -729,6 +832,70 @@ mod tests {
         assert!(w[0].size_bytes >= 4096 && w[0].icon.is_some());
         assert!(w[2].damaged);
         assert!(list_worlds(&d.path().join("nothing")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn world_summaries_match_the_full_listing() {
+        let d = tempfile::tempdir().unwrap();
+        let saves = d.path().join(SAVES_DIR);
+        make_world(&saves, "old", "Old World", 1_000, 1);
+        make_world(&saves, "new", "New World", 2_000, 0);
+        std::fs::create_dir_all(saves.join("not-a-world")).unwrap();
+        let broken = saves.join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join(LEVEL_DAT), b"garbage").unwrap();
+        let s = list_world_summaries(d.path()).unwrap();
+        assert_eq!(
+            s,
+            [
+                WorldSummary {
+                    folder: "new".into(),
+                    name: "New World".into(),
+                    last_played_ms: Some(2_000),
+                    damaged: false
+                },
+                WorldSummary {
+                    folder: "old".into(),
+                    name: "Old World".into(),
+                    last_played_ms: Some(1_000),
+                    damaged: false
+                },
+                WorldSummary { folder: "broken".into(), name: "broken".into(), last_played_ms: None, damaged: true },
+            ]
+        );
+        let full: Vec<WorldSummary> = list_worlds(d.path()).unwrap().iter().map(WorldSummary::from).collect();
+        assert_eq!(s, full);
+        assert!(list_world_summaries(&d.path().join("nothing")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn quick_play_singleplayer_versions() {
+        for v in ["1.20", "1.20.1", "1.21.4", "1.20-pre1", "1.20-rc1", "1.20 Pre-release 1", "26.1", "26.1-snapshot-1"]
+        {
+            assert!(supports_quick_play_singleplayer(v), "{v}");
+        }
+        for v in ["23w14a", "23w51b", "24w14a", " 1.21.1 "] {
+            assert!(supports_quick_play_singleplayer(v), "{v}");
+        }
+        for v in [
+            "1.19.4",
+            "1.19.4-pre1",
+            "1.12.2",
+            "1.7.10",
+            "1.2.5",
+            "23w13a",
+            "22w45a",
+            "23w13a_or_b",
+            "24w14potato",
+            "b1.7.3",
+            "a1.2.6",
+            "rd-132211",
+            "3D Shareware v1.34",
+            "1",
+            "",
+        ] {
+            assert!(!supports_quick_play_singleplayer(v), "{v}");
+        }
     }
 
     #[test]

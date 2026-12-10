@@ -183,11 +183,6 @@ impl ServersState {
     }
 }
 
-/// `(name, address)` of the servers loaded by the Servers tab (Play menu).
-pub fn cached_servers(instance_id: &str, cx: &App) -> Vec<(String, String)> {
-    svc::cached(instance_id, cx)
-}
-
 /// Payload while dragging a server row.
 #[derive(Clone)]
 pub struct DraggedServer {

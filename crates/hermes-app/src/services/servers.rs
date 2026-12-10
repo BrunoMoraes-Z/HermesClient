@@ -1,10 +1,9 @@
 //! Server list (`servers.dat`) and server list ping for the Servers tab.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use gpui_kit::{App, Global};
+use gpui_kit::App;
 use hermes_instance::ping::{self, NoSrv, SrvResolver};
 use hermes_instance::{InstanceError, ServerEntry, ServerList, TexturePolicy};
 
@@ -109,19 +108,13 @@ pub fn validate_address(raw: &str) -> Result<(), hermes_core::Message> {
     ping::ServerAddress::parse(raw.trim()).map(|_| ()).map_err(|e| e.message())
 }
 
-/// Server names per instance, for the Play menu ("Join server").
-#[derive(Default)]
-pub struct ServerCache(pub HashMap<String, Vec<(String, String)>>);
-
-impl Global for ServerCache {}
-
+/// Hands the list loaded or saved by the Servers tab to the play menus ([`super::quick_join`]).
 pub fn cache_servers(instance_id: &str, servers: &[ServerVm], cx: &mut App) {
-    let list = servers.iter().map(|s| (s.name.clone(), s.address.clone())).collect();
-    cx.default_global::<ServerCache>().0.insert(instance_id.to_owned(), list);
-}
-
-pub fn cached(instance_id: &str, cx: &App) -> Vec<(String, String)> {
-    cx.try_global::<ServerCache>().and_then(|c| c.0.get(instance_id).cloned()).unwrap_or_default()
+    let list = servers
+        .iter()
+        .map(|s| super::quick_join::QuickServer { name: s.name.clone(), address: s.address.clone() })
+        .collect();
+    super::quick_join::set_servers(instance_id, list, cx);
 }
 
 /// Mock servers (screenshots).

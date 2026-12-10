@@ -6,7 +6,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 
 use crate::app::{HermesApp, InstanceTab, Route, click};
@@ -803,15 +803,72 @@ impl HermesApp {
                     }
                 }))
                 .into_any_element(),
-            _ => base
-                .bg(c.accent)
-                .hover(move |s| s.bg(c.accent_hover))
-                .child(icon(IconName::Play, 15., c.accent_fg))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&id, LaunchOptions::default(), cx));
-                }))
-                .into_any_element(),
+            _ => {
+                let play = base
+                    .bg(c.accent)
+                    .hover(move |s| s.bg(c.accent_hover))
+                    .child(icon(IconName::Play, 15., c.accent_fg))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&id, LaunchOptions::default(), cx));
+                    }));
+                // Servers or worlds to join: split button (play + chevron menu), like the
+                // instance header. Loaded in the background; the plain button shows meanwhile.
+                let quick = crate::services::quick_join::ensure(inst, cx);
+                if !quick.is_some_and(|q| q.has_items(&inst.mc_version)) {
+                    return play.into_any_element();
+                }
+                let menu_id = inst.id.clone();
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    // GPUI does not clip children to rounded corners: each half rounds its outer side.
+                    .child(play.rounded_r(px(0.)))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("card-quick-join-{}", inst.id)))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .w(px(22.))
+                            .h(px(32.))
+                            .rounded_r(px(8.))
+                            // Subtle divider between the halves, drawn in the label color.
+                            .border_l_1()
+                            .border_color(c.accent_fg.opacity(0.28))
+                            .cursor_pointer()
+                            .bg(c.accent)
+                            .hover(move |s| s.bg(c.accent_hover))
+                            .tooltip({
+                                let tip = t(cx, "action-quick-join");
+                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .child(icon(IconName::ChevronDown, 14., c.accent_fg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                    // Not a click on the card (navigation) nor the start of a drag.
+                                    cx.stop_propagation();
+                                    let models = AppModels::get(cx);
+                                    let Some(inst) = models.instances.read(cx).get(&menu_id).cloned() else { return };
+                                    let busy = models.jobs.read(cx).is_locked(&menu_id)
+                                        || models.sessions.read(cx).is_running(&menu_id);
+                                    let entries = quick_join_entries(&inst, busy, cx);
+                                    if !entries.is_empty() {
+                                        this.open_menu(
+                                            point(ev.position.x - px(210.), ev.position.y + px(18.)),
+                                            entries,
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )
+                            .on_click(|_, _, cx| cx.stop_propagation()),
+                    )
+                    .into_any_element()
+            }
         }
     }
 
@@ -1030,6 +1087,42 @@ impl HermesApp {
             .child(self.card_action(inst, &status, cx))
             .into_any_element()
     }
+}
+
+/// Quick join section of a play menu: "Join server" with the instance's servers and "Open world"
+/// with its most recent worlds (only on versions that can open a world from the launcher). Empty
+/// while the entries are still loading or when there are none.
+pub fn quick_join_entries(inst: &InstanceVm, disabled: bool, cx: &mut Context<HermesApp>) -> Vec<MenuEntry> {
+    let Some(quick) = crate::services::quick_join::ensure(inst, cx) else { return Vec::new() };
+    let (servers, worlds) = quick.menu_items(&inst.mc_version);
+    let mut entries = Vec::new();
+    if !servers.is_empty() {
+        entries.push(MenuEntry::Header(t(cx, "action-join-server")));
+        for server in servers {
+            let (iid, address) = (inst.id.clone(), server.address.clone());
+            entries.push(
+                MenuEntry::item(IconName::LogIn, server.name.clone(), move |_, _, cx| {
+                    let opts = LaunchOptions { server: Some(address.clone()), ..Default::default() };
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&iid, opts, cx));
+                })
+                .disabled(disabled),
+            );
+        }
+    }
+    if !worlds.is_empty() {
+        entries.push(MenuEntry::Header(t(cx, "action-open-world")));
+        for world in worlds {
+            let (iid, folder) = (inst.id.clone(), world.folder.clone());
+            entries.push(
+                MenuEntry::item(IconName::TreePine, world.name.clone(), move |_, _, cx| {
+                    let opts = LaunchOptions { world: Some(folder.clone()), ..Default::default() };
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&iid, opts, cx));
+                })
+                .disabled(disabled),
+            );
+        }
+    }
+    entries
 }
 
 #[cfg(test)]

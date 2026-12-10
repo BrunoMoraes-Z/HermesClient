@@ -192,6 +192,8 @@ impl HermesApp {
         let icon_id = inst.id.clone();
         let menu_id = inst.id.clone();
         let more_id = inst.id.clone();
+        // Servers and worlds of the play menu, read in the background before it is opened.
+        crate::services::quick_join::ensure(inst, cx);
         let dir = inst.dir.clone();
         // Modpack update available: "Update" next to Play (opens the update dialog).
         let pack_update = crate::ui::pack_update::header_button(&inst.id, cx);
@@ -487,20 +489,7 @@ impl HermesApp {
             })
             .disabled(busy),
         );
-        let servers = crate::ui::instance_servers::cached_servers(id, cx);
-        if !servers.is_empty() {
-            entries.push(MenuEntry::Header(t(cx, "action-join-server")));
-            for (name, ip) in servers.into_iter().take(8) {
-                let iid = id.to_owned();
-                entries.push(
-                    MenuEntry::item(IconName::LogIn, name, move |_, _, cx| {
-                        let opts = LaunchOptions { server: Some(ip.clone()), ..Default::default() };
-                        AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&iid, opts, cx));
-                    })
-                    .disabled(busy),
-                );
-            }
-        }
+        entries.extend(crate::ui::library::quick_join_entries(&inst, busy, cx));
         entries.push(MenuEntry::Separator);
         let dir = inst.dir.clone();
         entries.push(

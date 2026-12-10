@@ -176,6 +176,7 @@ impl WorldsState {
                 s.loaded = true;
                 match r {
                     Ok(Ok((vms, backups))) => {
+                        crate::services::quick_join::set_worlds(&id, vms.iter().map(|w| &w.info), cx);
                         s.worlds = vms;
                         s.backups = backups;
                         if s.selected.as_ref().is_none_or(|f| !s.worlds.iter().any(|w| &w.info.folder == f)) {

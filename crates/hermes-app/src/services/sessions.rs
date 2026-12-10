@@ -337,6 +337,8 @@ impl RunningSessions {
             })
             .detach();
         }
+        // Worlds were played (new ones created) and servers added in game: refresh the play menus.
+        super::quick_join::invalidate(instance_id, cx);
         // Play time changed on disk.
         AppModels::get(cx).instances.update(cx, |l, cx| l.refresh(cx));
         cx.notify();

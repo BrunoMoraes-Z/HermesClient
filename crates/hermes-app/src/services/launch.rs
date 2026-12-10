@@ -34,6 +34,9 @@ pub struct LaunchOptions {
     pub offline_name: Option<String>,
     /// Join this server directly (`host[:port]`).
     pub server: Option<String>,
+    /// Open this singleplayer world directly (folder under `saves/`; 1.20+, see
+    /// `hermes_instance::worlds::supports_quick_play_singleplayer`). Ignored when `server` is set.
+    pub world: Option<String>,
     /// Launch even though required manual downloads are still missing ("Launch anyway").
     pub ignore_missing_files: bool,
 }
@@ -135,6 +138,8 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     let mut request = hermes_launch::LaunchRequest::new(instance, credentials);
     if let Some(server) = &req.options.server {
         request.quick_play = Some(QuickPlay::Multiplayer(server.clone()));
+    } else if let Some(world) = &req.options.world {
+        request.quick_play = Some(QuickPlay::Singleplayer(world.clone()));
     }
     let sink = ctx.sink();
     let cancel = ctx.cancel.clone();

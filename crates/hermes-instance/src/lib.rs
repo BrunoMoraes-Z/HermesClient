@@ -33,7 +33,7 @@ pub use repo::{
     validate_group_name,
 };
 pub use servers::{ServerEntry, ServerList, TexturePolicy};
-pub use worlds::{BackupInfo, DataPack, GameMode, WorldInfo};
+pub use worlds::{BackupInfo, DataPack, GameMode, WorldInfo, WorldSummary};
 
 /// Fluent resources shipped by this crate, for `hermes-app` to load.
 pub const FLUENT_EN_US: &str = include_str!("../locales/en-US/hermes-instance.ftl");
