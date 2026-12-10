@@ -73,12 +73,15 @@ uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Restoring a maximized window from our caption button (GPUI's `zoom_window` only maximizes on Windows),
-# hiding/showing the window for the system tray, the single-instance event and the quit confirmation.
+# hiding/showing the window for the system tray, the single-instance event and the quit confirmation;
+# the confirmation and Explorer folder for links and folders the sandboxed game asks to open.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_System_Com",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # MIT OR Apache-2.0 (Tauri). System tray icon + native context menu (`muda`, re-exported as

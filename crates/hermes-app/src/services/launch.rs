@@ -12,7 +12,7 @@ use std::sync::Arc;
 use hermes_auth::AccountManager;
 use hermes_core::jobs::UserFacingError;
 use hermes_core::{AccountRef, InstanceConfig, InstanceId, Localize as _, LogLevel, Message};
-use hermes_launch::{Credentials, GameEvent, LaunchContext, QuickPlay};
+use hermes_launch::{Credentials, GameEvent, GameRequest, LaunchContext, QuickPlay};
 use hermes_net::HttpClient;
 use hermes_store::{DataDirs, GlobalConfig};
 use tokio::sync::{mpsc, oneshot};
@@ -59,6 +59,9 @@ pub struct LaunchedGame {
     pub logs: mpsc::UnboundedReceiver<LogLine>,
     /// Exit code when the process ends (`None` = killed/unknown).
     pub exit: oneshot::Receiver<Option<i32>>,
+    /// Links and folders the game asked to open (validated by `hermes_launch::broker`; links
+    /// still need the user's confirmation, see [`super::game_links`]).
+    pub requests: mpsc::UnboundedReceiver<GameRequest>,
     /// Cancelling kills the game.
     pub kill: CancellationToken,
     /// Launch warnings the user should see as a notification (also written to the log).
@@ -74,7 +77,7 @@ fn kind_of(level: LogLevel) -> LogKind {
     }
 }
 
-fn clock(t: Option<time::OffsetDateTime>) -> String {
+pub(crate) fn clock(t: Option<time::OffsetDateTime>) -> String {
     // Game timestamps are UTC: show them in local time like the launcher's own lines.
     let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
     let t = t.unwrap_or_else(time::OffsetDateTime::now_utc).to_offset(offset);
@@ -163,6 +166,7 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
         notices.push(message);
     }
     let (exit_tx, exit_rx) = oneshot::channel();
+    let (requests_tx, requests_rx) = mpsc::unbounded_channel();
     let kill = CancellationToken::new();
     let k = kill.clone();
     let control = session.control();
@@ -186,6 +190,12 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
                     Some(GameEvent::Sandbox(ev)) => {
                         let _ = tx.send(LogLine::localized(clock(None), LogKind::Sandbox, "sandbox", ev.message()));
                     }
+                    Some(GameEvent::Request(Ok(request))) => {
+                        let _ = requests_tx.send(request);
+                    }
+                    Some(GameEvent::Request(Err(rejected))) => {
+                        let _ = tx.send(LogLine::localized(clock(None), LogKind::Sandbox, "sandbox", rejected.message()));
+                    }
                     Some(GameEvent::Exited(info)) => {
                         let kind = if info.success() { LogKind::Info } else { LogKind::Error };
                         let _ = tx.send(LogLine::localized(clock(None), kind, "hermes", info.message()));
@@ -203,5 +213,5 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
         // Keep the session alive until the event stream ends.
         drop(session);
     });
-    Ok(LaunchedGame { pid: Some(pid), logs: rx, exit: exit_rx, kill, notices })
+    Ok(LaunchedGame { pid: Some(pid), logs: rx, exit: exit_rx, requests: requests_rx, kill, notices })
 }

@@ -7,7 +7,7 @@
 //! let creds = Credentials::for_account(&accounts, &account_id).await?;   // or Credentials::offline("Steve")
 //! let prepared = prepare(&ctx, LaunchRequest::new(instance_id, creds), progress, &cancel).await?;
 //! let mut session = launch(prepared, LaunchOptions::default()).await?;
-//! let mut events = session.take_events().unwrap();                       // GameEvent::{Log, Sandbox, Exited}
+//! let mut events = session.take_events().unwrap();                       // GameEvent::{Log, Sandbox, Request, Exited}
 //! session.kill()?;                                                        // or wait()
 //! ```
 //!
@@ -25,6 +25,7 @@
 
 pub mod account;
 pub mod args;
+pub mod broker;
 pub mod error;
 pub mod files;
 pub mod java;
@@ -47,6 +48,7 @@ use hermes_store::DataDirs;
 use hermes_store::config::{GlobalConfig, JavaDefaults};
 
 pub use account::{Credentials, OFFLINE_TOKEN, UserType};
+pub use broker::{BrokerContext, BrokerRejection, GameRequest};
 pub use error::{LaunchAction, LaunchError, LaunchWarning, Result, SystemJavaStage};
 pub use java::{JAVA_HOME_DRIVE_MIN_MAJOR, SelectedJava, import_system_java};
 pub use loader::{LoaderInstallRequest, LoaderInstaller};

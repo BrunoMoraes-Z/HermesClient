@@ -37,6 +37,7 @@ pub mod controls;
 pub mod data_location;
 pub mod datapacks;
 pub mod errors;
+pub mod game_links;
 pub mod instances;
 pub mod jarmods;
 pub mod java;

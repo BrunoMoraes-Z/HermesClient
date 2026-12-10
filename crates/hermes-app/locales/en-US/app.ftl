@@ -106,6 +106,7 @@ content-kind-resource-packs = Resource packs
 content-kind-shaders = Shaders
 content-add-file = Add file
 content-browse = Browse content
+content-running-hint = The game is running. You can still add content: new mods load the next time you start the game, resource packs and shaders can be turned on in the game's options. Files the game is using can only be removed or updated after you close it.
 content-filter-placeholder = { $count ->
     [one] Filter { $count } mod
    *[other] Filter { $count } mods
@@ -527,6 +528,13 @@ memory-recommendation = Recommended for { $mods } mods: { $min }–{ $max } GB. 
 ## Launch
 launch-no-account = Add an account (Accounts and skins) before playing, or use “Play offline”.
 launch-loopback-failed = Windows did not let Hermes allow this instance to reach servers on this PC (error { $code }), so localhost and this PC's address will not connect. An administrator can allow it with: CheckNetIsolation LoopbackExempt -a -n={ $container }
+game-link-title = Open a link from the game?
+game-link-prompt = { $instance } wants to open this website in your browser:
+game-link-warning = Only open it if you trust this site. Hermes does not check what the page contains.
+game-link-opened = Opened { $url } in your browser.
+game-link-declined = Did not open { $url } (declined).
+game-link-ignored = Ignored a request from the game to open { $target }: answer the open question first, or wait a minute (at most 3 requests per minute).
+game-link-folder-opened = Opened { $path } in the file explorer.
 
 ## Logs console: selection and copy
 logs-copied = Copied

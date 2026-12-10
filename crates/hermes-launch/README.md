@@ -140,7 +140,8 @@ instances should store the returned `path`).
    `-Xbootclasspath/a:Z:\libraries\hermesclient\hermes-nio-shim\<hash>\hermes-nio-shim.jar
    -Djava.nio.file.spi.DefaultFileSystemProvider=hermesclient.nio.WritableAccessProvider
    -Dhermesclient.nio.drives=Z=<host data root>` are prepended to the JVM arguments after the
-   jar's SHA-256 is verified (rewritten if it differs).
+   jar's SHA-256 is verified (rewritten if it differs). **Link broker**
+   (`LaunchOptions::link_broker`): `-javaagent:<same jar>` follows them (see below).
 5. `Sandbox::spawn` with the ACL ledger at `<instance>/.hermes/acl-ledger.json` (host paths)
    and the drive mapping (the sandbox adds "list this folder only" grants on the drive root and
    the folders leading to each grant, so `Path.toRealPath()` works).
@@ -148,7 +149,8 @@ instances should store the returned `path`).
    token redacted) → `GameEvent::Log` and `<instance>/logs/launch-<time>.log`; sandbox events;
    `PlaytimeTracker` checkpoint every 60 s; on exit: crash detection (non-zero code and a new file
    in `crash-reports/`), play time recorded, then process → virtual drive → instance lock are
-   released and `GameEvent::Exited` is sent.
+   released and `GameEvent::Exited` is sent. Link broker lines on standard error never reach
+   the parser: they become `GameEvent::Request` (validated `GameRequest` or a `BrokerRejection`).
 
 ## Writability shim (`java-shim/`, `src/shim.rs`)
 
@@ -201,13 +203,50 @@ can't be written`. `java-shim/` is our own (Apache-2.0) default `FileSystemProvi
 - `java.io.File.canWrite()` is not affected (on Windows it only checks the read-only attribute;
   it answers `true` even for read-only grants inside the container).
 - Build: `java-shim/build.ps1 -Jdk <JDK 17>` (javac `--release 8`, `-Xlint:all -Werror`, jar
-  entries sorted, fixed timestamp, no manifest) — rebuilding twice gives the same bytes.
+  entries sorted, fixed timestamp, fixed manifest with the agent's `Premain-Class` and
+  `Can-Retransform-Classes`) — rebuilding twice gives the same bytes.
   The jar is committed and embedded with `include_bytes!`; `SHIM_SHA256` pins it (unit test) and
   `ensure_shim_jar` checks the embedded bytes and the copy at
   `<data>/libraries/hermesclient/hermes-nio-shim/<hash prefix>/hermes-nio-shim.jar` (read-only for
   the game, like every library) before each launch.
 
+## Link broker (`java-shim/src/hermesclient/broker/`, `src/broker.rs`)
+
+The sandbox blocks child processes, so Minecraft's "open link" (`rundll32
+url.dll,FileProtocolHandler <uri>` since 1.13), "open folder" buttons, older `cmd /c start`
+commands and `java.awt.Desktop.browse/open` (1.8–1.12 chat links) used to fail silently. The
+shim jar is also a Java agent:
+
+- `Agent.premain` (`-javaagent`, the jar is on the boot class path too) makes `java.base` and
+  `java.desktop` read the boot loader's unnamed module (Java 9+), then retransforms
+  `ProcessBuilder` and `Desktop`, one class at a time. LWJGL 2's `org.lwjgl.Sys` is patched when
+  it loads. If anything fails, the class keeps its original code and a `[hermes-broker]` line
+  explains why.
+- `Patcher` adds a 12-byte prologue (`Hook.x(arg)`; when it handles the call, return its result)
+  without a bytecode library. The length keeps `tableswitch` padding, exception ranges shift, and
+  one `same_locals_1_stack_item` frame goes first in the StackMapTable. Debug tables of the
+  patched method are dropped. On Java 8 the JVM hands CDS classes over without their
+  StackMapTable. Boot classes are not verified by default, so this works, but
+  `-XX:+BytecodeVerificationLocal` makes the retransformation fail (safely).
+- `Hook` recognizes only commands that open a single target. For those it writes
+  `##hermes-broker/1 open <ASCII URI>` to the real standard error (`FileDescriptor.err`;
+  Minecraft and Forge replace `System.err`) and returns a process that already exited with 0.
+  Every other command runs the JDK code and meets the sandbox.
+- `broker::BrokerContext::resolve` treats the line as hostile. It accepts `http`/`https` without
+  credentials (≤ 2 KiB, host in punycode) as `GameRequest::OpenUrl`. It accepts `file:` URIs
+  mapped back through the virtual drive and canonicalized inside the instance folder as
+  `GameRequest::ShowPath`. Anything else becomes a `BrokerRejection`.
+- The app asks before opening a link and rate-limits requests (`hermes-app`
+  `services/game_links.rs`).
+- On Java 8 the agent jar is appended to `java.class.path` (not on 9+). It has no mod metadata, so
+  LaunchWrapper and FML ignore it.
+
 ## Tests
+
+- `tests/link_broker.rs` (gated like `nio_shim.rs`): a probe in the AppContainer opens a link the
+  1.13+ way, a folder, and a `Desktop.browse` link, and runs another command. On Java 8, 17, 21
+  and 25 the three requests reach the launcher, validated, and the other command is still
+  blocked.
 
 `cargo test -p hermes-launch --lib --tests`: unit tests (placeholders, argfile escaping, log
 parser, natives extraction, asset materialization, pins, Fluent ids, shim jar hash/repair,

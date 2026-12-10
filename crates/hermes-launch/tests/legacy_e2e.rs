@@ -329,6 +329,7 @@ music:0.0
                 }
             }
             Ok(Some(GameEvent::Sandbox(e))) => eprintln!("[sandbox] {e:?}"),
+            Ok(Some(GameEvent::Request(r))) => eprintln!("[broker] {r:?}"),
             Ok(Some(GameEvent::Exited(info))) => {
                 exited = Some(info);
                 break;
@@ -349,6 +350,7 @@ music:0.0
                 }
                 GameEvent::Exited(info) => *exited = Some(info),
                 GameEvent::Sandbox(e) => eprintln!("[sandbox] {e:?}"),
+                GameEvent::Request(r) => eprintln!("[broker] {r:?}"),
             }
         }
     };

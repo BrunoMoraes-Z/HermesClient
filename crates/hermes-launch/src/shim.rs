@@ -15,6 +15,9 @@
 //! see it). The jar is committed next to its source and rebuilt reproducibly by
 //! `java-shim/build.ps1`; its SHA-256 is pinned here and checked for both the embedded
 //! bytes and the copy on disk before every launch.
+//!
+//! The same jar carries the link broker's Java agent (`hermesclient.broker`, see
+//! [`crate::broker`]), installed with [`broker_jvm_args`].
 
 use std::path::{Path, PathBuf};
 
@@ -27,9 +30,11 @@ use crate::error::{LaunchError, Result, io_err};
 /// The jar built by `java-shim/build.ps1` (JDK 17 javac, `--release 8`).
 pub const SHIM_JAR: &[u8] = include_bytes!("../java-shim/hermes-nio-shim.jar");
 /// SHA-256 of [`SHIM_JAR`] (printed by `build.ps1`).
-pub const SHIM_SHA256: &str = "9c9d743653fff9773276ee039d95c56e69511569bf8b722de6ed6200afa51995";
+pub const SHIM_SHA256: &str = "fade0ee4f24c9879c6482f7a4abade39d2d42379cb0fbc34582c9ab873a330b5";
 /// Provider class passed to `java.nio.file.spi.DefaultFileSystemProvider`.
 pub const SHIM_PROVIDER_CLASS: &str = "hermesclient.nio.WritableAccessProvider";
+/// The link broker's agent class (`Premain-Class` of the jar's manifest).
+pub const BROKER_AGENT_CLASS: &str = "hermesclient.broker.Agent";
 /// System property listing the virtual drives (`Z=C:\data|Y=C:\jdk`); the shim keeps
 /// `toRealPath()` results on them (`java-shim/src/hermesclient/nio/DriveMap.java`).
 pub const SHIM_DRIVES_PROPERTY: &str = "hermesclient.nio.drives";
@@ -94,6 +99,18 @@ pub fn shim_jvm_args(jar: &Path, drives: &[DriveMapping]) -> Vec<String> {
     args
 }
 
+/// JVM arguments that install the link broker's agent from `jar` (as the game sees it). The
+/// agent's hooks are called from JDK classes, so the jar must be on the boot class path:
+/// `with_boot_path` adds it when [`shim_jvm_args`] did not.
+pub fn broker_jvm_args(jar: &Path, with_boot_path: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    if with_boot_path {
+        args.push(format!("-Xbootclasspath/a:{}", jar.display()));
+    }
+    args.push(format!("-javaagent:{}", jar.display()));
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,8 +121,24 @@ mod tests {
         // A zip with our provider class.
         assert_eq!(&SHIM_JAR[..4], b"PK\x03\x04");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(SHIM_JAR)).unwrap();
-        let class = format!("{}.class", SHIM_PROVIDER_CLASS.replace('.', "/"));
-        assert!(zip.by_name(&class).is_ok());
+        for class in [SHIM_PROVIDER_CLASS, BROKER_AGENT_CLASS, "hermesclient.broker.Hook"] {
+            assert!(zip.by_name(&format!("{}.class", class.replace('.', "/"))).is_ok(), "{class}");
+        }
+        // The agent's manifest.
+        let mut manifest = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("META-INF/MANIFEST.MF").unwrap(), &mut manifest).unwrap();
+        assert!(manifest.contains(&format!("Premain-Class: {BROKER_AGENT_CLASS}")), "{manifest}");
+        assert!(manifest.contains("Can-Retransform-Classes: true"), "{manifest}");
+    }
+
+    #[test]
+    fn broker_args_load_the_agent_from_the_boot_class_path() {
+        let jar = Path::new(r"Z:\libraries\shim.jar");
+        assert_eq!(broker_jvm_args(jar, false), [r"-javaagent:Z:\libraries\shim.jar"]);
+        assert_eq!(
+            broker_jvm_args(jar, true),
+            [r"-Xbootclasspath/a:Z:\libraries\shim.jar", r"-javaagent:Z:\libraries\shim.jar"]
+        );
     }
 
     #[test]

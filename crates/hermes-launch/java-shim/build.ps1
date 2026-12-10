@@ -4,8 +4,8 @@
 #   ./build.ps1 -Jdk "C:\Program Files\Java\jdk-17"
 #
 # Requires a JDK 17 (javac + jar). The bytecode targets Java 8 (--release 8), the jar
-# entries are written in a fixed order with a fixed timestamp and no manifest, so the
-# same JDK produces the same bytes. After rebuilding, update SHIM_SHA256 in
+# entries are written in a fixed order with a fixed timestamp and a fixed manifest (the
+# link broker's Java agent attributes), so the same JDK produces the same bytes. After rebuilding, update SHIM_SHA256 in
 # crates/hermes-launch/src/shim.rs with the printed hash.
 param(
     [string]$Jdk = $env:JAVA_HOME
@@ -40,7 +40,10 @@ try {
         ForEach-Object { (Resolve-Path -Relative $_.FullName).Substring(2).Replace('\', '/') } |
         Sort-Object -CaseSensitive
     if (Test-Path $jarFile) { Remove-Item -Force $jarFile }
-    & $jar '-J-Duser.timezone=UTC' --create --no-manifest --date=1980-01-01T00:00:02Z --file $jarFile @classes
+    # The link broker (hermesclient.broker) is a Java agent in the same jar.
+    $manifest = Join-Path $out 'MANIFEST.MF'
+    [System.IO.File]::WriteAllText($manifest, "Premain-Class: hermesclient.broker.Agent`nCan-Retransform-Classes: true`n")
+    & $jar '-J-Duser.timezone=UTC' --create --manifest=$manifest --date=1980-01-01T00:00:02Z --file $jarFile @classes
     if ($LASTEXITCODE -ne 0) { throw 'jar failed' }
 }
 finally {

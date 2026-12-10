@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, watch};
 
+use crate::broker::{BrokerContext, BrokerRejection, GameRequest, request_target};
 use crate::error::{LaunchError, Result, SystemJavaStage, io_err};
 use crate::logparse::{LogLine, LogParser, LogStream, Redactor};
 use crate::plan::PreparedLaunch;
@@ -43,6 +44,10 @@ pub struct LaunchOptions {
     /// `Files.isWritable()` tells the truth inside the AppContainer (Fabric/Quilt
     /// remapping). Disable only for diagnostics.
     pub writability_shim: bool,
+    /// Install the link broker's Java agent when sandboxed on Windows, so links and
+    /// folders the game opens reach the launcher as [`GameEvent::Request`] instead of
+    /// failing silently (`crate::broker`).
+    pub link_broker: bool,
 }
 
 impl Default for LaunchOptions {
@@ -53,6 +58,7 @@ impl Default for LaunchOptions {
             allow_lan: false,
             process_mitigations: true,
             writability_shim: true,
+            link_broker: true,
         }
     }
 }
@@ -102,6 +108,9 @@ impl Localize for ExitInfo {
 pub enum GameEvent {
     Log(LogLine),
     Sandbox(SandboxEvent),
+    /// The game asked to open a link or a folder (only with [`LaunchOptions::link_broker`]).
+    /// The request is validated but not acted on: links need the user's confirmation.
+    Request(std::result::Result<GameRequest, BrokerRejection>),
     /// Last event of a session.
     Exited(ExitInfo),
 }
@@ -227,18 +236,22 @@ fn pump(
     redactor: Redactor,
     tx: mpsc::UnboundedSender<GameEvent>,
     log: SharedLog,
+    broker: Option<Arc<BrokerContext>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut parser = LogParser::new(stream, redactor);
         let mut reader = BufReader::new(out);
         let mut buf = Vec::with_capacity(4096);
+        let write_log = |text: &str| {
+            if let Ok(mut g) = log.lock()
+                && let Some(f) = g.as_mut()
+            {
+                let _ = f.write_all(text.as_bytes());
+            }
+        };
         let emit = |lines: Vec<LogLine>| {
             for l in lines {
-                if let Ok(mut g) = log.lock()
-                    && let Some(f) = g.as_mut()
-                {
-                    let _ = f.write_all(format_line(&l).as_bytes());
-                }
+                write_log(&format_line(&l));
                 let _ = tx.send(GameEvent::Log(l));
             }
         };
@@ -248,7 +261,20 @@ fn pump(
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
                     let line = String::from_utf8_lossy(&buf);
-                    emit(parser.push_line(line.trim_end_matches(['\n', '\r'])));
+                    let line = line.trim_end_matches(['\n', '\r']);
+                    if let Some(broker) = &broker
+                        && let Some(target) = request_target(line)
+                    {
+                        let request = broker.resolve(target);
+                        match &request {
+                            Ok(r) => tracing::info!(request = ?r, "the game asked to open something"),
+                            Err(e) => tracing::warn!(error = %e, "refused a request from the game"),
+                        }
+                        write_log(&format!("# link broker: {target}\n"));
+                        let _ = tx.send(GameEvent::Request(request));
+                        continue;
+                    }
+                    emit(parser.push_line(line));
                 }
             }
         }
@@ -372,14 +398,23 @@ pub async fn launch(mut prepared: PreparedLaunch, opts: LaunchOptions) -> Result
     if rewritten > 0 {
         tracing::info!(rewritten, "host paths in the launch plan rewritten to the virtual drive");
     }
-    if drives_wanted && opts.writability_shim {
-        let jar = crate::shim::ensure_shim_jar(&prepared.dirs)?;
-        // The guards' canonical folders (what the JDK's final paths are spelled with) and the
-        // plan's spelling of a system Java home.
-        let mut shim_drives: Vec<DriveMapping> =
-            drive.iter().chain(java_drive.iter().map(|(g, _)| g)).filter_map(|g| g.mapping().cloned()).collect();
-        shim_drives.extend(mappings.iter().filter(|m| !shim_drives.contains(m)).cloned().collect::<Vec<_>>());
-        let args = crate::shim::shim_jvm_args(&map_any(&mappings, &jar), &shim_drives);
+    // The guards' canonical folders (what the JDK's final paths are spelled with) and the
+    // plan's spelling of a system Java home.
+    let mut host_drives: Vec<DriveMapping> =
+        drive.iter().chain(java_drive.iter().map(|(g, _)| g)).filter_map(|g| g.mapping().cloned()).collect();
+    host_drives.extend(mappings.iter().filter(|m| !host_drives.contains(m)).cloned().collect::<Vec<_>>());
+    let mut broker = None;
+    if drives_wanted && (opts.writability_shim || opts.link_broker) {
+        let jar = map_any(&mappings, &crate::shim::ensure_shim_jar(&prepared.dirs)?);
+        let mut args = Vec::new();
+        if opts.writability_shim {
+            args.extend(crate::shim::shim_jvm_args(&jar, &host_drives));
+        }
+        if opts.link_broker {
+            // `-javaagent` after the shim's `-Xbootclasspath/a` (or with its own).
+            args.extend(crate::shim::broker_jvm_args(&jar, !opts.writability_shim));
+            broker = Some(Arc::new(BrokerContext::new(host_drives, prepared.layout.dir.clone())));
+        }
         built.plan.jvm_args.splice(0..0, args.into_iter().map(Arg::Plain));
     }
     if let Some((path, contents)) = &built.argfile {
@@ -430,10 +465,10 @@ pub async fn launch(mut prepared: PreparedLaunch, opts: LaunchOptions) -> Result
     let redactor = Redactor::new([prepared.credentials.access_token.clone()]);
     let mut pumps = Vec::new();
     if let Some(o) = stdout {
-        pumps.push(pump(o, LogStream::Stdout, redactor.clone(), tx.clone(), log.clone()));
+        pumps.push(pump(o, LogStream::Stdout, redactor.clone(), tx.clone(), log.clone(), broker.clone()));
     }
     if let Some(e) = stderr {
-        pumps.push(pump(e, LogStream::Stderr, redactor, tx.clone(), log.clone()));
+        pumps.push(pump(e, LogStream::Stderr, redactor, tx.clone(), log.clone(), broker));
     }
     if let Some(mut ev) = sandbox_events {
         let tx = tx.clone();

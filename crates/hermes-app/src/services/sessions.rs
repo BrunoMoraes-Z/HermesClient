@@ -2,15 +2,17 @@
 //! after the game exits.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Task};
 use hermes_core::jobs::JobKind;
 use hermes_core::{Message, PlayTime};
+use hermes_launch::GameRequest;
 use time::OffsetDateTime;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
 
+use super::game_links::{self, LinkGate};
 use super::jobs::JobRequest;
 use super::launch::{self, LaunchOptions, LaunchRequest, LaunchedGame};
 use super::logs::{LogKind, LogLine};
@@ -61,6 +63,8 @@ pub struct RunningSessions {
     pub sessions: Vec<GameSession>,
     /// Last finished session per instance (its log stays viewable).
     pub finished: HashMap<String, GameSession>,
+    /// Rate limit of the links/folders each running game asks to open.
+    link_gates: HashMap<String, LinkGate>,
 }
 
 fn local_now() -> OffsetDateTime {
@@ -69,7 +73,7 @@ fn local_now() -> OffsetDateTime {
 
 impl RunningSessions {
     pub fn new(mock: bool) -> Self {
-        let mut s = Self { sessions: Vec::new(), finished: HashMap::new() };
+        let mut s = Self { sessions: Vec::new(), finished: HashMap::new(), link_gates: HashMap::new() };
         if mock {
             let mut session = GameSession {
                 instance_id: "create-ab".into(),
@@ -190,7 +194,8 @@ impl RunningSessions {
 
     fn attach(&mut self, id: &str, name: &str, game: LaunchedGame, cx: &mut Context<Self>) {
         let started = local_now();
-        let LaunchedGame { pid, mut logs, mut exit, kill, notices } = game;
+        let LaunchedGame { pid, mut logs, mut exit, mut requests, kill, notices } = game;
+        self.link_gates.insert(id.to_owned(), LinkGate::default());
         if !notices.is_empty() {
             let toasts = super::AppModels::get(cx).toasts;
             toasts.update(cx, |t, cx| {
@@ -210,6 +215,10 @@ impl RunningSessions {
                         break;
                     }
                 }
+                let mut asked = Vec::new();
+                while let Ok(r) = requests.try_recv() {
+                    asked.push(r);
+                }
                 let ended = match exit.try_recv() {
                     Ok(code) => Some(code),
                     Err(TryRecvError::Closed) => Some(None),
@@ -226,6 +235,9 @@ impl RunningSessions {
                             if changed {
                                 cx.notify();
                             }
+                        }
+                        for r in asked {
+                            s.on_game_request(&instance, r, cx);
                         }
                         if let Some(code) = ended {
                             s.on_exit(&instance, code, cx);
@@ -256,7 +268,57 @@ impl RunningSessions {
         cx.notify();
     }
 
+    /// A link or folder the game asked to open (already validated by `hermes-launch`).
+    fn on_game_request(&mut self, instance_id: &str, request: GameRequest, cx: &mut Context<Self>) {
+        let Some(name) = self.sessions.iter().find(|s| s.instance_id == instance_id).map(|s| s.instance_name.clone())
+        else {
+            return;
+        };
+        let ask = matches!(request, GameRequest::OpenUrl { .. });
+        let admitted = self.link_gates.entry(instance_id.to_owned()).or_default().admit(Instant::now(), ask);
+        if !admitted {
+            let m = Message::new("game-link-ignored").arg("target", game_links::target_label(&request));
+            self.push_sandbox(instance_id, m, cx);
+            return;
+        }
+        match request {
+            GameRequest::ShowPath(path) => {
+                game_links::show_path(&path, cx);
+                let m = Message::new("game-link-folder-opened").arg("path", path.to_string_lossy().into_owned());
+                self.push_sandbox(instance_id, m, cx);
+            }
+            GameRequest::OpenUrl { url, host } => {
+                let (title, text) = game_links::prompt(cx.global::<crate::i18n::I18n>(), &name, &host, &url);
+                let answer = game_links::confirm(title, text);
+                let instance = instance_id.to_owned();
+                cx.spawn(async move |this, cx| {
+                    let yes = answer.await.unwrap_or(false);
+                    let _ = this.update(cx, |s, cx| {
+                        if let Some(gate) = s.link_gates.get_mut(&instance) {
+                            gate.answered();
+                        }
+                        if yes {
+                            cx.open_url(&url);
+                        }
+                        let id = if yes { "game-link-opened" } else { "game-link-declined" };
+                        s.push_sandbox(&instance, Message::new(id).arg("url", url.clone()), cx);
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Adds a launcher line to a running session's log.
+    fn push_sandbox(&mut self, instance_id: &str, message: Message, cx: &mut Context<Self>) {
+        if let Some(sess) = self.sessions.iter_mut().find(|s| s.instance_id == instance_id) {
+            sess.push(LogLine::localized(launch::clock(None), LogKind::Sandbox, "sandbox", message));
+            cx.notify();
+        }
+    }
+
     fn on_exit(&mut self, instance_id: &str, code: Option<i32>, cx: &mut Context<Self>) {
+        self.link_gates.remove(instance_id);
         if let Some(pos) = self.sessions.iter().position(|s| s.instance_id == instance_id) {
             let mut s = self.sessions.remove(pos);
             s.exit = Some(code);

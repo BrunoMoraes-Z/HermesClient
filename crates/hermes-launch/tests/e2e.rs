@@ -385,6 +385,7 @@ async fn run_case_opts(
                 }
             }
             Ok(Some(GameEvent::Sandbox(e))) => eprintln!("[sandbox] {e:?}"),
+            Ok(Some(GameEvent::Request(r))) => eprintln!("[broker] {r:?}"),
             Ok(Some(GameEvent::Exited(info))) => {
                 exited = Some(info);
                 break;

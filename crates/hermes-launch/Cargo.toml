@@ -29,6 +29,8 @@ uuid.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 hex.workspace = true
+# broker: validation of the links the game asks to open.
+url.workspace = true
 zip.workspace = true
 # legacy textures: the `textures` property of session profiles (MIT/Apache-2.0).
 base64 = "0.22"

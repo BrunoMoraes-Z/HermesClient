@@ -146,7 +146,7 @@ UI restrictions (`JOB_OBJECT_UILIMIT_*`) and their impact on Minecraft:
 
 | Flag | Effect | Recommendation |
 |---|---|---|
-| `HANDLES` | Prevents using USER handles (windows, hooks) of processes outside the Job | **On** (makes keylogging/message injection harder). **[to be validated]**: IME and overlays. |
+| `HANDLES` | Prevents using USER handles (windows, hooks) of processes outside the Job | **Only with the clipboard limits** (Strict, or clipboard Deny). **Measured:** it also makes `GetClipboardData` fail with `ERROR_INVALID_HANDLE` (the data handle belongs to the process that copied), so pasting into the game broke in Balanced. Without it, UIPI still blocks the Low-IL container from messaging or hooking higher-IL windows. Test: `hermes-sandbox/tests/clipboard.rs`. |
 | `GLOBALATOMS` | Isolated atom table | On. |
 | `DESKTOP` | Prevents creating/switching desktops | On. |
 | `EXITWINDOWS` | Prevents logoff/shutdown | On. |
@@ -338,7 +338,7 @@ spawn(java_exe, sanitized_args, sandbox_env(&instance_dir), attrs)?; // CREATE_U
 **What `Sandbox::spawn` does:**
 
 1. Validates the plan (absolute paths, no NULs, environment names, case-insensitive duplicates, 32,767-character command-line limit; also rejects plans without `LOCALAPPDATA`, see below). Arguments are only exposed when building the command line; logs use the masked command (`LaunchPlan::display_command()`).
-2. **Job Object, always** (also for Off): `KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`; `ACTIVE_PROCESS = 1` when child processes are not allowed; `JOB_MEMORY` when a memory limit is set; completion port → `SandboxEvent` thread. UI restrictions (not in Off): `HANDLES`, `GLOBALATOMS`, `DESKTOP`, `EXITWINDOWS`, `SYSTEMPARAMETERS`; Strict adds `DISPLAYSETTINGS`; clipboard read/write blocked in Strict or when the instance's clipboard policy is Deny.
+2. **Job Object, always** (also for Off): `KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`; `ACTIVE_PROCESS = 1` when child processes are not allowed; `JOB_MEMORY` when a memory limit is set; completion port → `SandboxEvent` thread. UI restrictions (not in Off): `GLOBALATOMS`, `DESKTOP`, `EXITWINDOWS`, `SYSTEMPARAMETERS`; Strict adds `DISPLAYSETTINGS`; `HANDLES` plus clipboard read/write blocked in Strict or when the instance's clipboard policy is Deny (`HANDLES` alone already breaks pasting).
 3. **AppContainer** (Balanced/Strict): profile `HermesClient.<instance-id>`, created or derived. Capabilities: `internetClient` for "Allow all", plus `privateNetworkClientServer` only with LAN enabled; none for "Block". LPAC only with the `experimental_lpac` option.
 4. **ACLs** for the container SID: read/write on the plan's writable paths, read/execute on read-only paths, on the Java home and on the working directory if not covered, plus the host paths of extra mounts. Idempotent (no write if an existing ACE already covers the access; `C:\Program Files\Java` is never touched). Every change goes into `SpawnReport::acl_grants` and a JSON **ledger**; `revoke_ledger` removes exactly those ACEs.
 5. `CreateProcessW` with `STARTUPINFOEXW`: `HANDLE_LIST` (only NUL stdin + stdout/stderr pipes are inherited), `JOB_LIST` (in the Job from creation, no race), `CHILD_PROCESS_POLICY = RESTRICTED` when children are not allowed, `MITIGATION_POLICY`, `SECURITY_CAPABILITIES`, and `ALL_APPLICATION_PACKAGES_POLICY` for LPAC. Flags `CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS`; the environment block is built **only** from the launch plan.
@@ -565,7 +565,28 @@ Practical points:
 
 ### 5.2 Transport and "shim"
 
-**Transport:**
+> **Implemented (F3, first part): opening links and folders on Windows.** The agent lives in the
+> writability shim's jar (`crates/hermes-launch/java-shim/src/hermesclient/broker/`, our own
+> Apache-2.0 code), added with `-javaagent` after `-Xbootclasspath/a` (`LaunchOptions::link_broker`).
+> It retransforms `ProcessBuilder.start()`, `java.awt.Desktop.browse/open` and LWJGL 2's
+> `Sys.openURL` with a small prologue that calls `hermesclient.broker.Hook`. Commands that only open
+> a target (`rundll32 url.dll,FileProtocolHandler`, `cmd /c start`, `explorer`, `xdg-open`, `open`)
+> become a request; every other command still reaches the sandbox, which blocks it. Validated in
+> the AppContainer on Java 8, 17, 21 and 25 (`crates/hermes-launch/tests/link_broker.rs`).
+>
+> **Transport used:** each request is one ASCII line on the game's real standard error
+> (`##hermes-broker/1 open <uri>`), parsed by `hermes_launch::broker` before the log parser. A named
+> pipe would not be more trustworthy: any code in the game can write to either. The checks that
+> matter happen in the launcher. Links must be `http`/`https`, without credentials, at most
+> 2 KiB, and the host is shown in punycode. Paths must canonicalize to an existing item inside the
+> instance folder. In the app (`services/game_links.rs`), a link opens only after "Yes" in a native,
+> topmost Hermes dialog, where "No" is the default. Folders open in Explorer with the `explore`
+> verb, and files are only selected, never run. Each session accepts at most 3 requests per minute
+> and one open question at a time; anything else is logged as a SANDBOX line. There is no trusted
+> domain list yet: every link asks. The named pipe below remains the plan for operations that need
+> answers (clipboard, file import).
+
+**Transport (planned for the operations that need a reply):**
 
 - **Windows:** named pipe with a random per-session name, created by Hermes with a DACL granting `GENERIC_READ|GENERIC_WRITE` **only** to the instance SID (and the user), a Low integrity label in the SACL (`S:(ML;;NW;;;LW)`) so the Low client can write, `nMaxInstances = 1`, and a client PID check with `GetNamedPipeClientProcessId` (it must belong to the instance's Job). Java opens pipes by path (`\\.\pipe\...`) with `RandomAccessFile`/`FileChannel`, no JNI. The name and a session secret are passed via environment variables.
 - **Linux:** UNIX socket mounted inside `bwrap` (`--bind`) or an inherited fd; `SO_PEERCRED` to verify the PID.
@@ -828,7 +849,7 @@ Guidelines:
 | **F0 — Spikes (2–4 weeks)** | Throwaway Rust prototypes (`windows` crate): (a) JVM + LWJGL3 + OpenGL in AppContainer, LPAC and restricted token, on NVIDIA, AMD and Intel; (b) LWJGL2/MC 1.8.9 and 1.12.2; (c) WASAPI/DirectSound audio; (d) ACLs via custom capability; (e) leak tests (exFAT, screen `BitBlt`, `GetAsyncKeyState`, Credential Manager); (f) Vulkan (26.2 snapshot). Review of `rappct`'s code. | Matrix filled in; decision on N2 vs. N1 as the default. *Status:* JVM-in-AppContainer part done and folded into F1 (§2.7); GPU/audio/canary spikes still open. |
 | **F1 — Windows MVP** | Job Object; N2 (AppContainer) and N1 (restricted token); Balanced/Off profiles; ACLs; folder layout; pre-extracted natives; RO `mods/`; JVM arg sanitization; token handling (§7.2); probe + basic diagnostic mode; Allow/Block network (capabilities); **virtual drive for the data root (§2.8)**. | Launches 1.8.9, 1.12.2, 1.20.1, 1.21.x and the current version on the three GPUs at N2, or with documented fallback. Canaries pass. *Status:* Job Object, AppContainer, ACLs + ledger, mitigations, Allow/Block network and JVM arg sanitization implemented; N1, virtual drive, probe and GPU validation pending. |
 | **F2 — Defense in depth** | Scanner (rules §6.4), Modrinth/CF provenance, signed blocklist, quarantine, integrity manifest, security report v1. | Detects 100% of the test corpus samples (reconstructed fractureiser stage 0, public samples) with no false positives on the 500 most downloaded mods. *Status:* hash/fingerprint lookups and the resource pack scanner (initial version) exist. |
-| **F3 — Broker + shim** | Named pipe, `hermes-shim.jar`, OpenUrl/OpenFolder/Clipboard/Notify, toasts. | "Open link/folder" buttons work from 1.8.9 → current. |
+| **F3 — Broker + shim** | Named pipe, `hermes-shim.jar`, OpenUrl/OpenFolder/Clipboard/Notify, toasts. | "Open link/folder" buttons work from 1.8.9 → current. *Status:* OpenUrl (with confirmation) and OpenFolder implemented on Windows through the shim jar's agent and standard error (§5.2); clipboard mediation, Notify and the named pipe pending. |
 | **F4 — Advanced network and Strict** | Optional elevated helper service (WFP); "Server list only" mode; Strict profile (N3/LPAC) with per-driver detection; authentication proxy (experimental). | List mode blocks everything not on the list (canary test) and does not break multiplayer/voice. |
 | **F5 — Linux** | `bwrap` + Landlock + seccomp + cgroups; Wayland/dedicated XWayland; audio; Flatpak (`flatpak-spawn --sandbox` + Landlock); network via namespace + proxy. | Same matrix on Mesa (AMD/Intel) and proprietary NVIDIA; GNOME/KDE Wayland and X11. |
 | **F6 — macOS** | Generated SBPL profile; network proxy; diagnostics via the unified log. | Apple Silicon + Intel; MC with OpenGL and Vulkan/MoltenVK. |
