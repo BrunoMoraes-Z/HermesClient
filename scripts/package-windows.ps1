@@ -92,7 +92,10 @@ if (-not $SkipInstaller) {
     }
     if (-not $Makensis) { throw "makensis not found: install NSIS 3 (winget install NSIS.NSIS) or pass -Makensis" }
     $Setup = Join-Path $OutDir "$Base-setup.exe"
-    & $Makensis /V2 "/DVERSION=$Version" "/DVERSION_NUMERIC=$Numeric" "/DSOURCE_DIR=$Stage" "/DOUTFILE=$Setup" "packaging/windows/hermes.nsi"
+    # Absolute script path: makensis changes into the script's folder, and some NSIS versions then
+    # resolve a relative ${__FILEDIR__} (used for the icon) against it a second time.
+    $Nsi = Join-Path $Root "packaging\windows\hermes.nsi"
+    & $Makensis /V2 "/DVERSION=$Version" "/DVERSION_NUMERIC=$Numeric" "/DSOURCE_DIR=$Stage" "/DOUTFILE=$Setup" $Nsi
     if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
     Write-Host "installer: $Setup"
 }
