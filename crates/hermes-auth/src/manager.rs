@@ -103,6 +103,17 @@ impl std::fmt::Debug for AccountManager {
     }
 }
 
+/// Moves `items[from]` so it ends up at index `to` (clamped to the last index). Out-of-range `from`
+/// leaves the list unchanged.
+pub(crate) fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    if from >= items.len() {
+        return;
+    }
+    let item = items.remove(from);
+    let to = to.min(items.len());
+    items.insert(to, item);
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // No critical section leaves the state half-updated; keep going after a foreign panic.
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -397,6 +408,24 @@ impl AccountManager {
         })
     }
 
+    /// Moves the account `id` so it ends up at position `to_index` of the list (clamped to the last
+    /// position) and persists the new order. The registry order is the order the user sees in every
+    /// account list.
+    pub fn move_account(&self, id: &str, to_index: usize) -> Result<()> {
+        {
+            let data = lock(&self.data);
+            let from = data.accounts.iter().position(|a| a.id == id).ok_or(AuthError::AccountNotFound)?;
+            if from == to_index.min(data.accounts.len().saturating_sub(1)) {
+                return Ok(());
+            }
+        }
+        self.update(|data| {
+            let from = data.accounts.iter().position(|a| a.id == id).ok_or(AuthError::AccountNotFound)?;
+            move_item(&mut data.accounts, from, to_index);
+            Ok(())
+        })
+    }
+
     /// Removes the account and deletes its secrets from the token store.
     pub async fn remove(&self, id: &str) -> Result<()> {
         let account_lock = self.account_lock(id);
@@ -502,5 +531,28 @@ impl AccountManager {
         hermes_store::write_json(&self.path, &next)?;
         *data = next;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::move_item;
+
+    #[test]
+    fn move_item_moves_down_up_and_clamps() {
+        let mut v = vec!['a', 'b', 'c', 'd'];
+        move_item(&mut v, 0, 2);
+        assert_eq!(v, ['b', 'c', 'a', 'd']);
+        move_item(&mut v, 3, 0);
+        assert_eq!(v, ['d', 'b', 'c', 'a']);
+        move_item(&mut v, 1, 99);
+        assert_eq!(v, ['d', 'c', 'a', 'b'], "past the end means last");
+        move_item(&mut v, 2, 2);
+        assert_eq!(v, ['d', 'c', 'a', 'b'], "same index is a no-op");
+        move_item(&mut v, 9, 0);
+        assert_eq!(v, ['d', 'c', 'a', 'b'], "unknown source is ignored");
+        let mut empty: Vec<char> = Vec::new();
+        move_item(&mut empty, 0, 0);
+        assert!(empty.is_empty());
     }
 }

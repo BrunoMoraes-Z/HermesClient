@@ -108,13 +108,8 @@ pub fn build_menu(state: &TrayState, tx: &dyn TrayText) -> Vec<TrayEntry> {
         action: TrayAction::UseAccount(a.id.clone()),
         checked: state.active_account.as_deref() == Some(a.id.as_str()),
     };
-    let microsoft: Vec<TrayEntry> = state.accounts.iter().filter(|a| !a.offline).map(check).collect();
-    let offline: Vec<TrayEntry> = state.accounts.iter().filter(|a| a.offline).map(check).collect();
-    let mut accounts = microsoft;
-    if !accounts.is_empty() && !offline.is_empty() {
-        accounts.push(TrayEntry::Separator);
-    }
-    accounts.extend(offline);
+    // The user's order (Accounts screen, drag to reorder), like the account switcher.
+    let mut accounts: Vec<TrayEntry> = state.accounts.iter().map(check).collect();
     if accounts.is_empty() {
         accounts.push(TrayEntry::Item { label: tx.text("tray-no-accounts"), action: TrayAction::Open, enabled: false });
     }
@@ -242,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn accounts_group_microsoft_then_offline_and_check_the_active_one() {
+    fn accounts_follow_the_user_order_and_check_the_active_one() {
         let state = TrayState {
             accounts: vec![
                 TrayAccount { id: "o1".into(), name: "Steve".into(), offline: true },
@@ -255,13 +250,12 @@ mod tests {
         assert_eq!(
             submenu(&menu, "tray-account"),
             [
-                TrayEntry::Check { label: "Alex".into(), action: TrayAction::UseAccount("m1".into()), checked: false },
-                TrayEntry::Separator,
                 TrayEntry::Check {
                     label: "tray-account-offline(Steve)".into(),
                     action: TrayAction::UseAccount("o1".into()),
                     checked: true
                 },
+                TrayEntry::Check { label: "Alex".into(), action: TrayAction::UseAccount("m1".into()), checked: false },
             ]
         );
     }

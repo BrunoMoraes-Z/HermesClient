@@ -44,10 +44,10 @@ pub struct SwitcherEntry {
     pub uuid: uuid::Uuid,
 }
 
-/// Switcher rows: Microsoft accounts first, then offline profiles, each in registry order; the
+/// Switcher rows in registry order (the order the user arranged on the accounts screen); the
 /// default account is marked active.
 pub fn switcher_entries(accounts: &[AccountInfo], default: Option<&str>) -> Vec<SwitcherEntry> {
-    let mut out: Vec<SwitcherEntry> = accounts
+    accounts
         .iter()
         .map(|a| SwitcherEntry {
             id: a.id.clone(),
@@ -57,9 +57,7 @@ pub fn switcher_entries(accounts: &[AccountInfo], default: Option<&str>) -> Vec<
             skin_url: a.skin_url.clone(),
             uuid: a.profile.uuid,
         })
-        .collect();
-    out.sort_by_key(|e| e.kind != AccountKind::Microsoft);
-    out
+        .collect()
 }
 
 /// What "Play offline" does with the current default account.
@@ -214,7 +212,8 @@ impl HermesApp {
     pub fn add_microsoft_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate(Route::Accounts, cx);
         let st = self.screen::<crate::ui::accounts_view::AccountsState>(cx, |cx| {
-            cx.new(|cx| crate::ui::accounts_view::AccountsState::new(window, cx))
+            let app = cx.entity().downgrade();
+            cx.new(|cx| crate::ui::accounts_view::AccountsState::new(app, window, cx))
         });
         st.update(cx, |s, cx| s.start_microsoft(cx));
     }
@@ -517,10 +516,10 @@ mod tests {
     }
 
     #[test]
-    fn microsoft_accounts_come_first_and_the_default_is_active() {
+    fn rows_follow_the_user_order_and_the_default_is_active() {
         let rows = switcher_entries(&sample(), Some("o2"));
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, ["m1", "m2", "o1", "o2"]);
+        assert_eq!(ids, ["o1", "m1", "o2", "m2"], "no grouping by kind: registry order wins");
         let active: Vec<&str> = rows.iter().filter(|r| r.active).map(|r| r.id.as_str()).collect();
         assert_eq!(active, ["o2"]);
         assert!(switcher_entries(&sample(), None).iter().all(|r| !r.active));

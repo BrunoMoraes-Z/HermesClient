@@ -4,17 +4,22 @@
 //! Profile), offline account creation with name validation, 3D skin viewer (drag to rotate, idle
 //! animation, classic/slim, second layer, cape), local skin library (`<data>/skins`), upload/apply and
 //! cape selection with the real cape textures.
+//!
+//! Accounts keep the user's order (drag a row, Alt+↑/↓ or the row's context menu). Library skins can
+//! be multi-selected (Ctrl+click toggles, Shift+click selects a range) and removed (context menu or
+//! Delete) after a confirmation; the files go to the launcher trash.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, ElementId, Entity, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hermes_auth::{
     AccountInfo, AccountManager, AccountStatus, AuthError, Cape, LoginStep, MinecraftProfile, Skin, SkinVariant,
@@ -24,10 +29,12 @@ use hermes_core::jobs::{ErrorAction, UserFacingError};
 use hermes_core::{AccountKind, Locale, Localize as _};
 use tokio_util::sync::CancellationToken;
 
+use crate::app::HermesApp;
 use crate::i18n::{I18n, t, ta};
 use crate::services::{AppModels, Services};
 use crate::theme::colors;
 use crate::ui::kit::{Tone, activatable, banner, modal, pill, segmented};
+use crate::ui::menu::MenuEntry;
 use crate::ui::qr::{QrMatrix, qr_view};
 use crate::ui::skin_art::MOCK_CAPES;
 use crate::ui::skin_store::{self, MOCK_CAPE_PREFIX, MOCK_SKIN_PREFIX};
@@ -38,6 +45,8 @@ use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label, s
 #[derive(Clone)]
 struct LibrarySkin {
     name: String,
+    /// File in the skins folder (`None` in mock mode).
+    path: Option<PathBuf>,
     png: Option<Arc<Vec<u8>>>,
     texture: Arc<SkinTexture>,
     slim: bool,
@@ -61,9 +70,34 @@ enum Modal {
     Microsoft,
     Offline,
     ConfirmRemove,
+    ConfirmRemoveSkins,
+}
+
+/// An account row being dragged to a new position.
+struct DraggedAccount {
+    index: usize,
+    name: SharedString,
+}
+
+struct AccountDragPreview(SharedString);
+
+impl Render for AccountDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = colors(cx);
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .bg(c.surface2)
+            .border_1()
+            .border_color(c.accent)
+            .child(self.0.clone())
+    }
 }
 
 pub struct AccountsState {
+    /// The app (owner of the context menu).
+    app: WeakEntity<HermesApp>,
     selected: Option<String>,
     modal: Modal,
     login: Option<LoginFlow>,
@@ -74,6 +108,12 @@ pub struct AccountsState {
     profile_errors: HashMap<String, SharedString>,
     library: Vec<LibrarySkin>,
     picked_skin: Option<usize>,
+    /// Library skins selected for bulk actions (indices into `library`).
+    skin_selection: BTreeSet<usize>,
+    /// Where the next Shift+click range starts.
+    skin_anchor: Option<usize>,
+    /// Skins the "remove skins" confirmation is about.
+    skins_to_remove: Vec<LibrarySkin>,
     picked_cape: Option<Option<String>>,
     slim: Option<bool>,
     preview: Entity<SkinPreview>,
@@ -114,7 +154,7 @@ fn skins_dir(cx: &App) -> PathBuf {
 }
 
 impl AccountsState {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(app: WeakEntity<HermesApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let offline_name = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![
             cx.subscribe_in(&offline_name, window, |this, _, ev: &InputEvent, w, cx| match ev {
@@ -129,6 +169,7 @@ impl AccountsState {
             cx.observe_global::<I18n>(|_, cx| cx.notify()),
         ];
         let mut this = Self {
+            app,
             selected: None,
             modal: Modal::None,
             login: None,
@@ -139,6 +180,9 @@ impl AccountsState {
             profile_errors: HashMap::new(),
             library: Vec::new(),
             picked_skin: None,
+            skin_selection: BTreeSet::new(),
+            skin_anchor: None,
+            skins_to_remove: Vec::new(),
             picked_cape: None,
             slim: None,
             preview: cx.new(|_| SkinPreview::new(Arc::new(SkinTexture::fallback()))),
@@ -258,6 +302,7 @@ impl AccountsState {
                 .into_iter()
                 .map(|(n, c)| LibrarySkin {
                     name: n.into(),
+                    path: None,
                     png: None,
                     texture: Arc::new(if n == "Current" {
                         SkinTexture::from_skin_texture(&crate::ui::skin_art::courier_skin())
@@ -289,20 +334,165 @@ impl AccountsState {
                     .and_then(|c| c.suggested_variant)
                     .is_some_and(|v| v == SkinVariant::Slim);
                 let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                out.push(LibrarySkin { name, png: Some(Arc::new(bytes)), texture: Arc::new(tex), slim });
+                out.push(LibrarySkin { name, path: Some(p), png: Some(Arc::new(bytes)), texture: Arc::new(tex), slim });
             }
             out.sort_by_key(|s| s.name.to_lowercase());
             out
         });
         cx.spawn(async move |this, cx| {
             if let Ok(lib) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.library = lib;
-                    cx.notify();
-                });
+                let _ = this.update(cx, |this, cx| this.set_library(lib, cx));
             }
         })
         .detach();
+    }
+
+    /// Replaces the library, keeping the picked skin, the selection and the range anchor on the same
+    /// files (a reload can shift indices; removed files drop out).
+    fn set_library(&mut self, lib: Vec<LibrarySkin>, cx: &mut Context<Self>) {
+        let old: Vec<PathBuf> = self.library.iter().map(library_key).collect();
+        let new: Vec<PathBuf> = lib.iter().map(library_key).collect();
+        self.picked_skin = remap_index(&old, &new, self.picked_skin);
+        self.skin_anchor = remap_index(&old, &new, self.skin_anchor);
+        self.skin_selection = self.skin_selection.iter().filter_map(|&i| remap_index(&old, &new, Some(i))).collect();
+        self.library = lib;
+        cx.notify();
+    }
+
+    /// Click on library tile `i`. A plain click picks the skin for preview/apply (or unpicks it) and
+    /// clears the selection; Ctrl (Cmd on macOS) toggles it in the selection; Shift selects the range
+    /// from the anchor.
+    fn click_skin(&mut self, i: usize, toggle: bool, range: bool, cx: &mut Context<Self>) {
+        if toggle || range {
+            // The picked skin counts as selected when a multi-selection starts from it.
+            let mut sel = std::mem::take(&mut self.skin_selection);
+            if sel.is_empty()
+                && let Some(p) = self.picked_skin
+            {
+                sel.insert(p);
+            }
+            let anchor = self.skin_anchor.or(self.picked_skin);
+            let (sel, anchor) = click_selection(&sel, anchor, i, toggle, range);
+            self.skin_selection = sel;
+            self.skin_anchor = anchor;
+        } else {
+            self.picked_skin = if self.picked_skin == Some(i) { None } else { Some(i) };
+            self.slim = None;
+            self.skin_selection.clear();
+            self.skin_anchor = Some(i);
+        }
+        cx.notify();
+    }
+
+    /// Skins a remove action applies to: the selection, else the picked skin.
+    fn removal_targets(&self) -> Vec<usize> {
+        if self.skin_selection.is_empty() {
+            self.picked_skin.into_iter().filter(|&i| i < self.library.len()).collect()
+        } else {
+            self.skin_selection.iter().copied().filter(|&i| i < self.library.len()).collect()
+        }
+    }
+
+    /// Opens the confirmation for removing the targeted skins.
+    fn ask_remove_skins(&mut self, cx: &mut Context<Self>) {
+        let targets: Vec<LibrarySkin> =
+            self.removal_targets().into_iter().filter_map(|i| self.library.get(i).cloned()).collect();
+        if targets.is_empty() || self.modal != Modal::None {
+            return;
+        }
+        self.skins_to_remove = targets;
+        self.modal = Modal::ConfirmRemoveSkins;
+        cx.notify();
+    }
+
+    /// Right click on tile `i`: selects it unless it is already part of the selection, then opens the
+    /// context menu.
+    fn skin_menu(&mut self, i: usize, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        let in_selection =
+            self.skin_selection.contains(&i) || (self.skin_selection.is_empty() && self.picked_skin == Some(i));
+        if !in_selection {
+            self.skin_selection = BTreeSet::from([i]);
+            self.skin_anchor = Some(i);
+        }
+        let count = self.removal_targets().len();
+        let st = cx.entity().downgrade();
+        let entries = vec![
+            MenuEntry::item(
+                IconName::Trash,
+                ta(cx, "accounts-skin-remove", crate::args![("count", count as u64)]),
+                move |_, _, cx| {
+                    let _ = st.update(cx, |s, cx| s.ask_remove_skins(cx));
+                },
+            )
+            .danger(),
+        ];
+        let position = ev.position;
+        let _ = self.app.update(cx, |app, cx| app.open_menu(position, entries, cx));
+        cx.notify();
+    }
+
+    /// Removes the confirmed skins: their files go to the launcher trash (off the UI thread), then the
+    /// library reloads.
+    fn remove_skins(&mut self, cx: &mut Context<Self>) {
+        let targets = std::mem::take(&mut self.skins_to_remove);
+        self.skin_selection.clear();
+        self.skin_anchor = None;
+        if Self::mock(cx) {
+            let gone: Vec<PathBuf> = targets.iter().map(library_key).collect();
+            let lib: Vec<LibrarySkin> =
+                self.library.iter().filter(|s| !gone.contains(&library_key(s))).cloned().collect();
+            self.set_library(lib, cx);
+            return;
+        }
+        let paths: Vec<PathBuf> = targets.into_iter().filter_map(|s| s.path).collect();
+        if paths.is_empty() {
+            return;
+        }
+        let total = paths.len();
+        let dir = skins_dir(cx);
+        let trash = hermes_instance::Trash::for_data(&Services::get(cx).dirs);
+        let task = crate::rt::spawn_blocking(cx, move || trash_skin_files(&dir, &trash, &paths));
+        cx.spawn(async move |this, cx| {
+            let failed = task.await.unwrap_or(total);
+            let _ = this.update(cx, |this, cx| {
+                if failed > 0 {
+                    this.apply_error =
+                        Some(ta(cx, "accounts-skin-remove-failed", crate::args![("count", failed as u64)]));
+                }
+                this.load_library(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Opens the context menu of account row `i`: move up/down and remove.
+    fn account_menu(&mut self, i: usize, len: usize, id: String, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        let st = cx.entity().downgrade();
+        let (up, down) = (id.clone(), id.clone());
+        let entries = vec![
+            MenuEntry::item(IconName::ArrowUp, t(cx, "accounts-move-up"), move |_, _, cx| {
+                AppModels::get(cx).accounts.update(cx, |s, cx| s.move_account(&up, i.saturating_sub(1), cx));
+            })
+            .disabled(i == 0),
+            MenuEntry::item(IconName::ArrowDown, t(cx, "accounts-move-down"), move |_, _, cx| {
+                AppModels::get(cx).accounts.update(cx, |s, cx| s.move_account(&down, i + 1, cx));
+            })
+            .disabled(i + 1 >= len),
+            MenuEntry::Separator,
+            MenuEntry::item(IconName::Trash, t(cx, "accounts-remove"), move |_, _, cx| {
+                let id = id.clone();
+                let _ = st.update(cx, |s, cx| {
+                    s.remove_target = Some(id);
+                    s.modal = Modal::ConfirmRemove;
+                    cx.notify();
+                });
+            })
+            .danger(),
+        ];
+        let position = ev.position;
+        let _ = self.app.update(cx, |app, cx| app.open_menu(position, entries, cx));
     }
 
     fn upload_to_library(&mut self, cx: &mut Context<Self>) {
@@ -542,6 +732,7 @@ impl AccountsState {
         }
         self.modal = Modal::None;
         self.offline_error = None;
+        self.skins_to_remove.clear();
         cx.notify();
     }
 
@@ -580,6 +771,61 @@ fn tokio_free_copy(src: PathBuf, dir: PathBuf) -> Result<(), AuthError> {
     hermes_store::write_atomic(&dir.join(name), &bytes).map_err(AuthError::Store)
 }
 
+/// Identity of a library skin across reloads: its file, or its name in mock mode.
+fn library_key(s: &LibrarySkin) -> PathBuf {
+    s.path.clone().unwrap_or_else(|| PathBuf::from(&s.name))
+}
+
+/// Index in `new` of the item at `i` in `old` (`None` when it is gone).
+fn remap_index<K: PartialEq>(old: &[K], new: &[K], i: Option<usize>) -> Option<usize> {
+    let key = old.get(i?)?;
+    new.iter().position(|k| k == key)
+}
+
+/// Multi-selection after a Ctrl (`toggle`) and/or Shift (`range`) click on item `i`; returns the new
+/// selection and range anchor. Shift selects `anchor..=i` (added to the selection with Ctrl too) and
+/// keeps the anchor; Ctrl alone toggles `i` and moves the anchor to it.
+fn click_selection(
+    sel: &BTreeSet<usize>,
+    anchor: Option<usize>,
+    i: usize,
+    toggle: bool,
+    range: bool,
+) -> (BTreeSet<usize>, Option<usize>) {
+    if range {
+        let a = anchor.unwrap_or(i);
+        let span = a.min(i)..=a.max(i);
+        let out = if toggle { sel.iter().copied().chain(span).collect() } else { span.collect() };
+        return (out, Some(a));
+    }
+    let mut out = sel.clone();
+    if toggle && !out.remove(&i) {
+        out.insert(i);
+    }
+    (out, Some(i))
+}
+
+/// Moves skin files to the trash, refusing anything that is not a file directly inside `dir`
+/// (paths come from a directory listing, but they are checked again before anything is touched).
+/// Returns how many could not be removed.
+fn trash_skin_files(dir: &Path, trash: &hermes_instance::Trash, paths: &[PathBuf]) -> usize {
+    let Ok(root) = dir.canonicalize() else { return paths.len() };
+    let mut failed = 0;
+    for p in paths {
+        let inside = p.canonicalize().is_ok_and(|c| c.is_file() && c.parent() == Some(root.as_path()));
+        if !inside {
+            tracing::warn!(path = %p.display(), "refusing to remove a skin outside the skins folder");
+            failed += 1;
+            continue;
+        }
+        if let Err(e) = trash.put(p) {
+            tracing::warn!(path = %p.display(), error = %e, "could not move a skin to the trash");
+            failed += 1;
+        }
+    }
+    failed
+}
+
 // ---------------------------------------------------------------------- render
 
 impl AccountsState {
@@ -588,6 +834,7 @@ impl AccountsState {
         let (accounts, default, ms_available) = Self::accounts(cx);
         let current = self.selected.clone().or(default.clone());
         let unavailable = AppModels::get(cx).accounts.read(cx).unavailable;
+        let len = accounts.len();
         let rows: Vec<AnyElement> = accounts
             .iter()
             .enumerate()
@@ -598,8 +845,11 @@ impl AccountsState {
                 let (status_text, status_icon, status_color) = account_status(a, cx);
                 let id = a.id.clone();
                 let rid = a.id.clone();
+                let (menu_id, key_id, drop_id) = (a.id.clone(), a.id.clone(), a.id.clone());
+                let name: SharedString = a.profile.name.clone().into();
+                // Keyed by account so keyboard focus follows the account when it moves.
                 let el = div()
-                    .id(("account-row", i))
+                    .id(ElementId::Name(format!("account-row-{}", a.id).into()))
                     .group("account-row")
                     .flex()
                     .items_center()
@@ -612,6 +862,39 @@ impl AccountsState {
                     .when(active, |d| d.bg(c.surface2))
                     .when(!active, |d| d.hover(move |s| s.bg(c.surface2)))
                     .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.account_menu(i, len, menu_id.clone(), ev, cx);
+                        }),
+                    )
+                    .on_key_down(cx.listener(move |_, ev: &KeyDownEvent, _, cx| {
+                        let ks = &ev.keystroke;
+                        if !ks.modifiers.alt || ks.modifiers.control || ks.modifiers.shift {
+                            return;
+                        }
+                        let to = match ks.key.as_str() {
+                            "up" if i > 0 => i - 1,
+                            "down" if i + 1 < len => i + 1,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        AppModels::get(cx).accounts.update(cx, |s, cx| s.move_account(&key_id, to, cx));
+                    }))
+                    .on_drag(DraggedAccount { index: i, name }, |d, _, _, cx| {
+                        cx.new(|_| AccountDragPreview(d.name.clone()))
+                    })
+                    .drag_over::<DraggedAccount>(move |st, _, _, _| st.border_color(c.accent))
+                    .on_drop(cx.listener(move |_, d: &DraggedAccount, _, cx| {
+                        if d.index != i {
+                            // Dropping on row `i` puts the dragged account at position `i`.
+                            let id = AppModels::get(cx).accounts.read(cx).accounts.get(d.index).map(|a| a.id.clone());
+                            if let Some(id) = id.filter(|id| *id != drop_id) {
+                                AppModels::get(cx).accounts.update(cx, |s, cx| s.move_account(&id, i, cx));
+                            }
+                        }
+                    }))
                     .child(div().size(px(32.)).rounded(px(4.)).overflow_hidden().child(head))
                     .child(
                         div()
@@ -672,6 +955,9 @@ impl AccountsState {
                 d.child(div().text_color(c.muted).py(px(8.)).child(t(cx, "accounts-empty")))
             })
             .children(rows)
+            .when(len > 1, |d| {
+                d.child(div().px(px(10.)).text_size(px(11.)).text_color(c.subtle).child(t(cx, "accounts-reorder-hint")))
+            })
             .child(div().h(px(10.)))
             .child({
                 let b = button(
@@ -871,8 +1157,10 @@ impl AccountsState {
             .enumerate()
             .map(|(i, s)| {
                 let active = self.picked_skin == Some(i);
-                let el = div()
+                let selected = self.skin_selection.contains(&i);
+                div()
                     .id(("skin-tile", i))
+                    .relative()
                     .flex()
                     .flex_col()
                     .h(px(128.))
@@ -880,8 +1168,29 @@ impl AccountsState {
                     .rounded(px(10.))
                     .border_1()
                     .border_color(if active { c.accent } else { c.border })
-                    .bg(c.surface)
+                    .bg(if selected { c.accent_soft } else { c.surface })
                     .cursor_pointer()
+                    .tab_index(0)
+                    .focus_visible(move |s| s.border_2().border_color(c.accent))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let m = ev.modifiers();
+                        this.click_skin(i, m.secondary(cx), m.shift, cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            let m = ev.keystroke.modifiers;
+                            this.click_skin(i, m.secondary(cx), m.shift, cx);
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.skin_menu(i, ev, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -899,13 +1208,23 @@ impl AccountsState {
                             .text_size(px(12.))
                             .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(s.name.clone()),
-                    );
-                activatable(el, cx, move |this, _, cx| {
-                    this.picked_skin = if this.picked_skin == Some(i) { None } else { Some(i) };
-                    this.slim = None;
-                    cx.notify();
-                })
-                .into_any_element()
+                    )
+                    .when(selected, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(10.))
+                                .right(px(10.))
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(9.))
+                                .bg(c.accent)
+                                .child(icon(IconName::Check, 12., c.accent_fg)),
+                        )
+                    })
+                    .into_any_element()
             })
             .collect();
         let capes: Vec<(Option<String>, String, Option<String>)> =
@@ -1033,7 +1352,29 @@ impl AccountsState {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                        if this.modal != Modal::None {
+                            return;
+                        }
+                        match ev.keystroke.key.as_str() {
+                            "delete" if !this.removal_targets().is_empty() => {
+                                cx.stop_propagation();
+                                this.ask_remove_skins(cx);
+                            }
+                            "escape" if !this.skin_selection.is_empty() => {
+                                cx.stop_propagation();
+                                this.skin_selection.clear();
+                                cx.notify();
+                            }
+                            _ => {}
+                        }
+                    }))
                     .child(div().grid().grid_cols(3).gap(px(8.)).children(tiles))
+                    .when(self.library.len() > 1, |d| {
+                        d.child(
+                            div().text_size(px(11.)).text_color(c.subtle).child(t(cx, "accounts-skin-selection-hint")),
+                        )
+                    })
                     .when(self.library.is_empty(), |d| {
                         d.child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "accounts-library-empty")))
                     })
@@ -1060,6 +1401,7 @@ impl AccountsState {
                             this.picked_skin = None;
                             this.picked_cape = None;
                             this.slim = None;
+                            this.skin_selection.clear();
                             cx.notify();
                         },
                     ))
@@ -1554,6 +1896,58 @@ impl AccountsState {
             )
             .into_any_element()
     }
+
+    fn render_confirm_remove_skins(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let count = self.skins_to_remove.len();
+        let name = self.skins_to_remove.first().map(|s| s.name.clone()).unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(22.))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(ta(
+                cx,
+                "accounts-skin-remove-title",
+                crate::args![("count", count as u64), ("name", name)],
+            )))
+            .child(div().text_color(c.muted).child(ta(
+                cx,
+                "accounts-skin-remove-body",
+                crate::args![("count", count as u64)],
+            )))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(10.))
+                    .child(activatable(
+                        button("remove-skins-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| this.close_modal(cx),
+                    ))
+                    .child(activatable(
+                        button(
+                            "remove-skins-confirm",
+                            ButtonKind::Danger,
+                            Some(IconName::Trash),
+                            t(cx, "accounts-skin-remove-confirm"),
+                            false,
+                            cx,
+                        )
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| {
+                            this.remove_skins(cx);
+                            this.close_modal(cx);
+                        },
+                    )),
+            )
+            .into_any_element()
+    }
 }
 
 /// Mock mode: a profile with the account's mock skin and the three original mock capes (the first
@@ -1626,6 +2020,10 @@ impl Render for AccountsState {
                 let body = self.render_confirm_remove(cx);
                 Some(modal("accounts-remove-modal", 420., body, cx, |this, _, cx| this.close_modal(cx)))
             }
+            Modal::ConfirmRemoveSkins => {
+                let body = self.render_confirm_remove_skins(cx);
+                Some(modal("accounts-remove-skins-modal", 420., body, cx, |this, _, cx| this.close_modal(cx)))
+            }
         };
         div()
             .relative()
@@ -1641,5 +2039,66 @@ impl Render for AccountsState {
             .child(viewer)
             .child(library)
             .when_some(overlay, |d, o| d.child(o))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(items: &[usize]) -> BTreeSet<usize> {
+        items.iter().copied().collect()
+    }
+
+    #[test]
+    fn ctrl_click_toggles_and_moves_the_anchor() {
+        let (sel, anchor) = click_selection(&set(&[1]), Some(1), 3, true, false);
+        assert_eq!((sel.clone(), anchor), (set(&[1, 3]), Some(3)));
+        let (sel, anchor) = click_selection(&sel, anchor, 1, true, false);
+        assert_eq!((sel, anchor), (set(&[3]), Some(1)));
+    }
+
+    #[test]
+    fn shift_click_selects_a_range_from_the_anchor() {
+        let (sel, anchor) = click_selection(&set(&[0]), Some(4), 1, false, true);
+        assert_eq!((sel.clone(), anchor), (set(&[1, 2, 3, 4]), Some(4)), "replaces the selection, keeps the anchor");
+        let (sel, _) = click_selection(&sel, anchor, 6, false, true);
+        assert_eq!(sel, set(&[4, 5, 6]));
+        // Ctrl+Shift adds the range to the selection.
+        let (sel, _) = click_selection(&set(&[0]), Some(2), 3, true, true);
+        assert_eq!(sel, set(&[0, 2, 3]));
+        // No anchor yet: the range is just the clicked item.
+        assert_eq!(click_selection(&BTreeSet::new(), None, 5, false, true), (set(&[5]), Some(5)));
+    }
+
+    #[test]
+    fn indices_follow_their_files_across_reloads() {
+        let old = ["a", "b", "c", "d"];
+        let new = ["a", "c", "d", "e"];
+        assert_eq!(remap_index(&old, &new, Some(2)), Some(1));
+        assert_eq!(remap_index(&old, &new, Some(1)), None, "removed");
+        assert_eq!(remap_index(&old, &new, None), None);
+        assert_eq!(remap_index(&old, &new, Some(9)), None);
+    }
+
+    #[test]
+    fn only_files_inside_the_skins_folder_are_trashed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skins = tmp.path().join("skins");
+        std::fs::create_dir_all(skins.join("nested")).unwrap();
+        let (a, b) = (skins.join("a.png"), skins.join("b.png"));
+        let nested = skins.join("nested").join("c.png");
+        let outside = tmp.path().join("outside.png");
+        for p in [&a, &b, &nested, &outside] {
+            std::fs::write(p, b"png").unwrap();
+        }
+        let trash = hermes_instance::Trash::new(tmp.path().join("trash"));
+        let escape = skins.join("..").join("outside.png");
+        let missing = skins.join("missing.png");
+        let failed = trash_skin_files(&skins, &trash, &[a.clone(), b.clone(), nested.clone(), escape, missing]);
+        assert_eq!(failed, 3, "nested, outside and missing files are refused");
+        assert!(!a.exists() && !b.exists(), "skins in the folder go to the trash");
+        assert!(nested.exists() && outside.exists(), "nothing else is touched");
+        assert_eq!(std::fs::read_dir(tmp.path().join("trash")).unwrap().count(), 2);
     }
 }

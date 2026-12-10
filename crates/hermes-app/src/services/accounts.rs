@@ -112,6 +112,21 @@ impl AccountStore {
         });
     }
 
+    /// Moves the account `id` to position `to_index` (the user's order, shown in every account
+    /// list). The new order shows at once; the registry write happens off the UI thread.
+    pub fn move_account(&mut self, id: &str, to_index: usize, cx: &mut Context<Self>) {
+        if !move_in_list(&mut self.accounts, id, to_index) {
+            return;
+        }
+        cx.notify();
+        if self.mock {
+            return;
+        }
+        let Some(m) = Self::manager(cx) else { return };
+        let id = id.to_owned();
+        self.run(cx, move || m.move_account(&id, to_index).map_err(|e| user_error(&e)));
+    }
+
     pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(m) = Self::manager(cx) else { return };
         let id = id.to_owned();
@@ -141,6 +156,19 @@ impl AccountStore {
         }
         self.refresh(cx);
     }
+}
+
+/// Moves the account `id` so it ends up at `to_index` (clamped to the last position), the same rule
+/// as `AccountManager::move_account`. Returns `false` when nothing changed.
+fn move_in_list(accounts: &mut Vec<AccountInfo>, id: &str, to_index: usize) -> bool {
+    let Some(from) = accounts.iter().position(|a| a.id == id) else { return false };
+    let to = to_index.min(accounts.len() - 1);
+    if from == to {
+        return false;
+    }
+    let item = accounts.remove(from);
+    accounts.insert(to, item);
+    true
 }
 
 fn mock_account(id: &str, name: &str, kind: AccountKind) -> AccountInfo {
@@ -181,6 +209,19 @@ fn mock_accounts() -> Vec<AccountInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_reorders_like_the_registry() {
+        let mut accounts = mock_accounts();
+        let ids = |a: &[AccountInfo]| a.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert!(move_in_list(&mut accounts, "mock-3", 0));
+        assert_eq!(ids(&accounts), ["mock-3", "mock-1", "mock-2"]);
+        assert!(move_in_list(&mut accounts, "mock-3", 99), "clamped to the end");
+        assert_eq!(ids(&accounts), ["mock-1", "mock-2", "mock-3"]);
+        assert!(!move_in_list(&mut accounts, "mock-1", 0), "same place");
+        assert!(!move_in_list(&mut accounts, "missing", 0));
+        assert_eq!(ids(&accounts), ["mock-1", "mock-2", "mock-3"]);
+    }
 
     #[test]
     fn mock_offline_profiles_are_unique_by_name() {

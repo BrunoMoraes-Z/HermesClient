@@ -493,6 +493,32 @@ async fn offline_policy() {
     assert!(e.manager.add_offline("Alex_123", false).is_ok());
 }
 
+#[tokio::test]
+async fn move_account_reorders_and_persists() {
+    let e = env_with(|s| AuthConfig { offline_requires_owned_microsoft: false, ..config(s, true) }).await;
+    let a = e.manager.add_offline("Alpha", false).unwrap();
+    let b = e.manager.add_offline("Bravo", false).unwrap();
+    let c = e.manager.add_offline("Charlie", false).unwrap();
+    let names = |m: &AccountManager| m.accounts().into_iter().map(|r| r.profile.name).collect::<Vec<_>>();
+    assert_eq!(names(&e.manager), ["Alpha", "Bravo", "Charlie"]);
+
+    e.manager.move_account(&c.id, 0).unwrap();
+    assert_eq!(names(&e.manager), ["Charlie", "Alpha", "Bravo"]);
+    e.manager.move_account(&c.id, 99).unwrap();
+    assert_eq!(names(&e.manager), ["Alpha", "Bravo", "Charlie"], "clamped to the end");
+    e.manager.move_account(&a.id, 1).unwrap();
+    assert_eq!(names(&e.manager), ["Bravo", "Alpha", "Charlie"]);
+    assert!(matches!(e.manager.move_account("missing", 0), Err(AuthError::AccountNotFound)));
+    // The default account does not change with the order.
+    assert_eq!(e.manager.default_account().map(|r| r.id), Some(a.id.clone()));
+
+    let http = HttpClient::new(HttpClientConfig::default()).unwrap();
+    let reopened =
+        AccountManager::open(&DataDirs::at(e.dir.path()), http, config(&e.server, true), e.tokens.clone()).unwrap();
+    assert_eq!(names(&reopened), ["Bravo", "Alpha", "Charlie"], "order survives a restart");
+    assert_eq!(reopened.get(&b.id).map(|i| i.profile.name), Some("Bravo".into()));
+}
+
 /// Raw-bytes body matcher (`body_string_contains` requires UTF-8, PNG bytes are not).
 struct BytesContain(&'static [u8]);
 

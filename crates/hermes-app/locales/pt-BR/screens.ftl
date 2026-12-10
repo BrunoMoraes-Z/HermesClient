@@ -231,6 +231,27 @@ accounts-upload = Adicionar skin à biblioteca
 accounts-open-folder = Abrir pasta de skins
 accounts-skin-dialog-title = Escolher uma skin
 accounts-skin-filter = Skins PNG
+accounts-move-up = Mover para cima
+accounts-move-down = Mover para baixo
+accounts-reorder-hint = Arraste para reordenar · Alt+↑/↓
+accounts-skin-remove = { $count ->
+    [one] Remover skin
+   *[other] Remover { $count } skins
+}
+accounts-skin-remove-title = { $count ->
+    [one] Remover “{ $name }”?
+   *[other] Remover { $count } skins?
+}
+accounts-skin-remove-body = { $count ->
+    [one] O arquivo vai para a lixeira do launcher. Contas que já usam essa skin continuam com ela.
+   *[other] Os arquivos vão para a lixeira do launcher. Contas que já usam essas skins continuam com elas.
+}
+accounts-skin-remove-confirm = Remover
+accounts-skin-remove-failed = { $count ->
+    [one] Não foi possível remover 1 skin. Verifique os logs.
+   *[other] Não foi possível remover { $count } skins. Verifique os logs.
+}
+accounts-skin-selection-hint = Use Ctrl+clique ou Shift+clique para selecionar várias skins; Delete remove as selecionadas.
 accounts-capes = Capas
 accounts-cape-none = Nenhuma
 accounts-offline-skin-note = Contas offline não podem trocar a skin nos servidores do Minecraft.
