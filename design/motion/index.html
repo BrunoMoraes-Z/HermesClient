@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hermes Client — feature video</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!--
+  1920x1080 stage. Everything is driven by window.seek(t) (seconds), so a frame
+  depends only on t. Open this file in a browser to preview it in real time
+  (append ?t=12.5 to freeze a frame); render.cjs captures it frame by frame.
+-->
+<div id="stage"></div>
+<script src="motion.js"></script>
+</body>
+</html>

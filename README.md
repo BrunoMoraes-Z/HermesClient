@@ -10,20 +10,26 @@
 </p>
 
 <p align="center">
-  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
+  <a href="https://github.com/BrunoMoraes-Z/HermesClient/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/BrunoMoraes-Z/HermesClient?label=release&color=6d5dfc"></a>
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Rust 1.100" src="https://img.shields.io/badge/rust-1.100-dea584">
   <img alt="Platform: Windows first" src="https://img.shields.io/badge/platform-Windows%20first-0078d4">
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/library.png" alt="Hermes Client library" width="860">
+  <img src="assets/media/hermes-features.gif" alt="Hermes Client feature tour: sandbox, library, quick join, discover, accounts and skins, Server Hub, themes and updates" width="860">
+</p>
+
+<p align="center">
+  <a href="https://github.com/BrunoMoraes-Z/HermesClient/releases/latest"><b>Download for Windows</b></a> ·
+  <a href="assets/media/hermes-features.mp4">Feature tour (MP4)</a> ·
+  <a href="#building-from-source">Build from source</a>
 </p>
 
 ---
 
-> [!WARNING]
-> Hermes Client is in **early development (pre-alpha)**. Minecraft already launches inside the sandbox on Windows: vanilla from beta 1.7.3 to 26.x, Fabric, Quilt, Forge (1.2.5 to 1.20.1), NeoForge, ModLoader, and old Technic/MultiMC packs such as Tekkit Classic. Microsoft login is waiting for Mojang to approve the app, and no release has been published yet. See [Roadmap](#roadmap).
+> [!NOTE]
+> **Hermes Client 1.0.0** is the first stable release, for **Windows 10/11 (x86_64)**. Minecraft launches inside the sandbox: vanilla from beta 1.7.3 to 26.x, Fabric, Quilt, Forge (1.2.5 to 1.20.1), NeoForge, ModLoader, and old Technic/MultiMC packs such as Tekkit Classic. Linux and macOS sandboxes are on the [Roadmap](#roadmap).
 
 ## Why Hermes?
 
@@ -42,16 +48,21 @@ Compromised mods (for example *fractureiser*) and malicious resource packs (for 
 | Area | What you get | Status |
 |---|---|---|
 | Instances | Create any version (alpha/beta to latest) with Fabric, Quilt, Forge or NeoForge; groups; duplicate; play time per instance and in total | Done |
+| Quick join | The play button on each instance card opens a dropdown with the instance's servers and worlds and joins the chosen one directly (worlds on Minecraft 1.20+) | Done |
 | Content | Enable/disable/update/remove mods, change versions, batch actions, hash verification, Modrinth update checks | Done |
 | Modpacks | Modrinth (`.mrpack`), CurseForge, Technic, FTB (import) with zip-slip-safe extraction | `.mrpack`, CurseForge, Technic (incl. Solder) and MultiMC/Prism imports done; FTB browse only |
 | Discover | Search mods, modpacks, resource packs, shaders and data packs on Modrinth and CurseForge, with dependency resolution and the CurseForge manual-download flow | Done (CurseForge needs an API key) |
 | Servers | Edit `servers.dat`, ping servers (modern and legacy protocol), join directly | Done |
+| Worlds | List, back up, restore, copy and delete worlds; manage data packs per world | Done |
+| Server Hub | Manage remote servers over RCON or the Pterodactyl/Pelican panel API (console, files, backups, databases, schedules), and create and run local servers (Vanilla, Paper, Fabric, Forge, NeoForge...) with a setup wizard, console, `server.properties` editor, MOTD editor, plugins/mods and worlds | Done |
 | Controls | Remap vanilla keybinds in `options.txt` (pre-1.13 and modern formats) with conflict detection | Done |
 | Java | Auto-detection, managed runtimes (Mojang/Adoptium), memory recommendation, G1/ZGC/Shenandoah presets, JVM argument validation and sanitizing; system JDK 24+ supported in the sandbox | Done |
-| Accounts | Microsoft login (browser + PKCE, device code), multiple accounts, offline mode; skins and capes | Done (awaiting Mojang app approval) |
+| Accounts | Microsoft login (browser + PKCE, device code), multiple accounts in the order you choose (drag to reorder), quick switching from the sidebar, offline profiles | Done |
+| Skins | 3D skin preview, skin library (upload, apply, multi-select and remove), capes | Done |
 | Sandbox | Windows AppContainer + Job Object + virtual drive, per-instance policy (Strict / Balanced / Off) and permission overrides | Working on Windows |
 | Appearance | Themes: Hermes, Light, Dracula, One Dark Pro, Darcula, Classic; accent color; custom TOML themes | Done |
 | Languages | English and Portuguese (Brazil), switchable at runtime | Done |
+| Updates | Signed self-update from GitHub Releases (stable and pre-release channels); the launcher version is shown under your player head in the sidebar | Done |
 
 ## Screenshots
 
@@ -63,9 +74,6 @@ The full UI prototype (all screens and themes) is in [`HermesClient.pen`](Hermes
 
 ## Installing
 
-> [!NOTE]
-> No release has been published yet. Until then, build from source (below).
-
 Download the latest release from [GitHub Releases](https://github.com/BrunoMoraes-Z/HermesClient/releases) (Windows 10/11, x86_64):
 
 - **Installer** (`HermesClient-<version>-windows-x86_64-setup.exe`): installs for the current user only (no administrator rights), adds a Start menu shortcut and an uninstaller (*Settings → Apps*). Uninstalling keeps your instances and settings unless you choose to delete them.
@@ -73,7 +81,7 @@ Download the latest release from [GitHub Releases](https://github.com/BrunoMorae
 
 **Where your data lives:** in folders next to `hermes.exe` — `data` (instances, Java, libraries, accounts), `config` (settings, themes) and `cache` — created on first run, for both the installer and the portable zip. If the launcher's folder is not writable (for example under `Program Files`), Hermes uses `%LOCALAPPDATA%\HermesClient` and `%APPDATA%\HermesClient` instead and tells you once. If you used an earlier version, Hermes offers to move your existing data from those folders (or keep using them). You can see the folders, open them and move everything to another location in *Settings → Downloads and storage → Folders*; the choice is saved in `hermes.toml` next to `hermes.exe`. Updates never touch these folders.
 
-Hermes checks for updates in *Settings → About & updates* (automatically at startup, unless disabled). Updates are signed: the launcher verifies the release manifest's Ed25519 signature and every package's SHA-256 before installing, never installs an older version, and only restarts when you click *Restart to update*. You can choose the *Stable* or *Pre-release* channel. Release builds are not Authenticode-signed yet, so Windows SmartScreen may warn on first run; `SHA256SUMS.txt` and `latest.json.minisig` on each release let you verify the download. Maintainers: see [`docs/06-release.md`](docs/06-release.md).
+Hermes updates itself from [GitHub Releases](https://github.com/BrunoMoraes-Z/HermesClient/releases): it checks automatically at startup and daily (unless disabled), and the version under your player head in the sidebar lights up when an update is available; click it to open *Settings → About & updates*. Updates are signed: the launcher verifies the release manifest's Ed25519 signature and every package's SHA-256 before installing, never installs an older version, and only restarts when you click *Restart to update*. You can choose the *Stable* or *Pre-release* channel. Release builds are not Authenticode-signed yet, so Windows SmartScreen may warn on first run; `SHA256SUMS.txt` and `latest.json.minisig` on each release let you verify the download. Maintainers: see [`docs/06-release.md`](docs/06-release.md).
 
 ## Building from source
 
@@ -109,7 +117,19 @@ The [`justfile`](justfile) needs only [`just`](https://github.com/casey/just) an
 | `just env-check` | Lists which variables the env file provides (names only, never values) |
 | `just check` | Format check, clippy and tests, as in CI |
 
-Use another file with `just env_file=path\to\prod.env release`. Variables set at runtime (environment or a `.env` next to the exe) always override compiled-in values. Anything compiled in can be extracted from the binary, so only embed credentials meant for distribution with the app. The release workflow does the same from the optional `HERMES_MSA_CLIENT_ID`, `HERMES_MSA_SCOPE` and `HERMES_CURSEFORGE_API_KEY` repository secrets.
+Use another file with `just env_file=path\to\prod.env release`. Variables set at runtime (environment or a `.env` next to the exe) always override compiled-in values. Anything compiled in can be extracted from the binary, so only embed credentials meant for distribution with the app.
+
+### Publishing a release
+
+Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a version tag is pushed:
+
+```bash
+# bump [workspace.package] version in Cargo.toml first, then:
+git tag v1.0.0
+git push origin v1.0.0       # vX.Y.Z-beta.N publishes a pre-release
+```
+
+The workflow runs in the `production` GitHub environment, whose secrets `HERMES_MSA_CLIENT_ID` and `HERMES_CURSEFORGE_API_KEY` (the same values as `.env`) are compiled into the binary, and `HERMES_UPDATE_SIGNING_KEY` signs the update manifest. It tests, builds the installer and portable zip, signs `latest.json` and publishes the GitHub release that installed launchers update from. Details: [`docs/06-release.md`](docs/06-release.md).
 
 Never reuse client IDs or API keys issued to other launchers: it breaks their terms of use and can get both applications blocked.
 
@@ -128,7 +148,10 @@ A Cargo workspace with small crates and strict dependency boundaries. Only `herm
 | [`hermes-platforms`](crates/hermes-platforms) | Modrinth, CurseForge, Technic and FTB clients; safe `.mrpack` / CurseForge pack parsing |
 | [`hermes-instance`](crates/hermes-instance) | Instances and groups, play time, content and metadata, `servers.dat` (NBT), server ping, keybinds, icons, resource pack scanner |
 | [`hermes-sandbox`](crates/hermes-sandbox) | Runs a `LaunchPlan` confined (AppContainer, Job Object, ACL grants) |
-| [`hermes-launch`](crates/hermes-launch) | Launch pipeline: resolve, download, verify, build the `LaunchPlan` (in progress) |
+| [`hermes-launch`](crates/hermes-launch) | Launch pipeline: resolve, download, verify, build the `LaunchPlan`, quick play into a server or world |
+| [`hermes-skin-render`](crates/hermes-skin-render) | Software renderer of the player model (skins and capes), no GPU and no I/O |
+| [`hermes-servers`](crates/hermes-servers) | Server Hub: RCON client, Pterodactyl/Pelican client API and saved connections |
+| [`hermes-local-servers`](crates/hermes-local-servers) | Local servers created, installed and run by Hermes on this PC |
 | [`hermes-theme`](crates/hermes-theme) | Theme model, built-in themes, user themes and WCAG contrast checks |
 | [`hermes-update`](crates/hermes-update) | Signed self-update: release manifest (minisign/Ed25519), version checks, staged download, installer/portable apply with rollback |
 | [`hermes-app`](crates/hermes-app) | The GPUI desktop app (gpui-component), Fluent i18n, custom title bar |
@@ -157,12 +180,14 @@ Design documents:
 - [x] ModLoader, legacy skin/cape/sound fixes (launcher-owned Java agent), MultiMC/Prism and Technic imports, worlds tab
 - [x] Jar mods tab (ModLoader, ModLoaderMP), legacy skins under network-blocked sandboxes, CurseForge modpacks tested live
 - [ ] Network allow-list for servers (WFP), Linux (bubblewrap/Landlock) and macOS sandboxes
-- [x] Windows installer and portable zip, signed auto-update (stable and pre-release channels)
+- [x] Server Hub: remote servers (RCON, Pterodactyl/Pelican) and local servers
+- [x] Windows installer and portable zip, signed auto-update from GitHub Releases (stable and pre-release channels)
+- [x] **1.0.0** — first stable release
 - [ ] Authenticode signing; Linux and macOS packages
 
 ## Contributing
 
-Contributions are welcome once the first alpha is out. Project rules (language policy, licensing, crate boundaries) are in [`CLAUDE.md`](CLAUDE.md). In short:
+Contributions are welcome. Project rules (language policy, licensing, crate boundaries) are in [`CLAUDE.md`](CLAUDE.md). In short:
 
 - Code, comments and docs are in English; UI strings go through Fluent (`crates/<crate>/locales/{en-US,pt-BR}`).
 - Dependencies must be permissively licensed (checked with `cargo deny check licenses`). GPL code, for example from other launchers, must not be copied.
