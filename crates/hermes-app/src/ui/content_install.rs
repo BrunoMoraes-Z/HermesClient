@@ -490,12 +490,35 @@ pub async fn install_versions(
     let mut planned = Vec::new();
     // (is the root version, manual download, lock source)
     let mut blocked: Vec<(bool, ManualDownload, ContentSource)> = Vec::new();
+
+    // Files another instance already has (same hash) are copied from there instead of being
+    // downloaded again; this also covers CurseForge files that need a manual download.
+    let mut wanted = Vec::new();
+    for v in versions {
+        let Some(file) = v.primary_file() else { continue };
+        let Ok(name) = hermes_platforms::pack::sanitize_file_name(&file.filename) else { continue };
+        wanted.push(LocalCopy {
+            sha1: file.hashes.sha1.clone(),
+            sha512: file.hashes.sha512.clone(),
+            dest: target.game_dir.join(kind.folder()).join(&name),
+        });
+    }
+    let instance_dir = target.instance_dir.clone();
+    let reused = tokio::task::spawn_blocking(move || reuse_local_copies(&instance_dir, &wanted))
+        .await
+        .map_err(|_| InstallError::Unsupported)?;
+
     for (i, v) in versions.iter().enumerate() {
         let file = v.primary_file().ok_or_else(|| InstallError::NoHash(v.name.clone()))?;
         let name = hermes_platforms::pack::sanitize_file_name(&file.filename)
             .map_err(|_| InstallError::BadFileName(file.filename.clone()))?;
         let rel = format!("{}/{name}", kind.folder());
         let source = lock_source(v.platform, &v.project_id, &v.id);
+        let dest = target.game_dir.join(kind.folder()).join(&name);
+        if reused.contains(&dest) {
+            planned.push((rel, dest, source));
+            continue;
+        }
         let url = match file.download_url() {
             Ok(u) => u.to_owned(),
             Err(PlatformError::ManualDownload(m)) => {
@@ -507,7 +530,6 @@ pub async fn install_versions(
             Err(e) => return Err(e.into()),
         };
         let hash = file.hashes.best_download_hash().ok_or_else(|| InstallError::NoHash(v.name.clone()))?;
-        let dest = target.game_dir.join(kind.folder()).join(&name);
         specs.push(DownloadSpec { url, dest: dest.clone(), hash: Some(hash), size: file.size });
         planned.push((rel, dest, source));
     }
@@ -587,6 +609,97 @@ pub async fn install_versions(
     Ok(InstallOutcome { installed: rels, manual })
 }
 
+/// A file [`install_versions`] would download, looked up in the other instances first.
+#[derive(Debug, Clone)]
+struct LocalCopy {
+    sha1: Option<String>,
+    sha512: Option<String>,
+    dest: PathBuf,
+}
+
+/// Most sibling instances read while looking for a local copy.
+const MAX_SIBLING_INSTANCES: usize = 512;
+
+/// Copies into place every wanted file that a sibling instance (same parent folder) recorded in
+/// its `hermes.lock` with the same hash, verifying the copy. Returns the destinations filled.
+/// Best effort: anything that cannot be read or does not verify is simply downloaded.
+fn reuse_local_copies(instance_dir: &Path, wanted: &[LocalCopy]) -> HashSet<PathBuf> {
+    let mut done = HashSet::new();
+    let usable: Vec<&LocalCopy> = wanted.iter().filter(|w| w.sha1.is_some() || w.sha512.is_some()).collect();
+    if usable.is_empty() {
+        return done;
+    }
+    let Some(root) = instance_dir.parent() else { return done };
+    let Ok(dirs) = std::fs::read_dir(root) else { return done };
+    let me = instance_dir.file_name();
+    for dir in dirs.flatten().take(MAX_SIBLING_INSTANCES) {
+        if done.len() == usable.len() {
+            break;
+        }
+        if Some(dir.file_name().as_os_str()) == me || !dir.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let other = dir.path();
+        let Ok(lock) = ContentLock::load(&other) else { continue };
+        let game_dir = other.join(hermes_instance::repo::GAME_DIR);
+        for w in &usable {
+            if done.contains(&w.dest) {
+                continue;
+            }
+            let Some(entry) = lock.entries.iter().find(|e| same_file(e, w)) else { continue };
+            let Some(src) = safe_join(&game_dir, &entry.path) else { continue };
+            let disabled = PathBuf::from(format!("{}.disabled", src.display()));
+            let src = if src.is_file() { src } else { disabled };
+            match copy_verified(&src, &w.dest, entry) {
+                Ok(()) => {
+                    done.insert(w.dest.clone());
+                }
+                Err(e) => tracing::debug!("could not reuse {}: {e}", src.display()),
+            }
+        }
+    }
+    done
+}
+
+fn same_file(e: &LockEntry, w: &LocalCopy) -> bool {
+    match (&w.sha512, &w.sha1) {
+        (Some(h), _) if !e.sha512.is_empty() => e.sha512.eq_ignore_ascii_case(h),
+        (_, Some(h)) => !e.sha1.is_empty() && e.sha1.eq_ignore_ascii_case(h),
+        _ => false,
+    }
+}
+
+/// `base/rel` when `rel` is a plain relative path (no `..`, root or prefix): lock files are
+/// untrusted input.
+fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let rel = Path::new(rel);
+    if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    Some(base.join(rel))
+}
+
+/// Copies `src` to `dest` through a temporary file and keeps it only when its hashes match the
+/// lock entry it was found by.
+fn copy_verified(src: &Path, dest: &Path, entry: &LockEntry) -> std::io::Result<()> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = PathBuf::from(format!("{}.hermes-copy", dest.display()));
+    std::fs::copy(src, &tmp)?;
+    let ok = hash_file(&tmp).is_ok_and(|h| {
+        h.size == entry.size && h.sha1.eq_ignore_ascii_case(&entry.sha1) && h.sha512.eq_ignore_ascii_case(&entry.sha512)
+    });
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(std::io::Error::other("hash mismatch"));
+    }
+    std::fs::rename(&tmp, dest).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,6 +770,76 @@ mod tests {
             }],
             ..v(file, ReleaseChannel::Release)
         }
+    }
+
+    /// Records `data` at `rel` in a sibling instance (`enabled: false` stores it as `.disabled`).
+    fn sibling_with(instance_dir: &Path, rel: &str, data: &[u8], enabled: bool) {
+        let game_dir = instance_dir.join(".minecraft");
+        let on_disk = if enabled { rel.to_owned() } else { format!("{rel}.disabled") };
+        let path = game_dir.join(&on_disk);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        let h = hash_file(&path).unwrap();
+        let mut lock = ContentLock::load(instance_dir).unwrap();
+        lock.upsert(LockEntry {
+            kind: ContentKind::Mod,
+            path: rel.into(),
+            sha1: h.sha1,
+            sha512: h.sha512,
+            size: h.size,
+            source: ContentSource::Curseforge { project_id: 1, file_id: 1 },
+            enabled,
+            env: None,
+        });
+        lock.save(instance_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn files_already_in_another_instance_are_copied_not_downloaded() {
+        let d = tempfile::tempdir().unwrap();
+        // Another instance has both files (one disabled); one with a tampered copy is skipped.
+        sibling_with(&d.path().join("a-tampered"), "mods/root-1.0.jar", b"root jar", true);
+        std::fs::write(d.path().join("a-tampered/.minecraft/mods/root-1.0.jar"), b"evil").unwrap();
+        sibling_with(&d.path().join("other"), "mods/root-1.0.jar", b"root jar", true);
+        sibling_with(&d.path().join("other"), "mods/dep-2.0.jar", b"dependency jar", false);
+        let target = InstallTarget {
+            instance_dir: d.path().join("inst"),
+            game_dir: d.path().join("inst").join(".minecraft"),
+            game_version: "1.20.1".into(),
+            loader: LoaderKind::Fabric,
+        };
+        std::fs::create_dir_all(&target.game_dir).unwrap();
+        // Both are blocked downloads with no Downloads folder: only the local copies can work.
+        let root = blocked_cf("10", "100", "root-1.0.jar", b"root jar");
+        let dep = blocked_cf("20", "200", "dep-2.0.jar", b"dependency jar");
+        let http = HttpClient::new(hermes_net::HttpClientConfig::default()).unwrap();
+        let progress: Arc<dyn ProgressSink> = Arc::new(hermes_core::NullProgress);
+        let out = install_versions(
+            http,
+            2,
+            &[root, dep],
+            ContentKind::Mod,
+            &target,
+            Vec::new(),
+            progress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.installed, vec!["mods/root-1.0.jar".to_owned(), "mods/dep-2.0.jar".to_owned()]);
+        assert!(out.manual.is_empty());
+        assert_eq!(std::fs::read(target.game_dir.join("mods/root-1.0.jar")).unwrap(), b"root jar");
+        assert_eq!(std::fs::read(target.game_dir.join("mods/dep-2.0.jar")).unwrap(), b"dependency jar");
+        assert!(installed_curseforge_projects(&target.instance_dir).contains(&20));
+    }
+
+    #[test]
+    fn lock_paths_outside_the_game_dir_are_rejected() {
+        let base = Path::new("game");
+        assert!(safe_join(base, "mods/a.jar").is_some());
+        assert!(safe_join(base, "../a.jar").is_none());
+        assert!(safe_join(base, "/etc/passwd").is_none());
+        assert!(safe_join(base, "").is_none());
     }
 
     #[tokio::test]
