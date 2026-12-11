@@ -68,6 +68,14 @@ pub struct InstanceContext {
     pub world: Option<WorldTarget>,
 }
 
+/// Where a content install goes: the instance, plus the world for data packs.
+fn install_scope(ctx: &InstanceContext) -> String {
+    match &ctx.world {
+        Some(w) => format!("{}/{}", ctx.id, w.folder),
+        None => ctx.id.clone(),
+    }
+}
+
 /// A world of the target instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldTarget {
@@ -130,8 +138,11 @@ pub struct DiscoverState {
     total: Option<u64>,
     offset: u32,
     loading_more: bool,
-    installs: HashMap<String, JobId>,
-    failed: HashMap<String, SharedString>,
+    /// Install jobs by (target scope, project id): finishing in one instance must not mark the
+    /// project installed in another (see [`install_scope`]).
+    installs: HashMap<(String, String), JobId>,
+    /// Failed installs by (scope the install was started from, project id).
+    failed: HashMap<(String, String), SharedString>,
     detail: Option<Detail>,
     search_task: Option<Task<()>>,
     debounce: Option<Task<()>>,
@@ -307,10 +318,15 @@ impl DiscoverState {
     /// removed in the Content tab...).
     fn refresh_installed(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.context.as_ref().and_then(|c| c.dir.clone()) else { return };
-        let task = crate::rt::spawn_blocking(cx, move || content_install::installed_projects(&dir));
+        let read_dir = dir.clone();
+        let task = crate::rt::spawn_blocking(cx, move || content_install::installed_projects(&read_dir));
         cx.spawn(async move |this, cx| {
             if let Ok(set) = task.await {
                 let _ = this.update(cx, |this, cx| {
+                    // The target may have changed while reading: never show another instance's set.
+                    if this.context.as_ref().and_then(|c| c.dir.as_ref()) != Some(&dir) {
+                        return;
+                    }
                     this.installed = set;
                     cx.notify();
                 });
@@ -571,16 +587,38 @@ impl DiscoverState {
         cx.notify();
     }
 
+    /// Key of a project in [`Self::installs`]/[`Self::failed`] for the current target: modpacks
+    /// create new instances (no scope), content goes into the context instance (and world).
+    fn key(&self, id: &str) -> (String, String) {
+        let scope = match (&self.context, self.ptype) {
+            (Some(ctx), t) if t != ProjectType::Modpack => install_scope(ctx),
+            _ => String::new(),
+        };
+        (scope, id.to_owned())
+    }
+
     /// Install state of a row: `None` = not installed; `Some(None)` = installed; `Some(Some(f))` = in progress.
     fn install_state(&self, row: &Row, cx: &App) -> InstallState {
-        if self.installed.contains(&row.id) {
+        if self.context.is_some() && self.installed.contains(&row.id) {
             return InstallState::Installed;
         }
-        if let Some(e) = self.failed.get(&row.id) {
+        let key = self.key(&row.id);
+        if let Some(e) = self.failed.get(&key) {
             return InstallState::Failed(e.clone());
         }
-        if let Some(job) = self.installs.get(&row.id) {
-            let jobs = AppModels::get(cx).jobs.read(cx);
+        let jobs = AppModels::get(cx).jobs.read(cx);
+        if self.context.is_none() && self.ptype != ProjectType::Modpack {
+            // No target selected: the project can go into any instance, so a finished install never
+            // shows as "Installed"; one still running into some instance shows its progress.
+            return self
+                .installs
+                .iter()
+                .filter(|((_, id), _)| *id == row.id)
+                .filter_map(|(_, job)| jobs.get(*job))
+                .find(|j| !matches!(j.state, JobState::Succeeded | JobState::Failed { .. } | JobState::Cancelled))
+                .map_or(InstallState::Idle, |j| InstallState::Downloading(j.fraction()));
+        }
+        if let Some(job) = self.installs.get(&key) {
             return match jobs.get(*job).map(|j| j.state.clone()) {
                 Some(JobState::Succeeded) => {
                     if self.ptype == ProjectType::Modpack {
@@ -598,7 +636,7 @@ impl DiscoverState {
 
     fn install(&mut self, row: Row, target: Option<InstanceContext>, cx: &mut Context<Self>) {
         self.menu = None;
-        self.failed.remove(&row.id);
+        self.failed.remove(&self.key(&row.id));
         if Self::mock(cx) {
             self.installed.insert(row.id.clone());
             if self.ptype != ProjectType::Modpack
@@ -627,7 +665,7 @@ impl DiscoverState {
             _ => None,
         };
         let Some(provider) = provider else {
-            self.failed.insert(row.id.clone(), t(cx, "discover-install-unsupported"));
+            self.failed.insert(self.key(&row.id), t(cx, "discover-install-unsupported"));
             cx.notify();
             return;
         };
@@ -709,7 +747,7 @@ impl DiscoverState {
                     cx,
                 )
             });
-            self.installs.insert(row.id.clone(), job);
+            self.installs.insert((String::new(), row.id.clone()), job);
             cx.notify();
             return;
         }
@@ -719,7 +757,7 @@ impl DiscoverState {
             return;
         }
         let Some(kind) = content_install::content_kind(self.ptype) else {
-            self.failed.insert(row.id.clone(), t(cx, "discover-install-unsupported"));
+            self.failed.insert(self.key(&row.id), t(cx, "discover-install-unsupported"));
             cx.notify();
             return;
         };
@@ -787,7 +825,7 @@ impl DiscoverState {
                 cx,
             )
         });
-        self.installs.insert(row.id.clone(), job);
+        self.installs.insert((install_scope(&ctx), row.id.clone()), job);
         cx.notify();
     }
 
@@ -864,7 +902,7 @@ impl DiscoverState {
                 cx,
             )
         });
-        self.installs.insert(row.id.clone(), job);
+        self.installs.insert((install_scope(&ctx), row.id.clone()), job);
         cx.notify();
     }
 
@@ -976,7 +1014,7 @@ impl DiscoverState {
                 cx,
             )
         });
-        self.installs.insert(row.id.clone(), job);
+        self.installs.insert((String::new(), row.id.clone()), job);
         cx.notify();
     }
 
