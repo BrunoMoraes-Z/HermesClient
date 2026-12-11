@@ -1059,8 +1059,10 @@ impl HermesApp {
 fn running_content_banner(cx: &mut Context<HermesApp>) -> AnyElement {
     let c = colors(cx);
     div()
+        .w_full()
+        .min_w_0()
         .flex()
-        .items_center()
+        .items_start()
         .gap(px(10.))
         .px(px(14.))
         .py(px(10.))
@@ -1068,8 +1070,11 @@ fn running_content_banner(cx: &mut Context<HermesApp>) -> AnyElement {
         .bg(c.surface2)
         .border_1()
         .border_color(c.border)
-        .child(icon(IconName::Info, 15., c.muted))
-        .child(div().flex_1().text_color(c.muted).child(t(cx, "content-running-hint")))
+        .child(div().flex_none().pt(px(2.)).child(icon(IconName::Info, 15., c.muted)))
+        .child(
+            // `min_w_0` lets the text shrink below its unwrapped width so it wraps inside the card.
+            div().flex_1().min_w_0().whitespace_normal().text_color(c.muted).child(t(cx, "content-running-hint")),
+        )
         .into_any_element()
 }
 
