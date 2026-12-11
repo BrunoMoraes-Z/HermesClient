@@ -90,6 +90,8 @@ impl Default for PackLimits {
 pub enum PackFormat {
     Modrinth,
     CurseForge,
+    /// Built from an FTB version manifest (no archive, no overrides).
+    Ftb,
 }
 
 /// File to download into the instance.
@@ -439,7 +441,8 @@ pub fn open_pack<R: Read + Seek>(
         PackFormat::CurseForge => {
             let pack = curseforge::pack_from_archive(&mut archive)?;
             Ok(OpenedPack::CurseForge { pack, archive })
-        }
+        } // `detect_format` only reports archive formats.
+        PackFormat::Ftb => Err(PackError::UnknownFormat),
     }
 }
 

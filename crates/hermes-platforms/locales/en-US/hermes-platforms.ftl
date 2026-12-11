@@ -28,6 +28,7 @@ platforms-pack-warn-untrusted-domain = { $path } will be downloaded from a site 
 platforms-pack-warn-file-not-found = File { $file } of project { $project } was not found on CurseForge and will be skipped.
 platforms-pack-warn-file-project-mismatch = File { $file } does not belong to project { $project } and will be skipped.
 platforms-pack-warn-world-skipped = The world "{ $name }" included in the modpack is not installed automatically.
+platforms-pack-warn-ftb-jarmod = { $name } is a jar mod, which FTB packs installed by Hermes do not support yet; it was skipped.
 platforms-pack-warn-manual-downloads = { $count ->
     [one] One file cannot be downloaded automatically and must be downloaded manually.
    *[other] { $count } files cannot be downloaded automatically and must be downloaded manually.

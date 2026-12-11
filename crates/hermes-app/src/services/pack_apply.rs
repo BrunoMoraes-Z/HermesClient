@@ -43,6 +43,7 @@ fn source_platform(p: PackFormat) -> SourcePlatform {
     match p {
         PackFormat::Modrinth => SourcePlatform::Modrinth,
         PackFormat::CurseForge => SourcePlatform::Curseforge,
+        PackFormat::Ftb => SourcePlatform::Ftb,
     }
 }
 

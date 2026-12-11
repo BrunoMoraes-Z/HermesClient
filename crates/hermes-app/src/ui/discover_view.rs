@@ -667,9 +667,7 @@ impl DiscoverState {
             return;
         }
         if row.platform == Platform::Ftb {
-            if let Some(u) = &row.page_url {
-                cx.open_url(u);
-            }
+            self.install_ftb(row, cx);
             return;
         }
         if row.platform == Platform::Technic {
@@ -1017,6 +1015,52 @@ impl DiscoverState {
                     let (deps, req) = (deps.clone(), req.clone());
                     async move {
                         technic_install::install(deps, req, ctx).await.map_err(|e| {
+                            user_error_from(Message::new("discover-install-failed"), e.message(), e.to_string())
+                        })
+                    }
+                },
+                move |id: String, cx| {
+                    AppModels::get(cx).instances.update(cx, |l, cx| l.refresh(cx));
+                    let _ = app.update(cx, |app, cx| {
+                        app.navigate(crate::app::Route::Instance { id, tab: crate::app::InstanceTab::Content }, cx)
+                    });
+                },
+                cx,
+            )
+        });
+        self.installs.insert((String::new(), row.id.clone()), job);
+        cx.notify();
+    }
+
+    /// FTB pack → new instance (newest release; experimental source, decision D11).
+    fn install_ftb(&mut self, row: Row, cx: &mut Context<Self>) {
+        let Ok(pack_id) = row.id.parse::<i64>() else { return };
+        if self.ptype != ProjectType::Modpack {
+            return;
+        }
+        let services = Services::get(cx);
+        let settings = &cx.global::<crate::settings::AppSettings>().config;
+        let deps = crate::ui::pack_import::ImportDeps {
+            repo: services.repo.clone(),
+            icons: services.icons.clone(),
+            http: services.http.clone(),
+            parallel: settings.downloads.max_parallel,
+        };
+        let req = crate::ui::pack_import::FtbRequest {
+            pack_id,
+            version_id: None,
+            icon_url: row.icon_url.clone(),
+            sandbox: settings.sandbox.profile,
+        };
+        let title = Message::new("discover-job-install").arg("name", row.title.clone());
+        let app = self.app.clone();
+        let job = AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+            jobs.submit(
+                JobRequest::new(JobKind::ImportPack, title),
+                move |ctx| {
+                    let (deps, req) = (deps.clone(), req.clone());
+                    async move {
+                        crate::ui::pack_import::install_ftb(deps, req, ctx).await.map_err(|e| {
                             user_error_from(Message::new("discover-install-failed"), e.message(), e.to_string())
                         })
                     }
@@ -1406,7 +1450,7 @@ Mock data: the real description comes from the platform API.",
     )
 }
 
-/// FTB versions as rows of the version list (read-only: nothing is downloaded from FTB).
+/// FTB versions as rows of the version list.
 fn ftb_versions(p: &hermes_platforms::ftb::FtbModpack) -> Vec<ProjectVersion> {
     use hermes_platforms::ReleaseChannel as Ch;
     let mut v: Vec<&hermes_platforms::ftb::FtbVersion> = p.versions.iter().collect();
@@ -1462,7 +1506,7 @@ fn mock_technic(row: &Row) -> TechnicDetails {
     TechnicDetails { pack, solder: Some(solder), solder_error: None }
 }
 
-/// Read-only notice of the FTB source (decision D11): no downloads without FTB's authorization.
+/// Notice of the FTB source: experimental (decision D11), unofficial API, CurseForge-only files.
 fn ftb_notice(cx: &mut Context<DiscoverState>) -> AnyElement {
     let c = colors(cx);
     div()
@@ -1783,34 +1827,12 @@ impl DiscoverState {
                 }))
                 .child(progress_bar(f.unwrap_or(0.), 130., &c))
                 .into_any_element(),
-            InstallState::Idle | InstallState::Failed(_) if row.platform == Platform::Ftb => {
-                let url = row.page_url.clone();
-                let btn = button(
-                    ("discover-ftb-open", i),
-                    ButtonKind::Secondary,
-                    Some(IconName::ExternalLink),
-                    t(cx, "discover-ftb-open"),
-                    false,
-                    cx,
-                )
-                .w(px(130.))
-                .justify_center()
-                .border_1()
-                .border_color(gpui_kit::transparent_black());
-                let tip = t(cx, "discover-ftb-open-tip");
-                activatable(btn, cx, move |_, _, cx| {
-                    if let Some(u) = &url {
-                        cx.open_url(u);
-                    }
-                })
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                .into_any_element()
-            }
             InstallState::Idle | InstallState::Failed(_) => {
                 // Data packs install through `install_datapack` (into the target world, or the
                 // instance's data pack library when no world is selected).
                 let supported = matches!(row.platform, Platform::Modrinth | Platform::CurseForge)
-                    || (row.platform == Platform::Technic && self.ptype == ProjectType::Modpack);
+                    || (matches!(row.platform, Platform::Technic | Platform::Ftb)
+                        && self.ptype == ProjectType::Modpack);
                 let needs_target = self.ptype != ProjectType::Modpack && self.context.is_none();
                 let failed = if let InstallState::Failed(e) = &state { Some(e.clone()) } else { None };
                 let btn = button(
@@ -2057,18 +2079,19 @@ impl DiscoverState {
         let technic_body = (row.platform == Platform::Technic).then(|| self.render_technic_detail(d, cx));
         let ftb_body = (row.platform == Platform::Ftb).then(|| {
             let url = row.page_url.clone();
+            let install = self.render_install_button(usize::MAX, &row, cx);
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .child(ftb_notice(cx))
                 .when(!row.description.is_empty(), |d| d.child(div().text_color(c.text).child(row.description.clone())))
-                .when_some(url, |d, u| {
+                .child(div().flex().gap(px(10.)).child(install).when_some(url, |d, u| {
                     d.child(
                         div().flex().child(activatable(
                             button(
                                 "discover-ftb-detail-open",
-                                ButtonKind::Primary,
+                                ButtonKind::Secondary,
                                 Some(IconName::ExternalLink),
                                 t(cx, "discover-ftb-open"),
                                 false,
@@ -2080,7 +2103,7 @@ impl DiscoverState {
                             move |_, _, cx| cx.open_url(&u),
                         )),
                     )
-                })
+                }))
                 .into_any_element()
         });
         let body: AnyElement = match &d.project {

@@ -724,6 +724,14 @@ The API is **not officially documented**. References: the Technic launcher's cod
 
 **Policy situation (important):** on **June 8, 2023** FTB asked, and Prism **removed downloading FTB packs inside the launcher**. According to Prism's post, the reason was "launchers trying to monetize FTB packs". In the quoted conversation, FTB states the restriction applies to content from `modpacks.ch` and that content from **`api.feed-the-beast.com`** "is OK". Prism's current code uses `https://api.feed-the-beast.com/v1/modpacks/public` as its base. **The situation is ambiguous: obtain explicit authorization from FTB before implementing downloads [to be confirmed].**
 
+**Update (researched December 2026, behavior only — no Prism code was read into Hermes):**
+
+- Prism re-added in-launcher FTB downloads in **Prism 11.0.0** (2026-04-09, PR #3559, "Add back FTB modpack support"). The PR is a revert of the 2023 removal: same base URL, same CurseForge fallback and blocked-files dialog. The permission is a **private** reply from FTB (Discord ModMail, 2025-12-27) quoted in the PR; Prism committed to removing the feature again if FTB asks. No public terms or developer docs exist for the v1 API. Prism's FTB page now points users to CurseForge for recent FTB packs because the API is considered unstable.
+- Prism 8.0 (2023-11) added **FTB App instance import** (local `instance.json` + `.ftbapp/version.json`/`version.json`); see the note below about why Hermes does not.
+- Observed flow: list with `GET /modpack/all` (`{"packs":[ids]}`; no server-side search — details are fetched one by one and searched/sorted client-side), details with `GET /modpack/{id}` (`versions[]` oldest first, `art[]` with `type: "square"` as logo), manifest with `GET /modpack/{id}/{versionId}`. No API key or special header (only a User-Agent).
+- Install: `targets[]` → game version (`type: "game"`, `name: "minecraft"`) and loader (`type: "modloader"`, by `name`); `files[]` → `.minecraft/<path>/<name>` with a path-traversal check and SHA-1 verification; `serveronly` skipped; `optional` ignored (all downloaded); entries without `url` must carry `curseforge.file` (otherwise the manifest is invalid) and are resolved through the CurseForge API, falling into the blocked-files flow when CF disallows third-party downloads; files under `jarmods/` become jar mods; downloads run **sequentially** (FTB is reported to reject parallel requests). The instance is marked as a managed `ftb` pack (pack id/name, version id/name).
+- **Implemented (December 2026, maintainers' decision — D11 revised):** Discover installs FTB packs (experimental source, newest release) without a written authorization from FTB; to be removed if FTB objects. `hermes_platforms::ftb::{FtbClient::version, ftb_plan, resolve_ftb_pack}` build a `PackPlan` (`PackFormat::Ftb`, no overrides): direct `https` URLs, CurseForge-only files resolved through the CurseForge API when a key is configured (else manual downloads matched by the manifest SHA-1, page `https://www.curseforge.com/projects/<id>`), `serveronly` skipped, `jarmods/` entries skipped with a warning, paths sanitized. The app runs the regular modpack install (`pack_import::install_ftb`): files from FTB hosts download one at a time, CurseForge CDN files in parallel; the instance records `ftb` as its source.
+
 API (not officially documented; the old Apiary covered `api.modpacks.ch`):
 
 | Endpoint | Use |
@@ -733,7 +741,7 @@ API (not officially documented; the old Apiary covered `api.modpacks.ch`):
 | Search/listing (`/modpack/all`, `/modpack/search/{limit}?term=…`, `/modpack/popular/installs/{limit}`) | **[to be confirmed on the new domain]** |
 
 - Files without a `url` and with a CurseForge reference are resolved through the CF API and may fall into the blocked-file flow (5.2.3), as Prism does.
-- **v1 recommendation (implemented as policy D11 in `hermes_platforms::ftb`):** no direct download. Discover lists FTB packs read-only with a localized notice and an **"FTB website"** action (`FtbModpack::website_url`, `https://www.feed-the-beast.com/modpacks/<id>-<slug>`), so users install them with the official FTB App. Reassess with formal authorization.
+- ~~v1 recommendation: no direct download~~ (superseded by the December 2026 decision above). Discover keeps the **"FTB website"** action (`FtbModpack::website_url`) next to Install.
 - **Importing FTB App instances / exports: not supported.** Researched in December 2026: the FTB App's instance folder (`instance.json` + `version.json`) and its export format have **no public specification**. The only descriptions are the FTB App's own source (LGPL-2.1) and GPL launchers' importers, neither of which we may copy or derive from (`CLAUDE.md`). Revisit if FTB publishes the format.
 
 **FTB Legacy** (old packs, from the FTB 1.x launcher era), via the `https://dist.creeper.host/FTB2/` CDN:
@@ -987,7 +995,7 @@ Others:
 | D8 | Loader metadata source | Direct upstream APIs / Prism's meta / own meta | Direct upstream for Fabric/Quilt/NeoForge (version listing implemented). For Forge, evaluate **asking permission for Prism's meta** or hosting our own generator. | — |
 | D9 | Installing modern Forge/NeoForge | Run the official installer headless / reimplement processors | v1: **headless installer** (inside the sandbox). v2: own runner with caching. | — |
 | D10 | Support for Forge ≤ 1.5.2 (jar mods), LiteLoader, ATLauncher | Yes / no / later | **Later** (out of v1) | — |
-| D11 | FTB | Download via `api.feed-the-beast.com` / import only | **Import only** until written authorization from FTB — implemented as policy | — |
+| D11 | FTB | Download via `api.feed-the-beast.com` / import only | **Download enabled as an experimental source** (maintainers' decision, Dec 2026, no written authorization; removed if FTB objects) | — |
 | D12 | Technic: value of the `build` parameter | `hermes` / other | Test and, if needed, contact Technic | — |
 | D13 | Mod metadata format | packwiz `.pw.toml` (Prism-compatible) / own index | **packwiz + `x-hermes-*`**, reading `x-prismlauncher-*`. Optional SQLite cache. | — |
 | D14 | Preferred provider when a mod exists on both | Modrinth / CurseForge / ask | **Modrinth** by default, configurable | — |

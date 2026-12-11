@@ -1,8 +1,7 @@
 # Descobrir: instalação Technic e FTB (somente leitura)
 discover-ftb-open = Site do FTB
-discover-ftb-open-tip = Abre a página do pacote em feed-the-beast.com. Instale-o com o FTB App.
-discover-ftb-notice-title = Pacotes FTB aparecem apenas como referência
-discover-ftb-notice = A Feed The Beast não autorizou launchers de terceiros a baixar seus pacotes, então o Hermes não os instala. Abra o pacote no site do FTB e instale-o com o FTB App oficial.
+discover-ftb-notice-title = Fonte experimental
+discover-ftb-notice = Pacotes FTB são instalados pela API não oficial da Feed The Beast, que pode mudar sem aviso. A instalação usa a versão estável mais recente. Arquivos hospedados só no CurseForge são baixados pela API do CurseForge quando há uma chave configurada; caso contrário, e quando o autor bloqueia downloads por terceiros, eles são listados para download manual.
 discover-technic-installs = instalações
 discover-technic-solder = Pacote Solder
 discover-technic-solder-down = Servidor Solder inacessível

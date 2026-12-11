@@ -46,6 +46,8 @@ pub enum ImportKind {
     Modrinth,
     CurseForge,
     Prism,
+    /// FTB pack installed from Discover (no file: the plan comes from the version manifest).
+    Ftb,
 }
 
 impl ImportPreview {
@@ -54,13 +56,15 @@ impl ImportPreview {
             ImportKind::Modrinth => "newinst-format-mrpack",
             ImportKind::CurseForge => "newinst-format-curseforge",
             ImportKind::Prism => "newinst-format-prism",
+            ImportKind::Ftb => "newinst-format-ftb",
         }
     }
 
-    fn from_plan(plan: PackPlan) -> Self {
+    pub fn from_plan(plan: PackPlan) -> Self {
         let kind = match plan.format {
             PackFormat::Modrinth => ImportKind::Modrinth,
             PackFormat::CurseForge => ImportKind::CurseForge,
+            PackFormat::Ftb => ImportKind::Ftb,
         };
         Self {
             name: plan.name.clone(),
@@ -317,7 +321,16 @@ pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Resul
         .filter_map(|d| d.to_download_spec(&game_dir))
         .collect();
     ctx.stage(Stage::DownloadingContent);
-    crate::ui::content_install::download_all(http, parallel, specs, ctx.sink(), ctx.cancel.clone()).await?;
+    if plan.format == PackFormat::Ftb {
+        // FTB's own hosts reject parallel requests: their files go one at a time, the rest (the
+        // CurseForge CDN) with the usual parallelism.
+        let (ftb, other): (Vec<_>, Vec<_>) =
+            specs.into_iter().partition(|s| hermes_platforms::ftb::is_ftb_host(&s.url));
+        crate::ui::content_install::download_all(http.clone(), parallel, other, ctx.sink(), ctx.cancel.clone()).await?;
+        crate::ui::content_install::download_all(http, 1, ftb, ctx.sink(), ctx.cancel.clone()).await?;
+    } else {
+        crate::ui::content_install::download_all(http, parallel, specs, ctx.sink(), ctx.cancel.clone()).await?;
+    }
 
     ctx.stage(Stage::Custom("overrides".into()));
     let (plan2, game2, dir) = (plan.clone(), game_dir.clone(), loaded.dir.clone());
@@ -343,8 +356,11 @@ pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Resul
                 tracing::warn!("could not record the pending manual downloads: {e}");
             }
         }
-        let mut archive = SafeArchive::open(open(&path)?, PackLimits::default())?;
-        archive.extract_overrides(&plan2.overrides, &game2)?;
+        // FTB plans have no archive (and no overrides).
+        if !plan2.overrides.is_empty() {
+            let mut archive = SafeArchive::open(open(&path)?, PackLimits::default())?;
+            archive.extract_overrides(&plan2.overrides, &game2)?;
+        }
         let mut lock = ContentLock::rebuild(&game2, &ContentLock::default())?;
         assign_pack_sources(&mut lock, &plan2);
         // Which files came from the pack (and with which hashes): what a later update diffs against.
@@ -357,6 +373,64 @@ pub async fn install(deps: ImportDeps, req: ImportRequest, ctx: JobCtx) -> Resul
     .await
     .map_err(|_| ImportError::Task)??;
     Ok(loaded.id.as_str().to_owned())
+}
+
+/// An FTB pack version to install from Discover.
+#[derive(Debug, Clone)]
+pub struct FtbRequest {
+    pub pack_id: i64,
+    /// `None` = the newest release (else the newest version).
+    pub version_id: Option<i64>,
+    pub icon_url: Option<String>,
+    pub sandbox: SandboxProfile,
+}
+
+/// Newest release of an FTB pack (falls back to the newest version of any channel).
+pub fn ftb_default_version(p: &hermes_platforms::ftb::FtbModpack) -> Option<i64> {
+    let newest = |release_only: bool| {
+        p.versions
+            .iter()
+            .filter(|v| !release_only || v.kind.eq_ignore_ascii_case("release"))
+            .max_by(|a, b| a.updated.cmp(&b.updated).then(a.id.cmp(&b.id)))
+            .map(|v| v.id)
+    };
+    newest(true).or_else(|| newest(false))
+}
+
+/// Installs an FTB pack version: resolves its manifest (CurseForge-only files through the
+/// CurseForge API when a key is configured, else as manual downloads) and runs the same install
+/// as an imported modpack (hash-verified downloads, blocked files, `hermes.lock`, pack state).
+pub async fn install_ftb(deps: ImportDeps, req: FtbRequest, ctx: JobCtx) -> Result<String, ImportError> {
+    use hermes_platforms::ftb::{FtbClient, resolve_ftb_pack};
+    ctx.stage(Stage::ResolvingVersion);
+    let ftb = FtbClient::new(deps.http.clone());
+    let pack = ftb.modpack(req.pack_id).await?;
+    let version_id = req
+        .version_id
+        .or_else(|| ftb_default_version(&pack))
+        .ok_or_else(|| PlatformError::NotFound { platform: Platform::Ftb, what: pack.name.clone() })?;
+    let curseforge = CurseForgeClient::new(deps.http.clone(), CurseForgeConfig::from_env());
+    let plan = resolve_ftb_pack(&ftb, Some(&curseforge), &pack, version_id).await?;
+    let icon_url = req.icon_url.clone().or_else(|| pack.icon_url().map(str::to_owned));
+    let identity = icon::PackIdentity {
+        icon: icon::from_discover(Platform::Ftb, &pack.id.to_string(), icon_url.as_deref()),
+        source: Some(hermes_core::instance::SourceSpec {
+            platform: hermes_core::instance::Platform::Ftb,
+            project_id: pack.id.to_string(),
+            version_id: Some(version_id.to_string()),
+        }),
+    };
+    let request = ImportRequest {
+        path: PathBuf::new(),
+        name: pack.name.clone(),
+        preview: Arc::new(ImportPreview::from_plan(plan)),
+        group: None,
+        icon: None,
+        identity: Some(identity),
+        sandbox: req.sandbox,
+        found: Vec::new(),
+    };
+    install(deps, request, ctx).await
 }
 
 /// Sets the platform source of the `hermes.lock` entries the pack plan downloaded (or lists as

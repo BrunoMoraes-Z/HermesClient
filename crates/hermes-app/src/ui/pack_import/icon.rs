@@ -41,7 +41,7 @@ pub async fn identify(http: HttpClient, path: PathBuf, kind: ImportKind, name: S
         match kind {
             ImportKind::Modrinth => identify_modrinth(http, path).await,
             ImportKind::CurseForge => identify_curseforge(http, path, &name).await,
-            ImportKind::Prism => None,
+            ImportKind::Prism | ImportKind::Ftb => None,
         }
     };
     tokio::time::timeout(LOOKUP_TIMEOUT, work).await.ok().flatten()

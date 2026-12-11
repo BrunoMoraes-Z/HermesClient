@@ -74,6 +74,7 @@ newinst-import-io = The file could not be read.
 newinst-import-internal = Internal error while importing. Try again.
 newinst-format-mrpack = Modrinth modpack
 newinst-format-curseforge = CurseForge modpack
+newinst-format-ftb = FTB modpack
 newinst-format-prism = Prism/MultiMC export
 newinst-plan-downloads = Files to download
 newinst-plan-overrides = Bundled files
