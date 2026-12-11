@@ -24,7 +24,7 @@
 //! ([`MmcNotice::UnsupportedComponent`]). Technic `bin/modpack.jar` layouts inside the game
 //! directory are handled by [`super::technic`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -209,34 +209,180 @@ fn index(archive: &mut Archive, path: &Path) -> Result<BTreeMap<String, usize>> 
     Ok(out)
 }
 
-fn read_text(archive: &mut Archive, path: &Path, idx: usize) -> Result<String> {
-    let mut e = archive
-        .by_index(idx)
-        .map_err(|e| LegacyError::InvalidArchive { path: path.to_owned(), detail: e.to_string() })?;
-    let mut buf = Vec::new();
-    (&mut e).take(MAX_TEXT_BYTES + 1).read_to_end(&mut buf).map_err(io_err(path))?;
-    if buf.len() as u64 > MAX_TEXT_BYTES {
-        return Err(LegacyError::TooLarge { path: path.to_owned(), what: "entry size", limit: MAX_TEXT_BYTES });
-    }
-    Ok(String::from_utf8_lossy(&buf).into_owned())
-}
-
 fn invalid(detail: impl Into<String>) -> LegacyError {
     LegacyError::MmcInvalid { detail: detail.into() }
 }
 
-/// Reads an export without extracting anything (synchronous).
-pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
-    let mut archive = open(path)?;
-    let names = index(&mut archive, path)?;
+/// Where an instance is read from: an export zip, or the instance folder of an installed
+/// MultiMC/Prism. Entry names are relative, `/`-separated and already checked (no `..`, no
+/// absolute paths).
+trait Source {
+    fn names(&self) -> &BTreeSet<String>;
+    fn read_text(&mut self, name: &str) -> Result<String>;
+    /// Copies entry `name` to `dest`, adding its size to `total` (bounded by the size limits).
+    fn copy(&mut self, name: &str, dest: &Path, total: &mut u64) -> Result<()>;
+}
+
+struct ZipSource {
+    path: PathBuf,
+    archive: Archive,
+    index: BTreeMap<String, usize>,
+    names: BTreeSet<String>,
+}
+
+impl ZipSource {
+    fn open(path: &Path) -> Result<Self> {
+        let mut archive = open(path)?;
+        let index = index(&mut archive, path)?;
+        let names = index.keys().cloned().collect();
+        Ok(Self { path: path.to_owned(), archive, index, names })
+    }
+
+    fn entry(&mut self, name: &str) -> Result<zip::read::ZipFile<'_, BufReader<File>>> {
+        let idx = *self.index.get(name).ok_or_else(|| invalid(format!("missing entry {name}")))?;
+        self.archive
+            .by_index(idx)
+            .map_err(|e| LegacyError::InvalidArchive { path: self.path.clone(), detail: e.to_string() })
+    }
+}
+
+impl Source for ZipSource {
+    fn names(&self) -> &BTreeSet<String> {
+        &self.names
+    }
+
+    fn read_text(&mut self, name: &str) -> Result<String> {
+        let path = self.path.clone();
+        let mut e = self.entry(name)?;
+        let mut buf = Vec::new();
+        (&mut e).take(MAX_TEXT_BYTES + 1).read_to_end(&mut buf).map_err(io_err(&path))?;
+        if buf.len() as u64 > MAX_TEXT_BYTES {
+            return Err(LegacyError::TooLarge { path, what: "entry size", limit: MAX_TEXT_BYTES });
+        }
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    }
+
+    fn copy(&mut self, name: &str, dest: &Path, total: &mut u64) -> Result<()> {
+        let zip = self.path.clone();
+        let mut e = self.entry(name)?;
+        if e.size() > MAX_ENTRY_BYTES {
+            return Err(LegacyError::TooLarge { path: zip, what: "entry size", limit: MAX_ENTRY_BYTES });
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(io_err(parent))?;
+        }
+        let mut out = File::create(dest).map_err(io_err(dest))?;
+        let n = std::io::copy(&mut (&mut e).take(MAX_ENTRY_BYTES + 1), &mut out).map_err(io_err(dest))?;
+        *total = total.saturating_add(n);
+        if n > MAX_ENTRY_BYTES || *total > MAX_TOTAL_BYTES {
+            return Err(LegacyError::TooLarge { path: zip, what: "total size", limit: MAX_TOTAL_BYTES });
+        }
+        Ok(())
+    }
+}
+
+/// An instance folder on disk. Only regular files are listed: symbolic links (and junctions) are
+/// skipped, never followed, so the import cannot be pointed outside the folder.
+struct DirSource {
+    root: PathBuf,
+    names: BTreeSet<String>,
+}
+
+impl DirSource {
+    fn open(root: &Path) -> Result<Self> {
+        let mut names = BTreeSet::new();
+        let mut stack = vec![(root.to_path_buf(), String::new())];
+        while let Some((dir, prefix)) = stack.pop() {
+            for e in std::fs::read_dir(&dir).map_err(io_err(&dir))? {
+                let e = e.map_err(io_err(&dir))?;
+                let Ok(ft) = e.file_type() else { continue };
+                if ft.is_symlink() || is_reparse_point(&e) {
+                    continue;
+                }
+                let Some(file) = e.file_name().to_str().map(str::to_owned) else {
+                    tracing::warn!(path = %e.path().display(), "skipping a file whose name is not valid UTF-8");
+                    continue;
+                };
+                let name = format!("{prefix}{file}");
+                if ft.is_dir() {
+                    stack.push((e.path(), format!("{name}/")));
+                } else if ft.is_file() && normalize_entry_name(&name).is_some() {
+                    names.insert(name);
+                    if names.len() > MAX_ENTRIES {
+                        return Err(LegacyError::TooLarge {
+                            path: root.to_owned(),
+                            what: "file count",
+                            limit: MAX_ENTRIES as u64,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(Self { root: root.to_owned(), names })
+    }
+
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        if !self.names.contains(name) {
+            return Err(invalid(format!("missing file {name}")));
+        }
+        Ok(self.root.join(name))
+    }
+}
+
+/// Windows junctions and other reparse points are not reported as symlinks by `file_type`.
+#[cfg(windows)]
+fn is_reparse_point(e: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_: &std::fs::DirEntry) -> bool {
+    false
+}
+
+impl Source for DirSource {
+    fn names(&self) -> &BTreeSet<String> {
+        &self.names
+    }
+
+    fn read_text(&mut self, name: &str) -> Result<String> {
+        let path = self.path(name)?;
+        let len = std::fs::metadata(&path).map_err(io_err(&path))?.len();
+        if len > MAX_TEXT_BYTES {
+            return Err(LegacyError::TooLarge { path, what: "file size", limit: MAX_TEXT_BYTES });
+        }
+        let bytes = std::fs::read(&path).map_err(io_err(&path))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn copy(&mut self, name: &str, dest: &Path, total: &mut u64) -> Result<()> {
+        let src = self.path(name)?;
+        let len = std::fs::metadata(&src).map_err(io_err(&src))?.len();
+        *total = total.saturating_add(len);
+        if len > MAX_ENTRY_BYTES || *total > MAX_TOTAL_BYTES {
+            return Err(LegacyError::TooLarge { path: src, what: "total size", limit: MAX_TOTAL_BYTES });
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(io_err(parent))?;
+        }
+        std::fs::copy(&src, dest).map_err(io_err(&src))?;
+        Ok(())
+    }
+}
+
+/// Reads an instance from `src` without copying anything.
+fn inspect(src: &mut dyn Source) -> Result<MmcPack> {
+    let names = src.names().clone();
     let cfg_entry = names
-        .keys()
+        .iter()
         .filter(|n| n.rsplit('/').next() == Some("instance.cfg"))
         .min_by_key(|n| n.matches('/').count())
         .cloned()
         .ok_or_else(|| invalid("no instance.cfg"))?;
     let root = cfg_entry.strip_suffix("instance.cfg").unwrap_or("").to_owned();
-    let cfg = parse_instance_cfg(&read_text(&mut archive, path, names[&cfg_entry])?);
+    let cfg = parse_instance_cfg(&src.read_text(&cfg_entry)?);
     let get = |k: &str| cfg.get(k).map(String::as_str).filter(|v| !v.is_empty());
     let mut notices = Vec::new();
 
@@ -246,9 +392,10 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
     let mut jar_mods = Vec::new();
     let mut loader_seen = false;
 
-    if let Some(&pack_idx) = names.get(&format!("{root}mmc-pack.json")) {
-        let pack: PackFile = serde_json::from_str(&read_text(&mut archive, path, pack_idx)?)
-            .map_err(|e| invalid(format!("mmc-pack.json: {e}")))?;
+    let pack_entry = format!("{root}mmc-pack.json");
+    if names.contains(&pack_entry) {
+        let pack: PackFile =
+            serde_json::from_str(&src.read_text(&pack_entry)?).map_err(|e| invalid(format!("mmc-pack.json: {e}")))?;
         for c in &pack.components {
             let version = c.version.clone().or_else(|| c.cached_version.clone()).filter(|v| !v.is_empty());
             let kind = match c.uid.as_str() {
@@ -278,9 +425,11 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
                 }
                 continue;
             }
-            let patch: Patch = match names.get(&format!("{root}patches/{}.json", c.uid)) {
-                Some(&i) => serde_json::from_str(&read_text(&mut archive, path, i)?).unwrap_or_default(),
-                None => Patch::default(),
+            let patch_entry = format!("{root}patches/{}.json", c.uid);
+            let patch: Patch = if names.contains(&patch_entry) {
+                serde_json::from_str(&src.read_text(&patch_entry)?).unwrap_or_default()
+            } else {
+                Patch::default()
             };
             let display = c.cached_name.clone().or(patch.name.clone()).unwrap_or_else(|| c.uid.clone());
             if let Some(id) = c.uid.strip_prefix("org.multimc.jarmod.") {
@@ -301,7 +450,7 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
                 };
                 for (file, shown) in files {
                     let entry = format!("{root}jarmods/{file}");
-                    if file.contains(['/', '\\']) || !names.contains_key(&entry) {
+                    if file.contains(['/', '\\']) || !names.contains(&entry) {
                         notices.push(MmcNotice::MissingJarMod { file });
                         continue;
                     }
@@ -314,7 +463,7 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
                 }
             } else if c.uid == "customjar" {
                 let entry = names
-                    .keys()
+                    .iter()
                     .find(|n| n.starts_with(&format!("{root}libraries/customjar")) && n.ends_with(".jar"))
                     .cloned();
                 match entry {
@@ -331,7 +480,7 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
     } else {
         // Old MultiMC instance: jar mods in instMods/.
         let prefix = format!("{root}instMods/");
-        let mut legacy: Vec<&String> = names.keys().filter(|n| n.starts_with(&prefix) && !n.ends_with('/')).collect();
+        let mut legacy: Vec<&String> = names.iter().filter(|n| n.starts_with(&prefix) && !n.ends_with('/')).collect();
         legacy.sort();
         if !legacy.is_empty() {
             notices.push(MmcNotice::JarModOrderGuessed);
@@ -348,10 +497,10 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
     let game_dir = [".minecraft/", "minecraft/"]
         .iter()
         .map(|d| format!("{root}{d}"))
-        .find(|d| names.keys().any(|n| n.starts_with(d.as_str())));
+        .find(|d| names.iter().any(|n| n.starts_with(d.as_str())));
     let game_files = game_dir
         .as_ref()
-        .map_or(0, |d| names.keys().filter(|n| n.starts_with(d.as_str()) && !n.ends_with('/')).count());
+        .map_or(0, |d| names.iter().filter(|n| n.starts_with(d.as_str()) && !n.ends_with('/')).count());
     let flag = |k: &str| get(k).is_some_and(|v| v.eq_ignore_ascii_case("true"));
     let mem = |k: &str| get(k).and_then(|v| v.parse::<u32>().ok()).filter(|m| *m >= 256);
     let (max_memory_mb, min_memory_mb) =
@@ -378,7 +527,26 @@ pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
     })
 }
 
-/// Options of [`import_mmc_zip`].
+/// Reads an export without extracting anything (synchronous).
+pub fn inspect_mmc_zip(path: &Path) -> Result<MmcPack> {
+    inspect(&mut ZipSource::open(path)?)
+}
+
+/// Reads the folder of an instance of an installed MultiMC/Prism (the folder holding
+/// `instance.cfg`) without copying anything (synchronous).
+pub fn inspect_mmc_dir(dir: &Path) -> Result<MmcPack> {
+    inspect(&mut DirSource::open(dir)?).map_err(folder_error)
+}
+
+/// Errors about an instance folder say "folder", not "export file".
+fn folder_error(e: LegacyError) -> LegacyError {
+    match e {
+        LegacyError::MmcInvalid { detail } => LegacyError::MmcFolderInvalid { detail },
+        other => other,
+    }
+}
+
+/// Options of [`import_mmc_zip`] and [`import_mmc_dir`].
 #[derive(Debug, Clone, Default)]
 pub struct MmcImportOptions {
     /// Instance name (defaults to the export's `name`, then the file name).
@@ -388,7 +556,7 @@ pub struct MmcImportOptions {
     pub sandbox: Option<SandboxProfile>,
 }
 
-/// Result of [`import_mmc_zip`].
+/// Result of [`import_mmc_zip`] and [`import_mmc_dir`].
 #[derive(Debug, Clone)]
 pub struct MmcImported {
     pub id: hermes_core::InstanceId,
@@ -397,35 +565,29 @@ pub struct MmcImported {
     pub technic: bool,
 }
 
-fn copy_entry(archive: &mut Archive, zip: &Path, idx: usize, dest: &Path, total: &mut u64) -> Result<()> {
-    let mut e = archive
-        .by_index(idx)
-        .map_err(|e| LegacyError::InvalidArchive { path: zip.to_owned(), detail: e.to_string() })?;
-    if e.size() > MAX_ENTRY_BYTES {
-        return Err(LegacyError::TooLarge { path: zip.to_owned(), what: "entry size", limit: MAX_ENTRY_BYTES });
-    }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(io_err(parent))?;
-    }
-    let mut out = File::create(dest).map_err(io_err(dest))?;
-    let n = std::io::copy(&mut (&mut e).take(MAX_ENTRY_BYTES + 1), &mut out).map_err(io_err(dest))?;
-    *total = total.saturating_add(n);
-    if n > MAX_ENTRY_BYTES || *total > MAX_TOTAL_BYTES {
-        return Err(LegacyError::TooLarge { path: zip.to_owned(), what: "total size", limit: MAX_TOTAL_BYTES });
-    }
-    Ok(())
-}
-
 /// Creates an instance from a MultiMC/Prism export (synchronous; run in `spawn_blocking`).
 /// On failure the half-created instance is deleted.
 pub fn import_mmc_zip(repo: &InstanceRepo, zip: &Path, opts: &MmcImportOptions) -> Result<MmcImported> {
-    let pack = inspect_mmc_zip(zip)?;
-    let name = opts
-        .name
-        .clone()
-        .or_else(|| pack.name.clone())
-        .or_else(|| zip.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "Imported".into());
+    let fallback = zip.file_stem().map(|s| s.to_string_lossy().into_owned());
+    import(repo, &mut ZipSource::open(zip)?, fallback, opts)
+}
+
+/// Creates an instance from the folder of an instance of an installed MultiMC/Prism (synchronous;
+/// run in `spawn_blocking`). The source folder is only read: the game directory and jar mods are
+/// copied. On failure the half-created instance is deleted.
+pub fn import_mmc_dir(repo: &InstanceRepo, dir: &Path, opts: &MmcImportOptions) -> Result<MmcImported> {
+    let fallback = dir.file_name().map(|s| s.to_string_lossy().into_owned());
+    import(repo, &mut DirSource::open(dir)?, fallback, opts).map_err(folder_error)
+}
+
+fn import(
+    repo: &InstanceRepo,
+    src: &mut dyn Source,
+    fallback_name: Option<String>,
+    opts: &MmcImportOptions,
+) -> Result<MmcImported> {
+    let pack = inspect(src)?;
+    let name = opts.name.clone().or_else(|| pack.name.clone()).or(fallback_name).unwrap_or_else(|| "Imported".into());
     let spec = NewInstance {
         name,
         group: opts.group.clone(),
@@ -436,7 +598,7 @@ pub fn import_mmc_zip(repo: &InstanceRepo, zip: &Path, opts: &MmcImportOptions) 
         source: None,
     };
     let created = repo.create(spec).map_err(|e| invalid(format!("create instance: {e}")))?;
-    let result = fill(repo, &created, zip, &pack, opts);
+    let result = fill(repo, &created, src, &pack, opts);
     if result.is_err()
         && let Err(e) = repo.delete(&created.id)
     {
@@ -448,21 +610,20 @@ pub fn import_mmc_zip(repo: &InstanceRepo, zip: &Path, opts: &MmcImportOptions) 
 fn fill(
     repo: &InstanceRepo,
     created: &hermes_instance::LoadedInstance,
-    zip: &Path,
+    src: &mut dyn Source,
     pack: &MmcPack,
     opts: &MmcImportOptions,
 ) -> Result<bool> {
-    let mut archive = open(zip)?;
-    let names = index(&mut archive, zip)?;
+    let names = src.names().clone();
     let game_dir = created.game_dir();
     let mut total = 0u64;
     if let Some(prefix) = &pack.game_dir {
-        for (name, &idx) in names.range(prefix.clone()..) {
+        for name in names.range(prefix.clone()..) {
             let Some(rel) = name.strip_prefix(prefix.as_str()) else { break };
             if rel.is_empty() || name.ends_with('/') {
                 continue;
             }
-            copy_entry(&mut archive, zip, idx, &game_dir.join(rel), &mut total)?;
+            src.copy(name, &game_dir.join(rel), &mut total)?;
         }
     }
     let mut cfg: InstanceConfig = created.config.clone();
@@ -470,7 +631,7 @@ fn fill(
     for j in &pack.jar_mods {
         let file = j.entry.rsplit('/').next().unwrap_or("jarmod.jar");
         let dest = jar_dir.join(file);
-        copy_entry(&mut archive, zip, names[&j.entry], &dest, &mut total)?;
+        src.copy(&j.entry, &dest, &mut total)?;
         cfg.jar_mods.push(JarMod {
             path: format!("{JARMODS_DIR}/{file}"),
             source: Some(format!("import: {}", j.display)),
@@ -499,6 +660,191 @@ fn fill(
     }
     repo.save(&cfg).map_err(|e| invalid(format!("save instance: {e}")))?;
     Ok(technic)
+}
+
+/// Which launcher an installation folder belongs to (from its settings file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MmcLauncher {
+    Prism,
+    MultiMc,
+    PolyMc,
+    /// No settings file: the folder was taken as an instances folder.
+    Unknown,
+}
+
+/// An instance found in a MultiMC/Prism installation (see [`find_mmc_instances`]). Read from
+/// `instance.cfg` and `mmc-pack.json` only, so listing a large installation stays fast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmcFound {
+    /// The instance folder (holds `instance.cfg`).
+    pub dir: PathBuf,
+    /// Display name (`name` in `instance.cfg`, else the folder name).
+    pub name: String,
+    /// `None` when the instance does not say (it can still fail to import).
+    pub game_version: Option<String>,
+    pub loader: LoaderKind,
+    pub loader_version: Option<String>,
+    /// Group in the source launcher (`instgroups.json`).
+    pub group: Option<String>,
+}
+
+/// Instances of a MultiMC/Prism installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmcInstall {
+    pub launcher: MmcLauncher,
+    /// The folder the instances were listed from.
+    pub instances_dir: PathBuf,
+    /// Sorted by name (case-insensitive).
+    pub instances: Vec<MmcFound>,
+}
+
+/// Settings files of the launchers, with the launcher they identify.
+const LAUNCHER_CONFIGS: &[(&str, MmcLauncher)] = &[
+    ("prismlauncher.cfg", MmcLauncher::Prism),
+    ("multimc.cfg", MmcLauncher::MultiMc),
+    ("polymc.cfg", MmcLauncher::PolyMc),
+];
+
+/// Most instances listed from one folder (a sanity bound for hand-picked folders).
+const MAX_LISTED: usize = 2_000;
+
+/// Lists the instances of a MultiMC/Prism installation. `path` may be the launcher's folder (the
+/// one with `prismlauncher.cfg`/`multimc.cfg`, whose `InstanceDir` is honored), its `instances`
+/// folder, or a single instance folder. Nothing is written.
+pub fn find_mmc_instances(path: &Path) -> Result<MmcInstall> {
+    if path.join("instance.cfg").is_file() {
+        let found = peek_instance(path, &BTreeMap::new())?;
+        let instances_dir = path.parent().unwrap_or(path).to_owned();
+        return Ok(MmcInstall { launcher: MmcLauncher::Unknown, instances_dir, instances: vec![found] });
+    }
+    let mut launcher = MmcLauncher::Unknown;
+    let mut instances_dir = None;
+    for (file, kind) in LAUNCHER_CONFIGS {
+        let cfg_path = path.join(file);
+        if !cfg_path.is_file() {
+            continue;
+        }
+        launcher = *kind;
+        let len = std::fs::metadata(&cfg_path).map_err(io_err(&cfg_path))?.len();
+        let dir = if len <= MAX_TEXT_BYTES {
+            let text = std::fs::read_to_string(&cfg_path).map_err(io_err(&cfg_path))?;
+            parse_instance_cfg(&text).get("InstanceDir").filter(|v| !v.trim().is_empty()).cloned()
+        } else {
+            None
+        };
+        let dir = PathBuf::from(dir.unwrap_or_else(|| "instances".to_owned()));
+        instances_dir = Some(if dir.is_absolute() { dir } else { path.join(dir) });
+        break;
+    }
+    let instances_dir = match instances_dir {
+        Some(d) => d,
+        None if path.join("instances").is_dir() => path.join("instances"),
+        None => path.to_owned(),
+    };
+    let groups = read_groups(&instances_dir);
+    let mut instances = Vec::new();
+    let entries = std::fs::read_dir(&instances_dir).map_err(io_err(&instances_dir))?;
+    for e in entries.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        let name = e.file_name().to_string_lossy().into_owned();
+        // `_LAUNCHER_TEMP`, `.tmp`, `_MMC_TEMP`: the launchers' scratch folders.
+        if !ft.is_dir() || ft.is_symlink() || name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
+        let dir = e.path();
+        if !dir.join("instance.cfg").is_file() {
+            continue;
+        }
+        match peek_instance(&dir, &groups) {
+            Ok(found) => instances.push(found),
+            Err(err) => tracing::warn!(dir = %dir.display(), error = %err, "skipping an unreadable instance"),
+        }
+        if instances.len() >= MAX_LISTED {
+            break;
+        }
+    }
+    if instances.is_empty() {
+        return Err(LegacyError::MmcNoInstances { path: path.to_owned() });
+    }
+    instances.sort_by_key(|i| i.name.to_lowercase());
+    Ok(MmcInstall { launcher, instances_dir, instances })
+}
+
+/// `instgroups.json`: `{"groups":{"<group>":{"instances":["<folder>",...]}}}` → folder → group.
+fn read_groups(instances_dir: &Path) -> BTreeMap<String, String> {
+    #[derive(Deserialize)]
+    struct Groups {
+        #[serde(default)]
+        groups: BTreeMap<String, Group>,
+    }
+    #[derive(Deserialize)]
+    struct Group {
+        #[serde(default)]
+        instances: Vec<String>,
+    }
+    let path = instances_dir.join("instgroups.json");
+    let Ok(meta) = std::fs::metadata(&path) else { return BTreeMap::new() };
+    if meta.len() > MAX_TEXT_BYTES {
+        return BTreeMap::new();
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else { return BTreeMap::new() };
+    let Ok(parsed) = serde_json::from_str::<Groups>(&text) else { return BTreeMap::new() };
+    let mut out = BTreeMap::new();
+    for (group, g) in parsed.groups {
+        for inst in g.instances {
+            out.insert(inst, group.clone());
+        }
+    }
+    out
+}
+
+/// Name, version and loader of an instance folder, from `instance.cfg` and `mmc-pack.json`.
+fn peek_instance(dir: &Path, groups: &BTreeMap<String, String>) -> Result<MmcFound> {
+    let read = |file: &str| -> Result<Option<String>> {
+        let p = dir.join(file);
+        if !p.is_file() {
+            return Ok(None);
+        }
+        let len = std::fs::metadata(&p).map_err(io_err(&p))?.len();
+        if len > MAX_TEXT_BYTES {
+            return Err(LegacyError::TooLarge { path: p, what: "file size", limit: MAX_TEXT_BYTES });
+        }
+        Ok(Some(String::from_utf8_lossy(&std::fs::read(&p).map_err(io_err(&p))?).into_owned()))
+    };
+    let cfg = parse_instance_cfg(&read("instance.cfg")?.unwrap_or_default());
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut game_version = cfg.get("IntendedVersion").filter(|v| !v.is_empty()).cloned();
+    let (mut loader, mut loader_version) = (LoaderKind::Vanilla, None);
+    if let Some(text) = read("mmc-pack.json")? {
+        let pack: PackFile = serde_json::from_str(&text).map_err(|e| invalid(format!("mmc-pack.json: {e}")))?;
+        let mut loader_seen = false;
+        for c in pack.components.iter().filter(|c| !c.disabled) {
+            let version = c.version.clone().or_else(|| c.cached_version.clone()).filter(|v| !v.is_empty());
+            let kind = match c.uid.as_str() {
+                "net.minecraft" => {
+                    game_version = version.or(game_version);
+                    continue;
+                }
+                "net.minecraftforge" => LoaderKind::Forge,
+                "net.neoforged" => LoaderKind::NeoForge,
+                "net.fabricmc.fabric-loader" => LoaderKind::Fabric,
+                "org.quiltmc.quilt-loader" => LoaderKind::Quilt,
+                _ => continue,
+            };
+            if !loader_seen {
+                loader_seen = true;
+                (loader, loader_version) = (kind, version);
+            }
+        }
+    }
+    Ok(MmcFound {
+        dir: dir.to_owned(),
+        name: cfg.get("name").filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| folder.clone()),
+        game_version,
+        loader,
+        loader_version,
+        group: groups.get(&folder).cloned(),
+    })
 }
 
 /// Path of the instance's jar mod folder.
@@ -591,6 +937,92 @@ mod tests {
         assert!(li.game_dir().join("mods/x.zip").is_file());
         assert_eq!(li.config.java.max_memory_mb, Some(3072));
         assert!(li.config.java.extra_jvm_args.contains(&"-Dfoo=1".to_owned()));
+    }
+
+    /// An installed Prism: settings file with a custom `InstanceDir`, groups, a scratch folder.
+    fn install(root: &Path) {
+        std::fs::write(root.join("prismlauncher.cfg"), "[General]\nInstanceDir=insts\n").unwrap();
+        let a = root.join("insts/Old Pack");
+        for (rel, data) in [
+            ("instance.cfg", "[General]\nname=Old Pack\nOverrideMemory=true\nMaxMemAlloc=3072\n".as_bytes()),
+            ("mmc-pack.json", PACK.as_bytes()),
+            ("patches/org.multimc.jarmod.aaaa.json", PATCH_A.as_bytes()),
+            ("jarmods/aaaa.jar", b"aaaa"),
+            ("jarmods/bbbb.jar", b"bbbb"),
+            (".minecraft/options.txt", b"music:0.5"),
+            (".minecraft/mods/x.jar", b"x"),
+        ] {
+            let p = a.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, data).unwrap();
+        }
+        let b = root.join("insts/fabric1");
+        std::fs::create_dir_all(b.join("minecraft")).unwrap();
+        std::fs::write(b.join("instance.cfg"), "name=\"A Fabric\"\n").unwrap();
+        std::fs::write(
+            b.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}]}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("insts/_LAUNCHER_TEMP/x")).unwrap();
+        std::fs::write(root.join("insts/_LAUNCHER_TEMP/x/instance.cfg"), "name=temp").unwrap();
+        std::fs::write(
+            root.join("insts/instgroups.json"),
+            r#"{"formatVersion":"1","groups":{"Modded":{"hidden":false,"instances":["fabric1"]}}}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn finds_instances_of_an_installation() {
+        let d = tempfile::tempdir().unwrap();
+        install(d.path());
+        let found = find_mmc_instances(d.path()).unwrap();
+        assert_eq!(found.launcher, MmcLauncher::Prism);
+        assert_eq!(found.instances_dir, d.path().join("insts"));
+        let summary: Vec<_> = found
+            .instances
+            .iter()
+            .map(|i| (i.name.as_str(), i.game_version.as_deref(), i.loader, i.group.as_deref()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("A Fabric", Some("1.21.1"), LoaderKind::Fabric, Some("Modded")),
+                ("Old Pack", Some("1.2.5"), LoaderKind::Forge, None),
+            ]
+        );
+        // The instances folder and a single instance folder work too.
+        assert_eq!(find_mmc_instances(&d.path().join("insts")).unwrap().instances.len(), 2);
+        let one = find_mmc_instances(&d.path().join("insts/fabric1")).unwrap();
+        assert_eq!(one.instances.len(), 1);
+        let empty = tempfile::tempdir().unwrap();
+        assert!(matches!(find_mmc_instances(empty.path()), Err(LegacyError::MmcNoInstances { .. })));
+    }
+
+    #[test]
+    fn imports_an_instance_folder() {
+        let d = tempfile::tempdir().unwrap();
+        install(d.path());
+        let src = d.path().join("insts/Old Pack");
+        let p = inspect_mmc_dir(&src).unwrap();
+        assert_eq!(p.root, "");
+        assert_eq!(p.game_dir.as_deref(), Some(".minecraft/"));
+        assert_eq!(p.game_files, 2);
+        let dirs = hermes_store::DataDirs::at(d.path().join("data"));
+        dirs.ensure().unwrap();
+        let repo = InstanceRepo::new(dirs);
+        let imported = import_mmc_dir(&repo, &src, &MmcImportOptions::default()).unwrap();
+        let li = repo.load(&imported.id).unwrap();
+        assert_eq!(li.config.instance.name, "Old Pack");
+        assert_eq!((li.config.game.version.as_str(), li.config.loader.kind), ("1.2.5", LoaderKind::Forge));
+        assert_eq!(li.config.jar_mods.len(), 2);
+        assert!(li.game_dir().join("mods/x.jar").is_file());
+        assert_eq!(li.config.java.max_memory_mb, Some(3072));
+        // The source is left untouched.
+        assert!(src.join(".minecraft/options.txt").is_file());
+        let empty = tempfile::tempdir().unwrap();
+        assert!(matches!(inspect_mmc_dir(empty.path()), Err(LegacyError::MmcFolderInvalid { .. })));
     }
 
     #[test]

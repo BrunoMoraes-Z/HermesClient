@@ -4,7 +4,7 @@
 //! (recommended first) and the Java summary. "Import file" parses `.mrpack` / CurseForge zips into a
 //! plan preview. Creating runs as a job in the [`JobManager`](crate::services::JobManager).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -36,19 +36,23 @@ use crate::ui::kit::{
 use crate::ui::pack_import::icon::PackIdentity;
 use crate::ui::pack_import::{self, ImportDeps, ImportPreview, ImportRequest};
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button};
+use hermes_launch::legacy::mmc::{MmcFound, MmcInstall};
 
 /// Where the new instance comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Custom,
     Import,
+    /// Instances of an installed MultiMC / Prism Launcher (their instance folders).
+    Launcher,
     Platform(Platform),
 }
 
 impl Source {
-    const ALL: [Source; 6] = [
+    const ALL: [Source; 7] = [
         Source::Custom,
         Source::Import,
+        Source::Launcher,
         Source::Platform(Platform::Modrinth),
         Source::Platform(Platform::CurseForge),
         Source::Platform(Platform::Technic),
@@ -59,6 +63,7 @@ impl Source {
         match self {
             Source::Custom => (IconName::Box, "newinst-source-custom"),
             Source::Import => (IconName::FileArchive, "newinst-source-import"),
+            Source::Launcher => (IconName::FolderInput, "newinst-source-launcher"),
             Source::Platform(Platform::Modrinth) => (IconName::Compass, "newinst-source-modrinth"),
             Source::Platform(Platform::CurseForge) => (IconName::Flame, "newinst-source-curseforge"),
             Source::Platform(Platform::Technic) => (IconName::Hammer, "newinst-source-technic"),
@@ -159,6 +164,9 @@ pub struct NewInstanceView {
     error: Option<SharedString>,
     icon_picker: Option<Entity<IconPickerView>>,
     placeholders: Option<Locale>,
+    /// "MultiMC / Prism": the installation read and the instances ticked for import.
+    launcher: Load<Arc<MmcInstall>>,
+    launcher_picked: BTreeSet<usize>,
     _subs: Vec<Subscription>,
 }
 
@@ -222,6 +230,8 @@ impl NewInstanceView {
             error: None,
             icon_picker: None,
             placeholders: None,
+            launcher: Load::Idle,
+            launcher_picked: BTreeSet::new(),
             _subs: subs,
         };
         this.load_groups(cx);
@@ -402,6 +412,51 @@ impl NewInstanceView {
         self.source = s;
         self.error = None;
         self.menu = None;
+        // First visit: read the launcher installed in its default place, if any.
+        if s == Source::Launcher
+            && matches!(self.launcher, Load::Idle)
+            && let Some(dir) = default_launcher_dirs().into_iter().find(|d| d.is_dir())
+        {
+            self.scan_launcher(dir, cx);
+        }
+        cx.notify();
+    }
+
+    fn choose_launcher_folder(&mut self, cx: &mut Context<Self>) {
+        let title = t(cx, "newinst-launcher-dialog-title").to_string();
+        cx.spawn(async move |this, cx| {
+            let mut dlg = rfd::AsyncFileDialog::new().set_title(title);
+            if let Some(d) = default_launcher_dirs().into_iter().find(|d| d.is_dir()) {
+                dlg = dlg.set_directory(d);
+            }
+            let Some(f) = dlg.pick_folder().await else { return };
+            let path = f.path().to_path_buf();
+            let _ = this.update(cx, |this, cx| this.scan_launcher(path, cx));
+        })
+        .detach();
+    }
+
+    /// Lists the instances of the MultiMC/Prism installation at `dir` (all ticked).
+    fn scan_launcher(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.launcher = Load::Loading;
+        self.launcher_picked.clear();
+        self.error = None;
+        let task = crate::rt::spawn_blocking(cx, move || hermes_launch::legacy::mmc::find_mmc_instances(&dir));
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.launcher = match r {
+                    Ok(Ok(install)) => {
+                        this.launcher_picked = (0..install.instances.len()).collect();
+                        Load::Ready(Arc::new(install))
+                    }
+                    Ok(Err(e)) => Load::Failed(cx.global::<I18n>().message(&e.message()).into()),
+                    Err(e) => Load::Failed(e.to_string().into()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -611,12 +666,17 @@ impl NewInstanceView {
                 self.version.is_some() && (self.loader == LoaderKind::Vanilla || self.loader_version.is_some())
             }
             Source::Import => matches!(self.import, Load::Ready(ref p) if p.supported),
+            Source::Launcher => matches!(self.launcher, Load::Ready(_)) && !self.launcher_picked.is_empty(),
             Source::Platform(_) => false,
         }
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_create() {
+            return;
+        }
+        if self.source == Source::Launcher {
+            self.import_launcher_instances(window, cx);
             return;
         }
         let name = self.effective_name(cx);
@@ -712,7 +772,54 @@ impl NewInstanceView {
                     );
                 });
             }
-            Source::Platform(_) => return,
+            Source::Launcher | Source::Platform(_) => return,
+        }
+        (self.hooks.close)(window, cx);
+    }
+
+    /// One import job per ticked instance: each copies the instance folder (game directory and
+    /// jar mods) into a new Hermes instance; the source launcher's files are only read.
+    fn import_launcher_instances(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Load::Ready(install) = &self.launcher else { return };
+        if Self::mock(cx) {
+            (self.hooks.close)(window, cx);
+            return;
+        }
+        let picked: Vec<MmcFound> =
+            self.launcher_picked.iter().filter_map(|&i| install.instances.get(i).cloned()).collect();
+        let repo = Services::get(cx).repo.clone();
+        for found in picked {
+            let opts = hermes_launch::legacy::mmc::MmcImportOptions {
+                name: Some(found.name.clone()),
+                group: self.group.clone(),
+                icon: None,
+                sandbox: Some(self.sandbox),
+            };
+            let title = Message::new("newinst-job-create").arg("name", found.name.clone());
+            let repo = repo.clone();
+            AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+                jobs.submit(
+                    JobRequest::new(JobKind::ImportPack, title),
+                    move |ctx| {
+                        let (repo, opts, dir) = (repo.clone(), opts.clone(), found.dir.clone());
+                        async move {
+                            ctx.stage(hermes_core::Stage::Custom("overrides".into()));
+                            let imported = tokio::task::spawn_blocking(move || {
+                                hermes_launch::legacy::mmc::import_mmc_dir(&repo, &dir, &opts)
+                            })
+                            .await
+                            .map_err(crate::services::errors::internal_error)?
+                            .map_err(|e| {
+                                user_error_from(Message::new("newinst-import-failed"), e.message(), e.to_string())
+                            })?;
+                            ctx.bind_instance(imported.id.as_str());
+                            Ok(imported.id.as_str().to_owned())
+                        }
+                    },
+                    |_id: String, cx: &mut App| AppModels::get(cx).instances.update(cx, |l, cx| l.refresh(cx)),
+                    cx,
+                );
+            });
         }
         (self.hooks.close)(window, cx);
     }
@@ -815,6 +922,12 @@ impl NewInstanceView {
     }
 
     fn render_header_fields(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.render_fields(true, cx)
+    }
+
+    /// Icon, name, group and sandbox; without `identity` only group and sandbox (several
+    /// instances at once).
+    fn render_fields(&self, identity: bool, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let group_label: SharedString = match &self.group {
             Some(g) => self.groups.iter().find(|(id, _)| id == g).map(|(_, n)| n.clone()).unwrap_or_default().into(),
@@ -925,6 +1038,9 @@ impl NewInstanceView {
                     .top(px(60.)),
                 ))
             });
+        if !identity {
+            return div().flex().gap(px(12.)).child(group_field).child(sandbox_field).into_any_element();
+        }
         div()
             .flex()
             .gap(px(18.))
@@ -1308,6 +1424,168 @@ impl NewInstanceView {
             .into_any_element()
     }
 
+    fn render_launcher(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let choose = activatable(
+            button(
+                "newinst-launcher-choose",
+                ButtonKind::Secondary,
+                Some(IconName::FolderOpen),
+                t(cx, "newinst-launcher-choose"),
+                true,
+                cx,
+            ),
+            cx,
+            |this, _, cx| this.choose_launcher_folder(cx),
+        );
+        let (path, count): (Option<String>, usize) = match &self.launcher {
+            Load::Ready(i) => (Some(i.instances_dir.display().to_string()), i.instances.len()),
+            _ => (None, 0),
+        };
+        let picker = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .border_1()
+            .border_dashed()
+            .border_color(c.border_strong)
+            .bg(c.bg)
+            .child(icon(IconName::FolderInput, 18., c.accent))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child(t(cx, "newinst-launcher-title")),
+                    )
+                    .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(match &path {
+                        Some(p) => SharedString::from(p.clone()),
+                        None => t(cx, "newinst-launcher-hint"),
+                    })),
+            )
+            .child(choose);
+        let body: AnyElement = match &self.launcher {
+            Load::Idle => div()
+                .text_size(px(12.))
+                .text_color(c.muted)
+                .child(t(cx, "newinst-launcher-none-found"))
+                .into_any_element(),
+            Load::Loading => div().text_color(c.muted).child(t(cx, "newinst-launcher-reading")).into_any_element(),
+            Load::Failed(m) => banner(Tone::Danger, m.clone(), None, &c).into_any_element(),
+            Load::Ready(install) => {
+                let all = self.launcher_picked.len() == count;
+                let rows: Vec<AnyElement> = install
+                    .instances
+                    .iter()
+                    .enumerate()
+                    .map(|(i, inst)| {
+                        let on = self.launcher_picked.contains(&i);
+                        let mut detail = inst
+                            .game_version
+                            .clone()
+                            .unwrap_or_else(|| t(cx, "newinst-launcher-unknown-version").to_string());
+                        if inst.loader != LoaderKind::Vanilla {
+                            detail.push_str(&format!(" · {}", inst.loader.display_name()));
+                            if let Some(v) = &inst.loader_version {
+                                detail.push_str(&format!(" {v}"));
+                            }
+                        }
+                        let row = div()
+                            .id(("newinst-launcher-row", i))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .border_b_1()
+                            .border_color(c.border)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(c.surface2))
+                            .child(checkbox(on, &c))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(inst.name.clone()))
+                                    .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(detail)),
+                            )
+                            .when_some(inst.group.clone(), |d, g| {
+                                d.child(crate::ui::kit::pill(SharedString::from(g), c.muted, c.surface2))
+                            });
+                        activatable(row, cx, move |this, _, cx| {
+                            if !this.launcher_picked.remove(&i) {
+                                this.launcher_picked.insert(i);
+                            }
+                            cx.notify();
+                        })
+                        .into_any_element()
+                    })
+                    .collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(div().flex_1().text_size(px(12.)).text_color(c.muted).child(ta(
+                                cx,
+                                "newinst-launcher-count",
+                                crate::args![("picked", self.launcher_picked.len() as u64), ("count", count as u64)],
+                            )))
+                            .child(activatable(
+                                div()
+                                    .id("newinst-launcher-all")
+                                    .px(px(4.))
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black())
+                                    .text_size(px(12.))
+                                    .text_color(c.accent)
+                                    .cursor_pointer()
+                                    .child(t(cx, if all { "newinst-launcher-none" } else { "newinst-launcher-all" })),
+                                cx,
+                                move |this, _, cx| {
+                                    this.launcher_picked = if all { BTreeSet::new() } else { (0..count).collect() };
+                                    cx.notify();
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("newinst-launcher-list")
+                            .flex()
+                            .flex_col()
+                            .max_h(px(300.))
+                            .overflow_y_scroll()
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(c.border)
+                            .bg(c.bg)
+                            .children(rows),
+                    )
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(self.render_fields(false, cx))
+            .child(picker)
+            .child(body)
+            .into_any_element()
+    }
+
     fn render_plan(&self, p: &ImportPreview, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let stat = |label: SharedString, value: String| {
@@ -1478,7 +1756,13 @@ impl NewInstanceView {
         let can = self.can_create();
         let note: SharedString = match self.source {
             Source::Import => t(cx, "newinst-footer-import"),
+            Source::Launcher => t(cx, "newinst-footer-launcher"),
             _ => t(cx, "newinst-footer-shared"),
+        };
+        let create_label = if self.source == Source::Launcher {
+            ta(cx, "newinst-launcher-import", crate::args![("count", self.launcher_picked.len() as u64)])
+        } else {
+            t(cx, "newinst-create")
         };
         div()
             .flex()
@@ -1498,16 +1782,9 @@ impl NewInstanceView {
                 |this, w, cx| (this.hooks.close)(w, cx),
             ))
             .child({
-                let b = button(
-                    "newinst-create",
-                    ButtonKind::Primary,
-                    Some(IconName::Check),
-                    t(cx, "newinst-create"),
-                    false,
-                    cx,
-                )
-                .border_1()
-                .border_color(gpui_kit::transparent_black());
+                let b = button("newinst-create", ButtonKind::Primary, Some(IconName::Check), create_label, false, cx)
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black());
                 if can {
                     activatable(b, cx, |this, w, cx| this.create(w, cx)).into_any_element()
                 } else {
@@ -1516,6 +1793,43 @@ impl NewInstanceView {
             })
             .into_any_element()
     }
+}
+
+/// Where MultiMC-family launchers keep their data by default (Prism, PolyMC). MultiMC itself is
+/// portable: its folder is wherever the user unpacked it, so it has to be picked.
+fn default_launcher_dirs() -> Vec<PathBuf> {
+    let names = ["PrismLauncher", "PolyMC"];
+    let base: Option<PathBuf> = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    let mut out: Vec<PathBuf> = base.map(|b| names.iter().map(|n| b.join(n)).collect()).unwrap_or_default();
+    // Flatpak Prism on Linux.
+    if cfg!(target_os = "linux")
+        && let Some(h) = std::env::var_os("HOME")
+    {
+        out.push(PathBuf::from(h).join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"));
+    }
+    out
+}
+
+/// Small checkbox for list rows.
+fn checkbox(on: bool, c: &crate::theme::Palette) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if on { c.accent } else { c.border_strong })
+        .when(on, |d| d.bg(c.accent).child(icon(IconName::Check, 11., c.accent_fg)))
 }
 
 /// Java major for a game version when its version JSON is unavailable (offline / mock).
@@ -1635,6 +1949,7 @@ impl Render for NewInstanceView {
         let sources = self.render_sources(cx);
         let body: AnyElement = match self.source {
             Source::Import => self.render_import(cx),
+            Source::Launcher => self.render_launcher(cx),
             _ => div()
                 .flex()
                 .flex_col()

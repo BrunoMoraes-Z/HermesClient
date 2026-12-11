@@ -6,6 +6,22 @@ newinst-title = New instance
 newinst-sources = Source
 newinst-source-custom = Custom
 newinst-source-import = Import file
+newinst-source-launcher = MultiMC / Prism
+newinst-launcher-title = Instances of MultiMC / Prism Launcher
+newinst-launcher-hint = Pick the launcher's folder (with prismlauncher.cfg or multimc.cfg), its instances folder or one instance.
+newinst-launcher-choose = Choose folder
+newinst-launcher-dialog-title = Choose the MultiMC / Prism Launcher folder
+newinst-launcher-reading = Reading instances…
+newinst-launcher-none-found = Prism Launcher was not found in its usual place. Choose the folder of your MultiMC or Prism installation.
+newinst-launcher-unknown-version = Unknown version
+newinst-launcher-count = { $picked } of { $count } selected
+newinst-launcher-all = Select all
+newinst-launcher-none = Select none
+newinst-launcher-import = { $count ->
+    [one] Import 1 instance
+   *[other] Import { $count } instances
+}
+newinst-footer-launcher = Each instance is copied (game folder, mods, worlds, jar mods); the original launcher's files are not changed.
 newinst-source-modrinth = Modrinth
 newinst-source-curseforge = CurseForge
 newinst-source-technic = Technic

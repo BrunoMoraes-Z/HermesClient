@@ -39,6 +39,12 @@ pub enum LegacyError {
     /// A MultiMC/Prism instance export could not be interpreted.
     #[error("invalid MultiMC/Prism instance export: {detail}")]
     MmcInvalid { detail: String },
+    /// A MultiMC/Prism instance folder could not be interpreted.
+    #[error("invalid MultiMC/Prism instance folder: {detail}")]
+    MmcFolderInvalid { detail: String },
+    /// No MultiMC/Prism instance was found in the folder the user picked.
+    #[error("no MultiMC/Prism instances in {}", path.display())]
+    MmcNoInstances { path: PathBuf },
     #[error(transparent)]
     Net(#[from] NetError),
     #[error("I/O error at {}: {source}", path.display())]
@@ -95,6 +101,10 @@ impl Localize for LegacyError {
                 Message::new("launch-legacy-modloadermp-unavailable").arg("game", game.as_str())
             }
             Self::MmcInvalid { .. } => Message::new("launch-legacy-mmc-invalid"),
+            Self::MmcFolderInvalid { .. } => Message::new("launch-legacy-mmc-folder-invalid"),
+            Self::MmcNoInstances { path } => {
+                Message::new("launch-legacy-mmc-no-instances").arg("path", path.display().to_string())
+            }
             Self::Net(e) => e.message(),
             Self::Io { path, .. } => Message::new("launch-legacy-io").arg("path", path.display().to_string()),
             Self::Cancelled => Message::new("launch-legacy-cancelled"),
@@ -115,6 +125,8 @@ pub const EMITTED_IDS: &[&str] = &[
     "launch-legacy-technic-invalid",
     "launch-legacy-modloadermp-unavailable",
     "launch-legacy-mmc-invalid",
+    "launch-legacy-mmc-folder-invalid",
+    "launch-legacy-mmc-no-instances",
     "launch-legacy-io",
     "launch-legacy-cancelled",
 ];

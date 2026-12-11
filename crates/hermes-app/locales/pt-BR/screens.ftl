@@ -6,6 +6,22 @@ newinst-title = Nova instância
 newinst-sources = Origem
 newinst-source-custom = Personalizada
 newinst-source-import = Importar arquivo
+newinst-source-launcher = MultiMC / Prism
+newinst-launcher-title = Instâncias do MultiMC / Prism Launcher
+newinst-launcher-hint = Escolha a pasta do launcher (com prismlauncher.cfg ou multimc.cfg), a pasta de instâncias dele ou uma instância.
+newinst-launcher-choose = Escolher pasta
+newinst-launcher-dialog-title = Escolha a pasta do MultiMC / Prism Launcher
+newinst-launcher-reading = Lendo instâncias…
+newinst-launcher-none-found = O Prism Launcher não foi encontrado no lugar de costume. Escolha a pasta da sua instalação do MultiMC ou do Prism.
+newinst-launcher-unknown-version = Versão desconhecida
+newinst-launcher-count = { $picked } de { $count } selecionadas
+newinst-launcher-all = Selecionar todas
+newinst-launcher-none = Limpar seleção
+newinst-launcher-import = { $count ->
+    [one] Importar 1 instância
+   *[other] Importar { $count } instâncias
+}
+newinst-footer-launcher = Cada instância é copiada (pasta do jogo, mods, mundos, jar mods); os arquivos do launcher original não são alterados.
 newinst-source-modrinth = Modrinth
 newinst-source-curseforge = CurseForge
 newinst-source-technic = Technic
