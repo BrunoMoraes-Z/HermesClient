@@ -30,6 +30,8 @@ pub struct GlobalConfig {
     pub features: FeaturesConfig,
     /// Window and process behaviour (close button, system tray).
     pub behavior: BehaviorConfig,
+    /// Diagnostics (`[advanced]`): the log level chosen in Settings → Advanced.
+    pub advanced: AdvancedConfig,
     /// Launcher keyboard shortcuts changed by the user (`[shortcuts]`): action id → chords in GPUI
     /// keystroke format (`"ctrl-k"`, `"alt-left"`). Actions not listed keep their defaults; an empty
     /// list unbinds the action. Ids and chords are validated by the app (unknown ones are ignored).
@@ -203,6 +205,43 @@ pub struct BehaviorConfig {
     pub close_to_tray: bool,
 }
 
+/// Verbosity of the launcher's log (`tracing` level).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    /// Every level, least to most verbose.
+    pub const ALL: [LogLevel; 5] = [Self::Error, Self::Warn, Self::Info, Self::Debug, Self::Trace];
+
+    /// The directive `tracing_subscriber::EnvFilter` understands (`"info"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+}
+
+/// Diagnostics preferences (`[advanced]`). A missing table loads as the defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdvancedConfig {
+    /// Log level picked by the user. `None` = the default: the `RUST_LOG` environment variable
+    /// when set, else `info`. An unknown value (a newer launcher) loads as `None`.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub log_level: Option<LogLevel>,
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
@@ -216,6 +255,7 @@ impl Default for GlobalConfig {
             library: LibraryConfig::default(),
             features: FeaturesConfig::default(),
             behavior: BehaviorConfig::default(),
+            advanced: AdvancedConfig::default(),
             shortcuts: BTreeMap::new(),
         }
     }
@@ -364,6 +404,7 @@ descending = true
         cfg.updates = UpdatesConfig { auto_check: false, channel: UpdateChannel::Prerelease };
         cfg.features.server_hub = true;
         cfg.behavior.close_to_tray = true;
+        cfg.advanced.log_level = Some(LogLevel::Debug);
         cfg.save(&dirs).unwrap();
 
         let text = std::fs::read_to_string(GlobalConfig::path(&dirs)).unwrap();
@@ -393,6 +434,17 @@ descending = true
         assert_eq!(c.language, None);
         assert!(!c.features.server_hub, "opt-in features default to off");
         assert!(!c.behavior.close_to_tray, "closing the window does not hide to the tray by default");
+        assert_eq!(c.advanced.log_level, None, "the log level defaults to RUST_LOG");
+    }
+
+    #[test]
+    fn unknown_log_level_falls_back_to_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        std::fs::write(&p, "[advanced]\nlog_level = \"verbose\"\n").unwrap();
+        assert_eq!(GlobalConfig::load_from(&p).unwrap().value.advanced.log_level, None);
+        std::fs::write(&p, "[advanced]\nlog_level = \"trace\"\n").unwrap();
+        assert_eq!(GlobalConfig::load_from(&p).unwrap().value.advanced.log_level, Some(LogLevel::Trace));
     }
 
     #[test]

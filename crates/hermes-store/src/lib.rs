@@ -20,7 +20,8 @@ pub mod secrets;
 
 pub use cas::{Cas, CasError, MaterializeMethod};
 pub use config::{
-    BehaviorConfig, FeaturesConfig, GlobalConfig, LibraryConfig, LibraryGroupBy, LibrarySort, UpdatesConfig,
+    AdvancedConfig, BehaviorConfig, FeaturesConfig, GlobalConfig, LibraryConfig, LibraryGroupBy, LibrarySort, LogLevel,
+    UpdatesConfig,
 };
 pub use location::{Bootstrap, Location, Resolved};
 pub use migrate::{Migrated, MigrationError, MigrationFn};

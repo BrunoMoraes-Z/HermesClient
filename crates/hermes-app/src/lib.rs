@@ -7,6 +7,7 @@ pub mod app;
 pub mod assets;
 pub mod i18n;
 pub mod lifecycle;
+pub mod logging;
 pub mod mock;
 pub mod model;
 pub mod rt;
@@ -28,12 +29,7 @@ use crate::settings::AppSettings;
 /// window closed and no game runs, or "Quit" in the tray; see [`lifecycle`]).
 pub fn run() -> anyhow::Result<()> {
     load_dotenv();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    logging::init();
 
     let tokio = rt::Tokio::build().context("failed to start the tokio runtime")?;
     let mock = services::mock_requested();
@@ -85,6 +81,10 @@ pub fn run() -> anyhow::Result<()> {
         // Mock mode only: `HERMES_MOCK_TRAY=1` turns "Minimize to system tray on close" on (screenshots).
         if mock && std::env::var("HERMES_MOCK_TRAY").is_ok_and(|v| v == "1") {
             settings.config.behavior.close_to_tray = true;
+        }
+        // The level saved in Settings → Advanced replaces the RUST_LOG default.
+        if settings.config.advanced.log_level.is_some() {
+            logging::set_level(settings.config.advanced.log_level);
         }
         let locale = settings.language().resolve();
         cx.set_global(settings);
