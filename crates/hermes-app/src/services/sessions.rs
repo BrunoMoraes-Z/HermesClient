@@ -327,11 +327,12 @@ impl RunningSessions {
             self.finished.insert(instance_id.to_owned(), s);
         }
         // Keybinds edited while the game ran are applied now (`options.txt` is free again).
-        let dir = AppModels::get(cx).instances.read(cx).get(instance_id).and_then(|i| i.dir.clone());
-        if let Some(dir) = dir {
+        let inst =
+            AppModels::get(cx).instances.read(cx).get(instance_id).map(|i| (i.dir.clone(), i.mc_version.clone()));
+        if let Some((Some(dir), version)) = inst {
             let game = dir.join(hermes_instance::repo::GAME_DIR);
             crate::rt::spawn_blocking(cx, move || {
-                if let Err(e) = hermes_instance::PendingOptions::apply_if_ready(&dir, &game) {
+                if let Err(e) = hermes_instance::PendingOptions::apply_if_ready(&dir, &game, &version) {
                     tracing::warn!("could not apply pending options: {e}");
                 }
             })

@@ -394,8 +394,8 @@ controls-conflict = Conflito: “{ $key }” é usada por { $actions }.{ $count 
    *[other] {" "}({ $count } conflitos)
 }
 controls-pending = { $count ->
-    [one] { $count } alteração pendente: aplicada quando o jogo fechar (ou quando ele criar o options.txt).
-   *[other] { $count } alterações pendentes: aplicadas quando o jogo fechar (ou quando ele criar o options.txt).
+    [one] { $count } alteração pendente: aplicada quando o jogo fechar.
+   *[other] { $count } alterações pendentes: aplicadas quando o jogo fechar.
 }
 
 ## Logs tab

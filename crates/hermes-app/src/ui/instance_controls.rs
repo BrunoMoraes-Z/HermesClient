@@ -45,8 +45,11 @@ pub struct ControlsState {
     pub capturing: Option<String>,
     pub search: Entity<InputState>,
     pub capture_focus: FocusHandle,
-    /// Actions changed in this session that were deferred (game running / no options.txt).
+    /// Actions changed in this session that were deferred (game running).
     pub deferred: HashSet<String>,
+    /// Whether the game was running at the last render: when it closes, pending changes are
+    /// written and the keybinds re-read (the game may have changed them too).
+    was_running: bool,
     task: Option<Task<()>>,
     _sub: Subscription,
 }
@@ -68,13 +71,17 @@ impl ControlsState {
             search,
             capture_focus: cx.focus_handle(),
             deferred: HashSet::new(),
+            was_running: false,
             task: None,
             _sub: sub,
         }
     }
 
     fn ensure(&mut self, inst: &InstanceVm, cx: &mut Context<Self>) {
-        if self.instance_id == inst.id {
+        let running = AppModels::get(cx).sessions.read(cx).is_running(&inst.id);
+        let closed = self.was_running && !running;
+        self.was_running = running;
+        if self.instance_id == inst.id && !closed {
             return;
         }
         self.instance_id = inst.id.clone();
@@ -110,7 +117,8 @@ impl ControlsState {
             return;
         };
         let id = self.instance_id.clone();
-        let task = crate::rt::spawn_blocking(cx, move || svc::load(&dir, &game, &version));
+        let running = AppModels::get(cx).sessions.read(cx).is_running(&inst.id);
+        let task = crate::rt::spawn_blocking(cx, move || svc::load(&dir, &game, &version, running));
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -144,15 +152,21 @@ impl ControlsState {
         cx.notify();
         let (Some(dir), Some(game)) = (inst.dir.clone(), inst.game_dir()) else { return };
         let running = AppModels::get(cx).sessions.read(cx).is_running(&inst.id);
+        let version = inst.mc_version.clone();
         let task = crate::rt::spawn_blocking(cx, {
             let changes = changes.clone();
-            move || svc::save(&dir, &game, &changes, running)
+            move || svc::save(&dir, &game, &version, &changes, running)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 match result {
-                    Ok(Ok(true)) => {}
+                    Ok(Ok(true)) => {
+                        // Written (with anything that was still pending).
+                        s.deferred.clear();
+                        s.controls.pending = 0;
+                        s.controls.writable = true;
+                    }
                     Ok(Ok(false)) => {
                         for (a, _) in changes {
                             s.deferred.insert(a);

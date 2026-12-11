@@ -1,5 +1,6 @@
 //! Keybinds of an instance (`options.txt`): rows per category, capture mapping, conflicts and
-//! pending changes (written after the game closes or once `options.txt` exists).
+//! pending changes (made while the game runs; written as soon as it closes). With the game closed,
+//! changes go straight into `options.txt`, which is created when the game has not written one yet.
 
 use std::path::Path;
 
@@ -28,14 +29,19 @@ impl KeyRow {
 pub struct Controls {
     pub rows: Vec<KeyRow>,
     pub codec: Option<KeyCodec>,
-    /// `options.txt` exists and has a `version` field (direct writes are possible).
+    /// Changes go straight into `options.txt` (the game is closed).
     pub writable: bool,
     /// Changes waiting in `.hermes/pending-options.json`.
     pub pending: usize,
 }
 
-/// Reads `options.txt` (+ pending changes) and merges them over the vanilla catalog.
-pub fn load(instance_dir: &Path, game_dir: &Path, version: &str) -> Result<Controls, InstanceError> {
+/// Reads `options.txt` (+ pending changes) and merges them over the vanilla catalog. With the
+/// game closed, changes still pending are written into `options.txt` first.
+pub fn load(instance_dir: &Path, game_dir: &Path, version: &str, running: bool) -> Result<Controls, InstanceError> {
+    let running = running || hermes_instance::lock::is_running(instance_dir);
+    if !running && let Err(e) = PendingOptions::apply_if_ready(instance_dir, game_dir, version) {
+        tracing::warn!("could not apply the pending keybinds: {e}");
+    }
     let opts = OptionsFile::load(game_dir)?;
     let codec = opts.as_ref().and_then(OptionsFile::detect_codec).unwrap_or_else(|| KeyCodec::for_version(version));
     let mut rows: Vec<KeyRow> = keys::vanilla_keys_for(version)
@@ -64,32 +70,26 @@ pub fn load(instance_dir: &Path, game_dir: &Path, version: &str) -> Result<Contr
             r.binding = b;
         }
     }
-    Ok(Controls {
-        rows,
-        codec: Some(codec),
-        writable: opts.as_ref().is_some_and(|o| o.data_version().is_some()),
-        pending: pending.bindings.len(),
-    })
+    Ok(Controls { rows, codec: Some(codec), writable: !running, pending: pending.bindings.len() })
 }
 
-/// Saves changed bindings: straight into `options.txt` when possible, else as pending changes
-/// (game running, or no valid `options.txt` yet). Returns `true` when written to `options.txt`.
+/// Saves changed bindings: straight into `options.txt` (created if missing, together with any
+/// change still pending) when the game is closed, else as pending changes. Returns `true` when
+/// written to `options.txt`.
 pub fn save(
     instance_dir: &Path,
     game_dir: &Path,
+    version: &str,
     changes: &[(String, Binding)],
     running: bool,
 ) -> Result<bool, InstanceError> {
-    if !running
-        && let Some(mut opts) = OptionsFile::load(game_dir)?
-        && opts.data_version().is_some()
-    {
-        let codec = opts.detect_codec().unwrap_or(KeyCodec::Named);
-        for (action, b) in changes {
-            opts.set_binding(action, b, codec);
+    if !running {
+        match write_now(instance_dir, game_dir, version, changes) {
+            Ok(()) => return Ok(true),
+            // Started outside this window (or right now): keep the changes for later.
+            Err(InstanceError::Running) => {}
+            Err(e) => return Err(e),
         }
-        opts.save(instance_dir, game_dir)?;
-        return Ok(true);
     }
     let mut pending = PendingOptions::load(instance_dir)?.unwrap_or_default();
     for (action, b) in changes {
@@ -101,6 +101,30 @@ pub fn save(
     }
     pending.save(instance_dir)?;
     Ok(false)
+}
+
+fn write_now(
+    instance_dir: &Path,
+    game_dir: &Path,
+    version: &str,
+    changes: &[(String, Binding)],
+) -> Result<(), InstanceError> {
+    let mut opts = OptionsFile::load(game_dir)?.unwrap_or_default();
+    let codec = opts.detect_codec().unwrap_or_else(|| KeyCodec::for_version(version));
+    opts.prepare_for(version);
+    // Older pending changes first: the new ones win, and none is left to override them later.
+    let pending = PendingOptions::load(instance_dir)?;
+    if let Some(p) = &pending {
+        p.apply_to(&mut opts, codec);
+    }
+    for (action, b) in changes {
+        opts.set_binding(action, b, codec);
+    }
+    opts.save_for(instance_dir, game_dir, version)?;
+    if pending.is_some() {
+        PendingOptions::clear(instance_dir)?;
+    }
+    Ok(())
 }
 
 /// Conflicts worth showing (tolerated vanilla pairs are skipped).
@@ -219,7 +243,7 @@ mod tests {
             "version:3955\nkey_key.forward:key.keyboard.up\nkey_key.cobblemon.menu:key.keyboard.q\n",
         )
         .unwrap();
-        let c = load(d.path(), &game, "1.21.1").unwrap();
+        let c = load(d.path(), &game, "1.21.1", false).unwrap();
         assert!(c.writable);
         let fwd = c.rows.iter().find(|r| r.id == "key.forward").unwrap();
         assert_eq!(fwd.binding.key, KeyRef::keyboard("up"));
@@ -230,21 +254,63 @@ mod tests {
         assert!(conflicts(&c.rows).iter().any(|k| k.actions.contains(&"key.cobblemon.menu".to_string())));
     }
 
+    fn jump(c: &Controls) -> KeyRef {
+        c.rows.iter().find(|r| r.id == "key.jump").unwrap().binding.key.clone()
+    }
+
     #[test]
-    fn save_writes_or_defers() {
+    fn save_creates_options_when_missing() {
         let d = tempfile::tempdir().unwrap();
         let game = d.path().join(".minecraft");
         std::fs::create_dir_all(&game).unwrap();
         let change = vec![("key.jump".to_string(), Binding::key(KeyRef::keyboard("j")))];
-        // No options.txt yet: pending.
-        assert!(!save(d.path(), &game, &change, false).unwrap());
-        let c = load(d.path(), &game, "1.21.1").unwrap();
-        assert_eq!(c.pending, 1);
-        assert_eq!(c.rows.iter().find(|r| r.id == "key.jump").unwrap().binding.key, KeyRef::keyboard("j"));
-        std::fs::write(game.join("options.txt"), "version:3955\n").unwrap();
-        assert!(save(d.path(), &game, &change, false).unwrap());
+        assert!(save(d.path(), &game, "1.21.1", &change, false).unwrap());
         let text = std::fs::read_to_string(game.join("options.txt")).unwrap();
-        assert!(text.contains("key_key.jump:key.keyboard.j"));
+        assert_eq!(text, "version:3953\nkey_key.jump:key.keyboard.j\n");
+        let c = load(d.path(), &game, "1.21.1", false).unwrap();
+        assert_eq!((c.pending, jump(&c)), (0, KeyRef::keyboard("j")));
+    }
+
+    #[test]
+    fn changes_while_running_are_pending_then_written() {
+        let d = tempfile::tempdir().unwrap();
+        let game = d.path().join(".minecraft");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("options.txt"), "version:3955\nkey_key.jump:key.keyboard.space\n").unwrap();
+        let j = vec![("key.jump".to_string(), Binding::key(KeyRef::keyboard("j")))];
+        assert!(!save(d.path(), &game, "1.21.1", &j, true).unwrap());
+        let c = load(d.path(), &game, "1.21.1", true).unwrap();
+        assert_eq!((c.pending, jump(&c), c.writable), (1, KeyRef::keyboard("j"), false));
+        // Game closed: a new change is written and the older pending one does not override it.
+        let k = vec![("key.jump".to_string(), Binding::key(KeyRef::keyboard("k")))];
+        assert!(save(d.path(), &game, "1.21.1", &k, false).unwrap());
+        let c = load(d.path(), &game, "1.21.1", false).unwrap();
+        assert_eq!((c.pending, jump(&c)), (0, KeyRef::keyboard("k")));
+        assert!(std::fs::read_to_string(game.join("options.txt")).unwrap().contains("key_key.jump:key.keyboard.k"));
+    }
+
+    #[test]
+    fn opening_the_tab_after_the_game_closed_applies_pending() {
+        let d = tempfile::tempdir().unwrap();
+        let game = d.path().join(".minecraft");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("options.txt"), "version:3955\n").unwrap();
+        let j = vec![("key.jump".to_string(), Binding::key(KeyRef::keyboard("j")))];
+        assert!(!save(d.path(), &game, "1.21.1", &j, true).unwrap());
+        let c = load(d.path(), &game, "1.21.1", false).unwrap();
+        assert_eq!((c.pending, jump(&c)), (0, KeyRef::keyboard("j")));
+        assert!(std::fs::read_to_string(game.join("options.txt")).unwrap().contains("key_key.jump:key.keyboard.j"));
+    }
+
+    #[test]
+    fn legacy_versions_write_numeric_codes_without_version() {
+        let d = tempfile::tempdir().unwrap();
+        let game = d.path().join(".minecraft");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("options.txt"), "key_key.jump:57\n").unwrap();
+        let j = vec![("key.jump".to_string(), Binding::key(KeyRef::keyboard("j")))];
+        assert!(save(d.path(), &game, "1.7.10", &j, false).unwrap());
+        assert_eq!(std::fs::read_to_string(game.join("options.txt")).unwrap(), "key_key.jump:36\n");
     }
 
     #[test]

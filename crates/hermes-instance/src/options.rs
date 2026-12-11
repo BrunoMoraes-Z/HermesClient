@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{InstanceError, Result, io_err};
-use crate::keys::{Binding, KeyCodec};
+use crate::keys::{Binding, KeyCodec, compare_versions};
 use crate::lock::ensure_not_running;
 
 pub const OPTIONS_FILE: &str = "options.txt";
@@ -169,8 +169,30 @@ impl OptionsFile {
     /// Writes safely: refuses while the game runs or when `version` is missing (the game would
     /// discard the file); backs up to `options.txt.hermes-bak`; atomic write.
     pub fn save(&self, instance_dir: &Path, game_dir: &Path) -> Result<()> {
+        self.write(instance_dir, game_dir, true)
+    }
+
+    /// Gives a file without `version` the one `game_version` needs (see [`needs_data_version`]),
+    /// as the first line: a file Hermes creates before the first launch, or an incomplete one.
+    pub fn prepare_for(&mut self, game_version: &str) {
+        if self.data_version().is_some() {
+            return;
+        }
+        if let Some(dv) = minimum_data_version(game_version) {
+            let value = dv.to_string();
+            self.lines.insert(0, Line::Entry { key: "version".into(), value, raw: None });
+        }
+    }
+
+    /// [`Self::save`] for an instance of `game_version`: `version` is only required by the
+    /// versions that read it (1.13+); older ones keep files without it.
+    pub fn save_for(&self, instance_dir: &Path, game_dir: &Path, game_version: &str) -> Result<()> {
+        self.write(instance_dir, game_dir, needs_data_version(game_version))
+    }
+
+    fn write(&self, instance_dir: &Path, game_dir: &Path, require_version: bool) -> Result<()> {
         ensure_not_running(instance_dir)?;
-        if self.data_version().is_none() {
+        if require_version && self.data_version().is_none() {
             return Err(InstanceError::OptionsWithoutVersion);
         }
         let path = game_dir.join(OPTIONS_FILE);
@@ -183,7 +205,39 @@ impl OptionsFile {
     }
 }
 
-/// Keybinds the user chose before the instance had a valid `options.txt`.
+/// `true` when the game data-fixes `options.txt` by its `version` line and needs it to read the
+/// named (1.13+) keybind values; older versions read the file as is.
+pub fn needs_data_version(game_version: &str) -> bool {
+    KeyCodec::for_version(game_version) == KeyCodec::Named
+}
+
+/// A `version` (DataVersion) for a new `options.txt` of `game_version`: the first release of its
+/// line (never above the real one, so the game at most re-runs fixers that do not touch keybinds).
+/// `None` before 1.13, where the line is not needed.
+pub fn minimum_data_version(game_version: &str) -> Option<i32> {
+    use std::cmp::Ordering;
+    const FIRST_RELEASES: [(&str, i32); 9] = [
+        ("1.21", 3953),
+        ("1.20", 3463),
+        ("1.19", 3105),
+        ("1.18", 2860),
+        ("1.17", 2724),
+        ("1.16", 2566),
+        ("1.15", 2225),
+        ("1.14", 1952),
+        ("1.13", 1519),
+    ];
+    if !needs_data_version(game_version) {
+        return None;
+    }
+    let dv = FIRST_RELEASES
+        .iter()
+        .find(|(v, _)| matches!(compare_versions(game_version, v), Some(Ordering::Greater | Ordering::Equal)))
+        .map_or(1519, |(_, dv)| *dv);
+    Some(dv)
+}
+
+/// Keybinds the user chose while `options.txt` could not be written (the game was running).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PendingOptions {
     /// `action id` → binding in the 1.13+ named form (converted by the codec on apply).
@@ -210,26 +264,41 @@ impl PendingOptions {
         Ok(())
     }
 
-    /// Applies pending options after a game session (call on exit). Returns `true` if applied;
-    /// `false` if `options.txt` still lacks `version` (kept for the next exit).
-    pub fn apply_if_ready(instance_dir: &Path, game_dir: &Path) -> Result<bool> {
-        let Some(pending) = Self::load(instance_dir)? else { return Ok(false) };
-        let Some(mut opts) = OptionsFile::load(game_dir)? else { return Ok(false) };
-        if opts.data_version().is_none() {
-            return Ok(false);
-        }
-        let codec = opts.detect_codec().unwrap_or(KeyCodec::Named);
-        for (action, value) in &pending.bindings {
+    /// Writes these options into `opts` (bindings are stored in the named form and converted to
+    /// the file's codec).
+    pub fn apply_to(&self, opts: &mut OptionsFile, codec: KeyCodec) {
+        for (action, value) in &self.bindings {
             if let Some(b) = Binding::decode(value, KeyCodec::Named) {
                 opts.set_binding(action, &b, codec);
             }
         }
-        if let Some(lang) = &pending.lang {
+        if let Some(lang) = &self.lang {
             opts.set("lang", lang);
         }
-        opts.save(instance_dir, game_dir)?;
+    }
+
+    /// Removes the pending file (missing is fine).
+    pub fn clear(instance_dir: &Path) -> Result<()> {
         let p = Self::path(instance_dir);
-        std::fs::remove_file(&p).map_err(io_err(&p))?;
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io_err(&p)(e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Applies pending options once the game is closed (after a session, or when the Controls tab
+    /// opens), creating `options.txt` if the game has not written one yet. Returns `true` if
+    /// applied; `false` when nothing was pending. Fails with [`InstanceError::Running`] while the
+    /// game runs (the changes stay pending).
+    pub fn apply_if_ready(instance_dir: &Path, game_dir: &Path, game_version: &str) -> Result<bool> {
+        let Some(pending) = Self::load(instance_dir)? else { return Ok(false) };
+        ensure_not_running(instance_dir)?;
+        let mut opts = OptionsFile::load(game_dir)?.unwrap_or_default();
+        let codec = opts.detect_codec().unwrap_or_else(|| KeyCodec::for_version(game_version));
+        opts.prepare_for(game_version);
+        pending.apply_to(&mut opts, codec);
+        opts.save_for(instance_dir, game_dir, game_version)?;
+        Self::clear(instance_dir)?;
         Ok(true)
     }
 }
@@ -283,11 +352,40 @@ mod tests {
         let p =
             PendingOptions { bindings: vec![("key.jump".into(), "key.keyboard.j".into())], lang: Some("pt_br".into()) };
         p.save(d.path()).unwrap();
-        assert!(!PendingOptions::apply_if_ready(d.path(), &g).unwrap());
         std::fs::write(g.join(OPTIONS_FILE), "version:1343\nkey_key.jump:57\n").unwrap();
-        assert!(PendingOptions::apply_if_ready(d.path(), &g).unwrap());
+        assert!(PendingOptions::apply_if_ready(d.path(), &g, "1.12.2").unwrap());
         let text = std::fs::read_to_string(g.join(OPTIONS_FILE)).unwrap();
         assert_eq!(text, "version:1343\nkey_key.jump:36\nlang:pt_br\n");
         assert!(PendingOptions::load(d.path()).unwrap().is_none());
+        // Nothing pending any more.
+        assert!(!PendingOptions::apply_if_ready(d.path(), &g, "1.12.2").unwrap());
+    }
+
+    #[test]
+    fn pending_creates_options_before_the_first_launch() {
+        let d = tempfile::tempdir().unwrap();
+        let g = d.path().join(".minecraft");
+        std::fs::create_dir_all(&g).unwrap();
+        let p = PendingOptions { bindings: vec![("key.jump".into(), "key.keyboard.j".into())], lang: None };
+        p.save(d.path()).unwrap();
+        assert!(PendingOptions::apply_if_ready(d.path(), &g, "1.20.1").unwrap());
+        let text = std::fs::read_to_string(g.join(OPTIONS_FILE)).unwrap();
+        assert_eq!(text, "version:3463\nkey_key.jump:key.keyboard.j\n");
+        // Before 1.13: numeric codes and no `version` line.
+        p.save(d.path()).unwrap();
+        std::fs::remove_file(g.join(OPTIONS_FILE)).unwrap();
+        assert!(PendingOptions::apply_if_ready(d.path(), &g, "1.7.10").unwrap());
+        assert_eq!(std::fs::read_to_string(g.join(OPTIONS_FILE)).unwrap(), "key_key.jump:36\n");
+    }
+
+    #[test]
+    fn data_version_per_release_line() {
+        assert_eq!(minimum_data_version("1.12.2"), None);
+        assert_eq!(minimum_data_version("1.13"), Some(1519));
+        assert_eq!(minimum_data_version("1.16.5"), Some(2566));
+        assert_eq!(minimum_data_version("1.21.4"), Some(3953));
+        assert_eq!(minimum_data_version("26.3"), Some(3953));
+        assert_eq!(minimum_data_version("24w14a"), Some(1519));
+        assert!(!needs_data_version("b1.7.3"));
     }
 }

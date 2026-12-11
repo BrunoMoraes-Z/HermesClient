@@ -391,8 +391,8 @@ controls-conflict = Conflict: “{ $key }” is used by { $actions }.{ $count ->
    *[other] {" "}({ $count } conflicts)
 }
 controls-pending = { $count ->
-    [one] { $count } change pending: it is applied when the game closes (or once it creates options.txt).
-   *[other] { $count } changes pending: they are applied when the game closes (or once it creates options.txt).
+    [one] { $count } change pending: it is applied when the game closes.
+   *[other] { $count } changes pending: they are applied when the game closes.
 }
 
 ## Logs tab
