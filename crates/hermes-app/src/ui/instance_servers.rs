@@ -1,5 +1,5 @@
 //! Instance → Servers tab (prototype frame 05): `servers.dat` list with ping, add/edit/remove,
-//! drag to reorder, auto-join and the sandbox network policy note.
+//! drag to reorder, auto-join, import from another `servers.dat` and the sandbox network policy note.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, img, px,
 };
 use hermes_core::sandbox::NetworkPolicy;
-use hermes_instance::{ServerEntry, ServerList, TexturePolicy};
+use hermes_instance::{MergeReport, ServerEntry, ServerList, TexturePolicy};
 
 use crate::app::{HermesApp, InstanceTab, Route, click};
 use crate::i18n::{I18n, t, ta};
@@ -163,6 +163,47 @@ impl ServersState {
         cx.notify();
     }
 
+    /// Adds the servers of a `servers.dat` picked by the user (the game's own format: from the
+    /// official launcher, another launcher or instance). Servers already in the list (same
+    /// address) are skipped; the rest keep their name, icon and resource pack policy.
+    fn import_file(&mut self, inst: &InstanceVm, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let task = crate::rt::spawn_blocking(cx, move || ServerList::load_file(&path));
+        let inst = inst.clone();
+        self.tasks.push(cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |s, cx| {
+                let toasts = AppModels::get(cx).toasts.clone();
+                match r {
+                    Ok(Ok(other)) => {
+                        if s.list.is_none() {
+                            return;
+                        }
+                        let mut report = MergeReport::default();
+                        if !other.servers.is_empty() {
+                            s.commit(&inst, |l| report = l.merge(&other), cx);
+                        }
+                        if report.added > 0 {
+                            s.refresh_status(cx);
+                        }
+                        let msg = if other.servers.is_empty() {
+                            hermes_core::Message::new("servers-import-empty")
+                        } else {
+                            hermes_core::Message::new("servers-import-done")
+                                .arg("added", report.added as u64)
+                                .arg("duplicates", report.duplicates as u64)
+                        };
+                        toasts.update(cx, |t, cx| t.info(msg, cx));
+                    }
+                    Ok(Err(e)) => {
+                        let err = user_error(&e);
+                        toasts.update(cx, |t, cx| t.error(&err, cx));
+                    }
+                    Err(e) => tracing::warn!("servers import task failed: {e}"),
+                }
+            });
+        }));
+    }
+
     /// Applies a change to the list and saves `servers.dat` (refused while the game runs).
     fn commit(&mut self, inst: &InstanceVm, f: impl FnOnce(&mut ServerList), cx: &mut Context<Self>) {
         let (Some(list), Some(dir), Some(game)) = (self.list.as_mut(), inst.dir.clone(), inst.game_dir()) else {
@@ -203,6 +244,21 @@ impl Render for ServerDragPreview {
             .border_1()
             .border_color(c.accent)
             .child(self.0.clone())
+    }
+}
+
+/// The official launcher's game folder, where its `servers.dat` lives (start folder of the
+/// "Import" dialog).
+fn official_minecraft_dir() -> Option<std::path::PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join(".minecraft"))
+    } else {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+        Some(if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/minecraft")
+        } else {
+            home.join(".minecraft")
+        })
     }
 }
 
@@ -270,6 +326,8 @@ impl HermesApp {
         };
         let st_add = st.clone();
         let st_refresh = st.clone();
+        let st_import = st.clone();
+        let inst_import = inst.clone();
         let auto_for_add = auto_join.clone();
         let iid = inst.id.clone();
         let list = div()
@@ -297,6 +355,44 @@ impl HermesApp {
                         )
                         .on_click(move |_, _, cx| st_refresh.update(cx, |s, cx| s.refresh_status(cx))),
                     )
+                    .child({
+                        let b = button(
+                            "servers-import",
+                            ButtonKind::Secondary,
+                            Some(IconName::FileDown),
+                            t(cx, "servers-import"),
+                            false,
+                            cx,
+                        )
+                        .tooltip({
+                            let tip = t(cx, "servers-import-tip");
+                            move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                        });
+                        if locked {
+                            b.opacity(0.5).cursor_default()
+                        } else {
+                            let (title, filter) = (
+                                t(cx, "servers-import-dialog").to_string(),
+                                t(cx, "servers-import-filter").to_string(),
+                            );
+                            b.on_click(move |_, _, cx| {
+                                let (st, inst, title, filter) =
+                                    (st_import.clone(), inst_import.clone(), title.clone(), filter.clone());
+                                cx.spawn(async move |cx| {
+                                    let mut dlg = rfd::AsyncFileDialog::new()
+                                        .set_title(title)
+                                        .add_filter(filter, &["dat", "dat_old"]);
+                                    if let Some(d) = official_minecraft_dir().filter(|d| d.is_dir()) {
+                                        dlg = dlg.set_directory(d);
+                                    }
+                                    let Some(f) = dlg.pick_file().await else { return };
+                                    let path = f.path().to_path_buf();
+                                    cx.update(|cx| st.update(cx, |s, cx| s.import_file(&inst, path, cx)));
+                                })
+                                .detach();
+                            })
+                        }
+                    })
                     .child(
                         button(
                             "servers-add",

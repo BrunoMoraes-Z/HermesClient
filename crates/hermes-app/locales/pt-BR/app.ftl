@@ -289,6 +289,22 @@ servers-title = Lista de servidores
 servers-synced = Sincronizado com servers.dat do jogo
 servers-refresh = Atualizar status
 servers-add = Adicionar servidor
+servers-import = Importar
+servers-import-tip = Adiciona os servidores de um arquivo servers.dat (a lista que o jogo salva quando você adiciona um servidor no Multijogador)
+servers-import-dialog = Importar servidores de um servers.dat
+servers-import-filter = Lista de servidores do Minecraft
+servers-import-empty = Esse arquivo não tem servidores.
+servers-import-done = { $added ->
+    [0] Nenhum servidor novo: { $duplicates } já estão nesta lista.
+    [one] 1 servidor importado{ $duplicates ->
+        [0] .
+       *[other] ; { $duplicates } já estão nesta lista.
+    }
+   *[other] { $added } servidores importados{ $duplicates ->
+        [0] .
+       *[other] ; { $duplicates } já estão nesta lista.
+    }
+}
 servers-edit = Editar servidor
 servers-empty = Nenhum servidor ainda. Adicione um para entrar direto pelo launcher.
 servers-join = Entrar

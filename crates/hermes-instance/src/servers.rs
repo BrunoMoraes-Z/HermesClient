@@ -92,6 +92,23 @@ impl ServerEntry {
     }
 }
 
+/// Result of [`ServerList::merge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MergeReport {
+    /// Servers appended to the list.
+    pub added: usize,
+    /// Servers skipped because the list already had their address.
+    pub duplicates: usize,
+}
+
+/// Address used to spot the same server twice: lowercase, default port (`:25565`) and a trailing
+/// dot of the host removed (`MC.Example.com.:25565` = `mc.example.com`).
+pub fn server_key(ip: &str) -> String {
+    let ip = ip.trim().to_ascii_lowercase();
+    let ip = ip.strip_suffix(":25565").unwrap_or(&ip);
+    ip.trim_end_matches('.').to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ServerList {
     /// Root tree (kept for the other fields).
@@ -126,6 +143,38 @@ impl ServerList {
         let items = self.servers.iter().map(|s| Tag::Compound(s.tag.clone())).collect();
         root.compound.insert("servers", Tag::List(List { elem_type: 10, items }));
         nbt::write(&root)
+    }
+
+    /// Reads a `servers.dat` picked by the user (from another instance, another launcher or a
+    /// `.minecraft` folder). The file must exist and stay under [`MAX_SERVERS_DAT`].
+    pub fn load_file(path: &Path) -> Result<Self> {
+        let len = std::fs::metadata(path).map_err(io_err(path))?.len();
+        if len > MAX_SERVERS_DAT {
+            return Err(InstanceError::LimitExceeded(format!("servers.dat is {len} bytes")));
+        }
+        let bytes = std::fs::read(path).map_err(io_err(path))?;
+        Self::from_bytes(&bytes)
+    }
+
+    /// Appends the servers of `other` whose address is not in the list yet (see [`server_key`]),
+    /// keeping their order and every field (icon, resource pack policy, unknown fields). Entries
+    /// without an address are ignored.
+    pub fn merge(&mut self, other: &ServerList) -> MergeReport {
+        let mut seen: std::collections::HashSet<String> = self.servers.iter().map(|s| server_key(s.ip())).collect();
+        let mut report = MergeReport::default();
+        for entry in &other.servers {
+            let key = server_key(entry.ip());
+            if key.is_empty() {
+                continue;
+            }
+            if seen.insert(key) {
+                self.servers.push(entry.clone());
+                report.added += 1;
+            } else {
+                report.duplicates += 1;
+            }
+        }
+        report
     }
 
     /// Reads `<gameDir>/servers.dat`; missing = empty list.
@@ -236,6 +285,33 @@ mod tests {
 
         let _lock = crate::lock::InstanceLock::acquire(d.path()).unwrap();
         assert!(matches!(back.save(d.path(), &g), Err(InstanceError::Running)));
+    }
+
+    #[test]
+    fn merge_skips_known_addresses() {
+        let mut mine = ServerList::default();
+        mine.add(ServerEntry::new("Mine", "MC.Example.com:25565"));
+        let theirs = ServerList::from_bytes(&fixture()).unwrap();
+        let mut extra = theirs.clone();
+        extra.add(ServerEntry::new("No address", "  "));
+        extra.add(ServerEntry::new("Again", "[::1]:25566"));
+        let report = mine.merge(&extra);
+        assert_eq!(report, MergeReport { added: 1, duplicates: 2 });
+        let names: Vec<_> = mine.servers.iter().map(|s| s.name()).collect();
+        assert_eq!(names, ["Mine", "Local"]);
+        assert_eq!(server_key("Play.Net.:25565"), "play.net");
+        assert_eq!(server_key("play.net:25566"), "play.net:25566");
+    }
+
+    #[test]
+    fn load_file_reads_a_picked_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("servers.dat_old");
+        std::fs::write(&p, fixture()).unwrap();
+        assert_eq!(ServerList::load_file(&p).unwrap().servers.len(), 2);
+        std::fs::write(&p, b"not nbt").unwrap();
+        assert!(ServerList::load_file(&p).is_err());
+        assert!(ServerList::load_file(&d.path().join("missing.dat")).is_err());
     }
 
     #[test]

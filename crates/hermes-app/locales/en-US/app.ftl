@@ -286,6 +286,22 @@ servers-title = Server list
 servers-synced = Synced with the game's servers.dat
 servers-refresh = Refresh status
 servers-add = Add server
+servers-import = Import
+servers-import-tip = Add the servers of a servers.dat file (the list the game saves when you add a server in Multiplayer)
+servers-import-dialog = Import servers from servers.dat
+servers-import-filter = Minecraft server list
+servers-import-empty = That file has no servers.
+servers-import-done = { $added ->
+    [0] No new servers: { $duplicates } already in this list.
+    [one] 1 server imported{ $duplicates ->
+        [0] .
+       *[other] ; { $duplicates } already in this list.
+    }
+   *[other] { $added } servers imported{ $duplicates ->
+        [0] .
+       *[other] ; { $duplicates } already in this list.
+    }
+}
 servers-edit = Edit server
 servers-empty = No servers yet. Add one to join it from the launcher.
 servers-join = Join
