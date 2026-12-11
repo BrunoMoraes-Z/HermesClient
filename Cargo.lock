@@ -3470,7 +3470,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hermes-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "directories",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-auth"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -3550,7 +3550,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3561,7 +3561,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-instance"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3587,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-java"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "flate2",
  "futures",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-launch"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3647,7 +3647,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-local-servers"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "futures",
  "hermes-core",
@@ -3681,7 +3681,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-meta"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "hermes-core",
  "hermes-net",
@@ -3700,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-net"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fastrand",
  "futures",
@@ -3723,7 +3723,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-platforms"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "hermes-core",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-sandbox"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "hermes-core",
  "serde",
@@ -3758,7 +3758,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-servers"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "futures",
  "hermes-core",
@@ -3783,11 +3783,11 @@ dependencies = [
 
 [[package]]
 name = "hermes-skin-render"
-version = "1.0.1"
+version = "1.0.2"
 
 [[package]]
 name = "hermes-store"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chacha20poly1305",
  "directories",
@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-theme"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "tempfile",
@@ -3817,7 +3817,7 @@ dependencies = [
 
 [[package]]
 name = "hermes-update"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "blake2",
