@@ -36,7 +36,7 @@ use crate::i18n::{I18n, t};
 use crate::services::AppModels;
 use crate::theme::colors;
 
-gpui_kit::actions!(hermes, [OpenPalette, NewInstance, OpenSettings, GoBack, GoForward, FocusFilter, Dismiss]);
+gpui_kit::actions!(hermes, [OpenPalette, NewInstance, OpenSettings, GoBack, GoForward, FocusFilter, Dismiss, Refresh]);
 
 /// Context name of the shell's key bindings.
 pub const SHELL_CONTEXT: &str = "HermesShell";
@@ -540,6 +540,13 @@ impl HermesApp {
         cx.notify();
     }
 
+    /// F5: reload the current screen (Discover runs its search again).
+    fn refresh(&mut self, _: &Refresh, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.history.current == Route::Discover {
+            crate::ui::discover::refresh(self, cx);
+        }
+    }
+
     /// Ctrl+F: focus the filter field of the current list (library, instance content).
     fn focus_filter(&mut self, _: &FocusFilter, window: &mut Window, cx: &mut Context<Self>) {
         let input = match self.history.current {
@@ -649,6 +656,7 @@ impl Render for HermesApp {
             .on_action(cx.listener(Self::go_forward))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::focus_filter))
+            .on_action(cx.listener(Self::refresh))
             .on_action(cx.listener(crate::ui::server_hub::open_hub))
             .relative()
             .size_full()

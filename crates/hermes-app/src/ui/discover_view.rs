@@ -47,6 +47,9 @@ use crate::ui::widgets::{ButtonKind, button, icon, icon_button, progress_bar, se
 
 const PAGE: u32 = 20;
 const DEBOUNCE: Duration = Duration::from_millis(350);
+/// Height of the search row's controls (search field, refresh button, sort dropdown).
+const CONTROL_HEIGHT: f32 = 36.;
+
 const PLATFORMS: [Platform; 4] = [Platform::Modrinth, Platform::CurseForge, Platform::Technic, Platform::Ftb];
 const TYPES: [ProjectType; 5] =
     [ProjectType::Modpack, ProjectType::Mod, ProjectType::ResourcePack, ProjectType::Shader, ProjectType::DataPack];
@@ -446,6 +449,19 @@ impl DiscoverState {
             offset,
             limit: PAGE,
         }
+    }
+
+    /// "Refresh": runs the current search again from the first page, retries a category list that
+    /// failed to load and re-reads what the target instance has installed.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.results, Load::Loading) {
+            return;
+        }
+        if matches!(self.category_list.get(&self.ptype), Some(Load::Failed(_))) {
+            self.category_list.remove(&self.ptype);
+        }
+        self.refresh_installed(cx);
+        self.search(false, cx);
     }
 
     /// Runs the search (`more` = next page appended).
@@ -2504,11 +2520,33 @@ impl Render for DiscoverState {
                         div()
                             .flex()
                             .gap(px(10.))
-                            .child(div().flex_1().child(Input::new(&self.query).prefix(icon(
-                                IconName::Search,
-                                16.,
-                                c.muted,
-                            ))))
+                            .child(div().flex_1().child(
+                                // `Styled::h`: `Input::h` only sizes multi-line inputs.
+                                Styled::h(Input::new(&self.query), px(CONTROL_HEIGHT)).prefix(icon(
+                                    IconName::Search,
+                                    16.,
+                                    c.muted,
+                                )),
+                            ))
+                            .child({
+                                let loading = matches!(self.results, Load::Loading);
+                                let tip: SharedString = crate::services::shortcuts::tooltip(
+                                    &t(cx, "discover-refresh"),
+                                    crate::shortcuts::ShortcutAction::Refresh,
+                                    cx,
+                                )
+                                .into();
+                                let b = icon_button("discover-refresh", IconName::RefreshCw, CONTROL_HEIGHT, true, cx)
+                                    .tab_index(0)
+                                    .tooltip(move |w, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                    });
+                                if loading {
+                                    b.opacity(0.5).cursor_default()
+                                } else {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                                }
+                            })
                             .when(matches!(self.platform, Platform::Modrinth | Platform::CurseForge), |d| {
                                 d.child(sort)
                             }),

@@ -70,6 +70,7 @@ newinst-plan-manual-note = { $count ->
 
 ## Descobrir
 discover-type-modpacks = Modpacks
+discover-refresh = Pesquisar novamente
 discover-type-mods = Mods
 discover-type-resourcepacks = Resource packs
 discover-type-shaders = Shaders
@@ -397,6 +398,7 @@ settings-shortcuts-global-desc = Cada ação pode ter vários atalhos; o primeir
 settings-shortcuts-fixed = Fixos
 settings-shortcuts-fixed-desc = Teclas usadas para navegar e fechar diálogos. Não podem ser alteradas.
 settings-shortcut-filter = Filtrar a lista atual
+settings-shortcut-refresh = Atualizar (Descobrir: pesquisar novamente)
 settings-shortcuts-not-set = Não definido
 settings-shortcuts-press = Pressione as teclas…
 settings-shortcuts-capture-hint = Esc cancela · Backspace remove este atalho

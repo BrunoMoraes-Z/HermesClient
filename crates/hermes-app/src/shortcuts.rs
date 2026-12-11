@@ -284,6 +284,8 @@ pub enum ShortcutAction {
     FocusFilter,
     /// Server Hub (only while `[features] server_hub` is on).
     OpenServerHub,
+    /// Reload the current screen (Discover: run the search again).
+    Refresh,
 }
 
 /// One row of the action registry.
@@ -351,6 +353,13 @@ pub const ACTIONS: &[ActionSpec] = &[
         label_id: "settings-shortcut-server-hub",
         defaults: &["secondary-shift-s"],
         enabled: Some(|c| c.features.server_hub),
+    },
+    ActionSpec {
+        action: ShortcutAction::Refresh,
+        id: "refresh",
+        label_id: "settings-shortcut-refresh",
+        defaults: &["f5"],
+        enabled: None,
     },
 ];
 

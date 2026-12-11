@@ -50,6 +50,13 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
     state.into_any_element()
 }
 
+/// "Refresh" shortcut on the Discover screen: runs the search again (ignored while one runs).
+pub fn refresh(app: &mut HermesApp, cx: &mut Context<HermesApp>) {
+    if let Some(s) = handle(app, cx).read(cx).state.clone() {
+        s.update(cx, |s, cx| s.refresh(cx));
+    }
+}
+
 fn request(app: &mut HermesApp, p: Pending, cx: &mut Context<HermesApp>) {
     let h = handle(app, cx);
     match h.read(cx).state.clone() {

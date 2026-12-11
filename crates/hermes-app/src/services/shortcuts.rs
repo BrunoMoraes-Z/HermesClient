@@ -58,6 +58,7 @@ pub fn action_of(a: ShortcutAction) -> Box<dyn Action> {
         ShortcutAction::GoForward => Box::new(GoForward),
         ShortcutAction::FocusFilter => Box::new(FocusFilter),
         ShortcutAction::OpenServerHub => Box::new(crate::ui::server_hub::OpenServerHub),
+        ShortcutAction::Refresh => Box::new(crate::app::Refresh),
     }
 }
 
