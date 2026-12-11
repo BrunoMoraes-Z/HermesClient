@@ -27,15 +27,11 @@ pub fn render(_app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Herme
         .flex_col()
         .gap(px(16.))
         .child(page_title(t(cx, "settings-behavior"), Some(t(cx, "settings-behavior-subtitle")), &c))
-        .child(
-            section(t(cx, "settings-behavior-window"), None, &c)
-                .child(setting_row(t(cx, "settings-behavior-tray"), Some(desc), switch, &c))
-                .child(setting_row(
-                    t(cx, "settings-behavior-games"),
-                    Some(t(cx, "settings-behavior-games-desc")),
-                    div(),
-                    &c,
-                )),
-        )
+        .child(section(t(cx, "settings-behavior-window"), None, &c).child(setting_row(
+            t(cx, "settings-behavior-tray"),
+            Some(desc),
+            switch,
+            &c,
+        )))
         .into_any_element()
 }

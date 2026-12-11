@@ -6,8 +6,6 @@ settings-behavior-window = Janela
 settings-behavior-tray = Minimizar para a bandeja do sistema ao fechar
 settings-behavior-tray-desc = O botão de fechar esconde o Hermes Client na área de notificação. Clique no ícone da bandeja para trazer a janela de volta; clique com o botão direito para jogar, trocar de conta ou sair.
 settings-behavior-tray-unsupported = A bandeja do sistema ainda não está disponível nesta plataforma.
-settings-behavior-games = Jogos em execução continuam rodando
-settings-behavior-games-desc = Fechar a janela nunca encerra um jogo. O Hermes Client fica em segundo plano até o último jogo terminar; abri-lo de novo traz a janela de volta.
 
 tray-open = Abrir o Hermes Client
 tray-play = Jogar

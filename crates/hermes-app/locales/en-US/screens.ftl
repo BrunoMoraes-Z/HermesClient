@@ -373,30 +373,6 @@ settings-downloads-clear = Clear cache
 settings-downloads-clearing = Clearing…
 settings-mock-note = Mock mode: nothing is written to disk.
 
-## Settings — Accounts and services
-settings-services-subtitle = Which services are available in this build. Keys and tokens are never shown.
-settings-services-accounts = Accounts
-settings-services-microsoft = Microsoft login
-settings-services-microsoft-on = Configured (client ID present).
-settings-services-microsoft-off = Not configured in this build (HERMES_MSA_CLIENT_ID).
-settings-services-saved = Saved accounts
-settings-services-saved-desc = { $count ->
-    [one] 1 account on this computer
-   *[other] { $count } accounts on this computer
-}
-settings-services-manage = Manage accounts
-settings-services-platforms = Content platforms
-settings-services-platforms-desc = Used by Discover, modpack import and update checks.
-settings-services-modrinth = Public API, no key needed.
-settings-services-curseforge-on = API key configured.
-settings-services-curseforge-off = Needs an API key (HERMES_CURSEFORGE_API_KEY).
-settings-services-technic = Public API, modpacks only.
-settings-services-ftb = Read-only and experimental.
-settings-services-available = Available
-settings-services-unavailable = Unavailable
-settings-services-key-set = Key set
-settings-services-key-missing = No key
-settings-services-experimental = Experimental
 
 ## Settings — Shortcuts
 settings-shortcuts-subtitle = Keyboard shortcuts available everywhere in Hermes. Click a shortcut to change it.

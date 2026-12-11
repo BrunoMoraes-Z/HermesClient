@@ -2,7 +2,6 @@
 //! Appearance, then calls `<page>::render`).
 
 pub mod about;
-pub mod accounts;
 pub mod advanced;
 pub mod behavior;
 pub mod downloads;

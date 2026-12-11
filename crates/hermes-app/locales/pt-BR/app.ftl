@@ -168,7 +168,6 @@ settings-appearance = Aparência
 settings-java = Java e memória
 settings-sandbox = Sandbox padrão
 settings-downloads = Downloads e armazenamento
-settings-accounts = Contas e serviços
 settings-shortcuts = Atalhos
 settings-advanced = Avançado
 settings-about = Sobre e atualizações

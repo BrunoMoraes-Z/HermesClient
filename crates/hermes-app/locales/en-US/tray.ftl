@@ -6,8 +6,6 @@ settings-behavior-window = Window
 settings-behavior-tray = Minimize to system tray on close
 settings-behavior-tray-desc = The close button hides Hermes Client to the notification area. Click the tray icon to bring the window back; right-click it to play, switch accounts or quit.
 settings-behavior-tray-unsupported = The system tray is not available on this platform yet.
-settings-behavior-games = Running games keep running
-settings-behavior-games-desc = Closing the window never stops a game. Hermes Client stays in the background until the last game exits; opening it again brings the window back.
 
 tray-open = Open Hermes Client
 tray-play = Play

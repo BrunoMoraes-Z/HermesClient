@@ -88,7 +88,6 @@ pub enum SettingsPage {
     Java,
     Sandbox,
     Downloads,
-    Accounts,
     Shortcuts,
     /// Opt-in features (Server Hub).
     Experimental,
@@ -100,13 +99,12 @@ pub enum SettingsPage {
 pub type SettingsSection = SettingsPage;
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 10] = [
+    pub const ALL: [SettingsPage; 9] = [
         SettingsPage::Appearance,
         SettingsPage::Behavior,
         SettingsPage::Java,
         SettingsPage::Sandbox,
         SettingsPage::Downloads,
-        SettingsPage::Accounts,
         SettingsPage::Shortcuts,
         SettingsPage::Experimental,
         SettingsPage::Advanced,

@@ -373,30 +373,6 @@ settings-downloads-clear = Limpar cache
 settings-downloads-clearing = Limpando…
 settings-mock-note = Modo de demonstração: nada é gravado em disco.
 
-## Configurações — Contas e serviços
-settings-services-subtitle = Quais serviços estão disponíveis nesta versão. Chaves e tokens nunca são exibidos.
-settings-services-accounts = Contas
-settings-services-microsoft = Login Microsoft
-settings-services-microsoft-on = Configurado (client ID presente).
-settings-services-microsoft-off = Não configurado nesta versão (HERMES_MSA_CLIENT_ID).
-settings-services-saved = Contas salvas
-settings-services-saved-desc = { $count ->
-    [one] 1 conta neste computador
-   *[other] { $count } contas neste computador
-}
-settings-services-manage = Gerenciar contas
-settings-services-platforms = Plataformas de conteúdo
-settings-services-platforms-desc = Usadas pelo Descobrir, pela importação de modpacks e pela verificação de atualizações.
-settings-services-modrinth = API pública, não precisa de chave.
-settings-services-curseforge-on = Chave de API configurada.
-settings-services-curseforge-off = Precisa de uma chave de API (HERMES_CURSEFORGE_API_KEY).
-settings-services-technic = API pública, somente modpacks.
-settings-services-ftb = Somente leitura e experimental.
-settings-services-available = Disponível
-settings-services-unavailable = Indisponível
-settings-services-key-set = Chave definida
-settings-services-key-missing = Sem chave
-settings-services-experimental = Experimental
 
 ## Configurações — Atalhos
 settings-shortcuts-subtitle = Atalhos de teclado disponíveis em todo o Hermes. Clique em um atalho para alterá-lo.

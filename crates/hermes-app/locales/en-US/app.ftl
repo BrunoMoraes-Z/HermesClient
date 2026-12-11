@@ -165,7 +165,6 @@ settings-appearance = Appearance
 settings-java = Java and memory
 settings-sandbox = Default sandbox
 settings-downloads = Downloads and storage
-settings-accounts = Accounts and services
 settings-shortcuts = Shortcuts
 settings-advanced = Advanced
 settings-about = About & updates
