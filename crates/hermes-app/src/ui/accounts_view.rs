@@ -22,8 +22,8 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hermes_auth::{
-    AccountInfo, AccountManager, AccountStatus, AuthError, Cape, LoginStep, MinecraftProfile, Skin, SkinVariant,
-    TextureKind, TextureState,
+    AccountInfo, AccountManager, AccountStatus, AuthError, Cape, LoginStep, MinecraftProfile, Skin, SkinUrlError,
+    SkinVariant, TextureKind, TextureState,
 };
 use hermes_core::jobs::{ErrorAction, UserFacingError};
 use hermes_core::{AccountKind, Locale, Localize as _};
@@ -71,6 +71,23 @@ enum Modal {
     Offline,
     ConfirmRemove,
     ConfirmRemoveSkins,
+    /// "Import skin from URL".
+    ImportUrl,
+}
+
+/// Why the last "import from URL" failed, as shown in the modal.
+struct ImportFailure {
+    /// The site refused (login wall, captcha, bot protection): offers "Open in browser".
+    blocked: bool,
+    /// A web page came back instead of an image (a warning, not an error).
+    web_page: bool,
+    message: SharedString,
+}
+
+/// A running "import from URL" download.
+struct ImportJob {
+    cancel: CancellationToken,
+    started: std::time::Instant,
 }
 
 /// An account row being dragged to a new position.
@@ -122,6 +139,14 @@ pub struct AccountsState {
     applying: bool,
     apply_error: Option<SharedString>,
     placeholder: Option<Locale>,
+    import_url: Entity<InputState>,
+    import_name: Entity<InputState>,
+    import_job: Option<ImportJob>,
+    import_error: Option<ImportFailure>,
+    /// Library file to pick once the library reloads (a skin just imported).
+    pending_pick: Option<PathBuf>,
+    /// Clear the import inputs the next time the modal opens.
+    import_reset: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -156,7 +181,28 @@ fn skins_dir(cx: &App) -> PathBuf {
 impl AccountsState {
     pub fn new(app: WeakEntity<HermesApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let offline_name = cx.new(|cx| InputState::new(window, cx));
+        let import_url = cx.new(|cx| InputState::new(window, cx));
+        let import_name = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![
+            cx.subscribe_in(&import_url, window, |this, _, ev: &InputEvent, w, cx| match ev {
+                InputEvent::Change => {
+                    this.import_error = None;
+                    let raw = this.import_url.read(cx).value().to_string();
+                    let hint: SharedString = hermes_auth::parse_skin_url(&raw)
+                        .map(|u| hermes_auth::suggested_skin_name(&u))
+                        .unwrap_or_default()
+                        .into();
+                    this.import_name.update(cx, |s, cx| s.set_placeholder(hint, w, cx));
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.start_import(cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&import_name, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.start_import(cx);
+                }
+            }),
             cx.subscribe_in(&offline_name, window, |this, _, ev: &InputEvent, w, cx| match ev {
                 InputEvent::Change => {
                     this.offline_error = None;
@@ -191,6 +237,12 @@ impl AccountsState {
             applying: false,
             apply_error: None,
             placeholder: None,
+            import_url,
+            import_name,
+            import_job: None,
+            import_error: None,
+            pending_pick: None,
+            import_reset: false,
             _subs: subs,
         };
         this.load_library(cx);
@@ -355,6 +407,9 @@ impl AccountsState {
         self.picked_skin = remap_index(&old, &new, self.picked_skin);
         self.skin_anchor = remap_index(&old, &new, self.skin_anchor);
         self.skin_selection = self.skin_selection.iter().filter_map(|&i| remap_index(&old, &new, Some(i))).collect();
+        if let Some(path) = self.pending_pick.take() {
+            self.picked_skin = new.iter().position(|k| *k == path).or(self.picked_skin);
+        }
         self.library = lib;
         cx.notify();
     }
@@ -518,6 +573,108 @@ impl AccountsState {
             });
         })
         .detach();
+    }
+
+    // ------------------------------------------------------------------ import from URL
+
+    fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = Modal::ImportUrl;
+        self.import_error = None;
+        if std::mem::take(&mut self.import_reset) {
+            self.import_url.update(cx, |s, cx| s.set_value("", window, cx));
+            self.import_name.update(cx, |s, cx| {
+                s.set_value("", window, cx);
+                s.set_placeholder("", window, cx);
+            });
+        }
+        self.import_url.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Downloads, validates and stores the skin at the typed URL; the modal closes and the new
+    /// skin is picked when it worked, else the failure is shown in the modal.
+    fn start_import(&mut self, cx: &mut Context<Self>) {
+        if self.import_job.is_some() {
+            return;
+        }
+        let raw = self.import_url.read(cx).value().trim().to_string();
+        if let Err(e) = hermes_auth::parse_skin_url(&raw) {
+            self.import_error = Some(import_failure(&e, cx));
+            cx.notify();
+            return;
+        }
+        if Self::mock(cx) {
+            self.close_modal(cx);
+            return;
+        }
+        let name = self.import_name.read(cx).value().trim().to_string();
+        let http = Services::get(cx).http.clone();
+        let dir = skins_dir(cx);
+        let cancel = CancellationToken::new();
+        let token = cancel.clone();
+        let task = crate::rt::spawn(cx, async move {
+            let skin = hermes_auth::download_skin(&http, &raw, &token).await.map_err(ImportError::Url)?;
+            let stem = if name.is_empty() { skin.suggested_name.clone() } else { name };
+            tokio::task::spawn_blocking(move || store_skin(&dir, &stem, &skin.bytes))
+                .await
+                .map_err(|_| ImportError::Url(SkinUrlError::Cancelled))?
+                .map_err(ImportError::Store)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.import_job = None;
+                match r {
+                    Ok(Ok(path)) => {
+                        this.pending_pick = Some(path);
+                        this.skin_selection.clear();
+                        this.load_library(cx);
+                        this.close_modal(cx);
+                        this.clear_import_inputs(cx);
+                    }
+                    Ok(Err(ImportError::Url(SkinUrlError::Cancelled))) => {}
+                    Ok(Err(ImportError::Url(e))) => this.import_error = Some(import_failure(&e, cx)),
+                    Ok(Err(ImportError::Store(e))) => {
+                        this.import_error = Some(ImportFailure {
+                            blocked: false,
+                            web_page: false,
+                            message: cx.global::<I18n>().message(&e.message()).into(),
+                        })
+                    }
+                    Err(e) => {
+                        this.import_error =
+                            Some(ImportFailure { blocked: false, web_page: false, message: e.to_string().into() })
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        // Keeps the elapsed-seconds counter moving while the download runs.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let Ok(running) = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.import_job.is_some()
+                }) else {
+                    return;
+                };
+                if !running {
+                    return;
+                }
+            }
+        })
+        .detach();
+        self.import_error = None;
+        self.import_job = Some(ImportJob { cancel, started: std::time::Instant::now() });
+        cx.notify();
+    }
+
+    /// After a successful import the next "Import from URL" starts empty (the inputs need a
+    /// window, so they are cleared when the modal opens again).
+    fn clear_import_inputs(&mut self, _cx: &mut Context<Self>) {
+        self.import_reset = true;
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
@@ -730,6 +887,10 @@ impl AccountsState {
         if let Some(f) = self.login.take() {
             f.cancel.cancel();
         }
+        if let Some(job) = self.import_job.take() {
+            job.cancel.cancel();
+        }
+        self.import_error = None;
         self.modal = Modal::None;
         self.offline_error = None;
         self.skins_to_remove.clear();
@@ -769,6 +930,38 @@ fn tokio_free_copy(src: PathBuf, dir: PathBuf) -> Result<(), AuthError> {
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "skin.png".into());
     let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { '_' }).collect();
     hermes_store::write_atomic(&dir.join(name), &bytes).map_err(AuthError::Store)
+}
+
+/// Writes a downloaded skin into the library as `<stem>.png`, never replacing an existing file
+/// (`<stem> (2).png`, ...). Returns the written path.
+fn store_skin(dir: &Path, stem: &str, bytes: &[u8]) -> Result<PathBuf, hermes_store::StoreError> {
+    let stem: String =
+        stem.chars().map(|c| if c.is_alphanumeric() || "-_ ".contains(c) { c } else { '_' }).take(64).collect();
+    let stem = stem.trim();
+    let stem = if stem.is_empty() { "skin" } else { stem };
+    let mut path = dir.join(format!("{stem}.png"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}).png"));
+        n += 1;
+    }
+    hermes_store::write_atomic(&path, bytes)?;
+    Ok(path)
+}
+
+/// Failure of an import: the download, or writing the file into the library.
+enum ImportError {
+    Url(SkinUrlError),
+    Store(hermes_store::StoreError),
+}
+
+/// What the modal shows for a failed import.
+fn import_failure(e: &SkinUrlError, cx: &App) -> ImportFailure {
+    ImportFailure {
+        blocked: matches!(e, SkinUrlError::Blocked { .. }),
+        web_page: matches!(e, SkinUrlError::WebPage { .. }),
+        message: cx.global::<I18n>().message(&e.message()).into(),
+    }
 }
 
 /// Identity of a library skin across reloads: its file, or its name in mock mode.
@@ -1328,6 +1521,15 @@ impl AccountsState {
                             .on_click(cx.listener(|this, _, _, cx| this.upload_to_library(cx))),
                     )
                     .child(
+                        icon_button("accounts-import-url", IconName::Link, 34., true, cx)
+                            .tab_index(0)
+                            .tooltip({
+                                let tip = t(cx, "accounts-import-url");
+                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .on_click(cx.listener(|this, _, w, cx| this.open_import(w, cx))),
+                    )
+                    .child(
                         icon_button("accounts-open-folder", IconName::FolderOpen, 34., true, cx)
                             .tab_index(0)
                             .tooltip({
@@ -1770,6 +1972,220 @@ impl AccountsState {
             .into_any_element()
     }
 
+    fn render_import(&self, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let busy = self.import_job.as_ref().map(|j| j.started.elapsed().as_secs());
+        let raw = self.import_url.read(cx).value().trim().to_string();
+        let host = hermes_auth::parse_skin_url(&raw).ok().and_then(|u| u.host_str().map(str::to_owned));
+        let can_import = busy.is_none() && host.is_some();
+        let failure = self.import_error.as_ref();
+        let field_label = |id: &str, cx: &App| {
+            div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c.muted).child(t(cx, id))
+        };
+        let hint = |id: &str, cx: &App| div().text_size(px(11.)).text_color(c.subtle).child(t(cx, id));
+        let url_input = div()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(if failure.is_some() { c.danger } else { gpui_kit::transparent_black() })
+            .when(busy.is_some(), |d| d.opacity(0.6))
+            .child(Input::new(&self.import_url).disabled(busy.is_some()).prefix(icon(IconName::Link, 15., c.subtle)));
+        let name_input = div().when(busy.is_some(), |d| d.opacity(0.6)).child(
+            Input::new(&self.import_name)
+                .disabled(busy.is_some())
+                .suffix(div().text_size(px(12.)).text_color(c.subtle).child(".png")),
+        );
+        let progress = busy.map(|secs| {
+            let frac = (secs as f32 / hermes_auth::SKIN_URL_TIMEOUT.as_secs_f32()).min(1.);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(c.bg)
+                .border_1()
+                .border_color(c.border)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .child(spinner(14., c.accent))
+                        .child(div().flex_1().truncate().child(ta(
+                            cx,
+                            "accounts-import-url-downloading",
+                            crate::args![("host", host.clone().unwrap_or_default())],
+                        )))
+                        .child(div().text_color(c.subtle).child(format!("{secs} s"))),
+                )
+                .child(
+                    div()
+                        .h(px(4.))
+                        .w_full()
+                        .rounded(px(2.))
+                        .bg(c.surface3)
+                        .child(div().h_full().w(gpui_kit::relative(frac.max(0.04))).rounded(px(2.)).bg(c.accent)),
+                )
+                .child(div().text_size(px(11.)).text_color(c.subtle).child(ta(
+                    cx,
+                    "accounts-import-url-limit",
+                    crate::args![("seconds", hermes_auth::SKIN_URL_TIMEOUT.as_secs())],
+                )))
+        });
+        let error = failure.map(|f| {
+            let (tone, title) = if f.web_page {
+                (Tone::Warning, "accounts-import-url-page-title")
+            } else if f.blocked {
+                (Tone::Danger, "accounts-import-url-blocked-title")
+            } else {
+                (Tone::Danger, "accounts-import-url-failed-title")
+            };
+            let (fg, bg, glyph) = match tone {
+                Tone::Warning => (c.warning, c.warning_soft, IconName::TriangleAlert),
+                _ => (c.danger, c.danger_soft, if f.blocked { IconName::ShieldAlert } else { IconName::CircleX }),
+            };
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(bg)
+                .border_1()
+                .border_color(fg)
+                .child(icon(glyph, 16., fg))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .gap(px(3.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(t(cx, title)))
+                        .child(div().text_size(px(12.)).child(f.message.clone())),
+                )
+        });
+        let blocked = failure.is_some_and(|f| f.blocked);
+        let retry = failure.is_some();
+        let primary = {
+            let (glyph, label) = if busy.is_some() {
+                (IconName::LoaderCircle, t(cx, "accounts-import-url-busy"))
+            } else if retry {
+                (IconName::RotateCcw, t(cx, "accounts-import-url-retry"))
+            } else {
+                (IconName::Download, t(cx, "accounts-import-url-action"))
+            };
+            let b = button("import-url-go", ButtonKind::Primary, Some(glyph), label, false, cx)
+                .border_1()
+                .border_color(gpui_kit::transparent_black());
+            if can_import {
+                activatable(b, cx, |this, _, cx| this.start_import(cx)).into_any_element()
+            } else {
+                b.opacity(0.5).cursor_default().into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(40.))
+                            .rounded(px(20.))
+                            .bg(c.accent_soft)
+                            .child(icon(IconName::Link, 20., c.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t(cx, "accounts-import-url-title")),
+                            )
+                            .child(div().text_color(c.muted).child(t(cx, "accounts-import-url-desc"))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .pl(px(54.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(field_label("accounts-import-url-field", cx))
+                            .child(url_input)
+                            .child(hint("accounts-import-url-hint", cx)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(field_label("accounts-import-url-name", cx))
+                            .child(name_input)
+                            .child(hint("accounts-import-url-name-hint", cx)),
+                    )
+                    .when_some(progress, |d, p| d.child(p))
+                    .when_some(error, |d, e| d.child(e)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .pt(px(4.))
+                    .child(activatable(
+                        button("import-url-cancel", ButtonKind::Ghost, None, t(cx, "action-cancel"), false, cx)
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black()),
+                        cx,
+                        |this, _, cx| this.close_modal(cx),
+                    ))
+                    .when(blocked, |d| {
+                        let url = hermes_auth::parse_skin_url(&raw).ok().map(|u| u.to_string());
+                        d.child(activatable(
+                            button(
+                                "import-url-browser",
+                                ButtonKind::Secondary,
+                                Some(IconName::ExternalLink),
+                                t(cx, "accounts-import-url-open-browser"),
+                                false,
+                                cx,
+                            ),
+                            cx,
+                            move |_, _, cx| {
+                                if let Some(u) = &url {
+                                    cx.open_url(u);
+                                }
+                            },
+                        ))
+                    })
+                    .child(primary),
+            )
+            .into_any_element()
+    }
+
     fn render_offline(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let name = self.offline_name.read(cx).value().to_string();
@@ -2002,6 +2418,8 @@ impl Render for AccountsState {
             self.placeholder = Some(locale);
             let p = t(cx, "accounts-offline-placeholder");
             self.offline_name.update(cx, |s, cx| s.set_placeholder(p, window, cx));
+            self.import_url
+                .update(cx, |s, cx| s.set_placeholder("https://textures.minecraft.net/texture/…", window, cx));
         }
         let accounts = self.render_accounts(cx);
         let viewer = self.render_viewer(cx);
@@ -2019,6 +2437,10 @@ impl Render for AccountsState {
             Modal::ConfirmRemove => {
                 let body = self.render_confirm_remove(cx);
                 Some(modal("accounts-remove-modal", 420., body, cx, |this, _, cx| this.close_modal(cx)))
+            }
+            Modal::ImportUrl => {
+                let body = self.render_import(cx);
+                Some(modal("accounts-import-url-modal", 540., body, cx, |this, _, cx| this.close_modal(cx)))
             }
             Modal::ConfirmRemoveSkins => {
                 let body = self.render_confirm_remove_skins(cx);

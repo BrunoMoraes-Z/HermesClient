@@ -27,6 +27,7 @@ mod oauth;
 mod offline;
 mod progress;
 mod skin;
+mod skin_url;
 mod textures;
 mod token_store;
 
@@ -39,6 +40,10 @@ pub use oauth::{BrowserLogin, DeviceLogin, MsaGrant};
 pub use offline::{is_valid_offline_name, offline_uuid};
 pub use progress::{LoginProgress, LoginStep, NoProgress};
 pub use skin::{MAX_SKIN_BYTES, SkinCheck, validate_skin_png};
+pub use skin_url::{
+    DownloadedSkin, SKIN_URL_TIMEOUT, SkinUrlError, download_skin, parse_skin_url,
+    suggested_name as suggested_skin_name,
+};
 pub use textures::{
     MAX_TEXTURE_BYTES, TEXTURES_ORIGIN, TextureCache, TextureKind, texture_dimensions_ok, texture_hash,
     validate_texture_png,

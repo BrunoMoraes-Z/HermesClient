@@ -17,7 +17,8 @@ thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tokio-util.workspace = true
-reqwest = { workspace = true, features = ["multipart"] }
+futures.workspace = true
+reqwest = { workspace = true, features = ["multipart", "stream"] }
 url.workspace = true
 uuid.workspace = true
 time.workspace = true
