@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FontWeight, InteractiveElement, IntoElement,
@@ -27,6 +26,7 @@ use crate::services::server_hub::local::{LocalServerVm, LocalServers};
 use crate::theme::{colors, hsla};
 use crate::ui::icon_picker_view::icon_art;
 use crate::ui::kit::{Tone, activatable, banner, segmented};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label};
 
 /// Hermes' default server icons: `(name, glyph, gradient index)`; keys are `server/<name>`.
@@ -682,7 +682,7 @@ impl Render for ServerIconPicker {
                     .py(px(14.))
                     .border_t_1()
                     .border_color(c.border)
-                    .child(Switch::new("server-icon-write").checked(write).on_click(cx.listener(
+                    .child(toggle_switch("server-icon-write").checked(write).on_click(cx.listener(
                         |this, on: &bool, _, cx| {
                             this.write_png = *on;
                             cx.notify();

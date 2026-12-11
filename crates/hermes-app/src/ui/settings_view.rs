@@ -3,7 +3,6 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -17,6 +16,7 @@ use crate::i18n::{LanguagePref, t};
 use crate::settings::{self, AppSettings};
 use crate::theme::{Palette, colors, hsla};
 use crate::ui::widgets::icon;
+use crate::ui::widgets::toggle_switch;
 
 /// Localized name of a theme (built-ins are translated, user themes use their own name).
 pub fn theme_display_name(id: &str, cx: &App) -> SharedString {
@@ -275,7 +275,7 @@ impl HermesApp {
             .child(setting_row(
                 t(cx, "appearance-follow-system"),
                 t(cx, "appearance-follow-system-desc"),
-                Switch::new("follow-system")
+                toggle_switch("follow-system")
                     .checked(follow)
                     .on_click({
                         let entity = cx.entity();
@@ -295,7 +295,7 @@ impl HermesApp {
             .child(setting_row(
                 t(cx, "appearance-reduce-motion"),
                 t(cx, "appearance-reduce-motion-desc"),
-                Switch::new("reduce-motion")
+                toggle_switch("reduce-motion")
                     .checked(reduce)
                     .on_click(|on, _, cx| settings::set_reduce_motion(*on, cx))
                     .into_any_element(),

@@ -17,7 +17,6 @@ use std::time::{Duration, SystemTime};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FontWeight, InteractiveElement, IntoElement,
@@ -41,6 +40,7 @@ use crate::ui::kit::pill;
 use crate::ui::kit::{activatable, check_box, format_bytes, radio_card};
 use crate::ui::menu::MenuEntry;
 use crate::ui::server_hub::{btn, btn_disabled, icon_btn};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, icon, icon_button, keycap, tag};
 
 // ---------------------------------------------------------------------------
@@ -2399,7 +2399,7 @@ fn datapacks_panel(st: &Entity<WorldsState>, server: &LocalServerHandle, cx: &mu
                         ),
                 )
                 .child(
-                    Switch::new(("local-dp-toggle", i))
+                    toggle_switch(("local-dp-toggle", i))
                         .checked(eff)
                         .on_click(move |v, _, cx| toggle_pack(&s_t, &st_t, f_t.clone(), cur, *v, cx)),
                 )
@@ -3119,7 +3119,7 @@ fn create_modal(
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(div().text_size(px(12.)).text_color(c.muted).child(desc)),
             )
-            .child(Switch::new(id).checked(on).on_click(move |v, _, cx| {
+            .child(toggle_switch(id).checked(on).on_click(move |v, _, cx| {
                 let v = *v;
                 st2.update(cx, |s, cx| {
                     f(s, v);

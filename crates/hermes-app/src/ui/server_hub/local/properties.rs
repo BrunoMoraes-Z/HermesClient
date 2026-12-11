@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, Image, ImageFormat, InteractiveElement,
@@ -30,6 +29,7 @@ use crate::i18n::{I18n, t, ta};
 use crate::theme::colors;
 use crate::ui::kit::{activatable, pill, segmented, stepper};
 use crate::ui::server_hub::{btn, col_head};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, icon, keycap};
 
 // ---------------------------------------------------------------------------
@@ -1191,7 +1191,7 @@ fn control(
             let st2 = st.clone();
             let modified = form.is_modified(key);
             let mut row = div().flex().items_center().gap(px(10.)).child(
-                Switch::new(SharedString::from(format!("local-prop-{key}"))).checked(on).on_click(move |v, _, cx| {
+                toggle_switch(SharedString::from(format!("local-prop-{key}"))).checked(on).on_click(move |v, _, cx| {
                     let v = if *v { "true" } else { "false" };
                     st2.update(cx, |s, cx| s.set(key, v, cx));
                 }),

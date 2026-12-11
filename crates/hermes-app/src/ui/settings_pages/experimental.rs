@@ -1,7 +1,6 @@
 //! Settings → Experimental features (frame 18): the Server Hub toggle and its options.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px,
@@ -13,6 +12,7 @@ use crate::services::server_hub::{self as hub, HubModel};
 use crate::theme::colors;
 use crate::ui::kit::{activatable, card, page_title};
 use crate::ui::widgets::icon;
+use crate::ui::widgets::toggle_switch;
 
 pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesApp>) -> AnyElement {
     let c = colors(cx);
@@ -27,7 +27,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         (true, false, 0)
     };
     let entity = cx.entity();
-    let toggle = Switch::new("hub-feature-toggle").checked(enabled).on_click(move |on, _, cx| {
+    let toggle = toggle_switch("hub-feature-toggle").checked(enabled).on_click(move |on, _, cx| {
         let on = *on;
         hub::set_enabled(on, cx);
         if !on {
@@ -57,7 +57,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                     .child(div().font_weight(FontWeight::MEDIUM).child(t(cx, title)))
                     .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, desc))),
             )
-            .child(Switch::new(id).checked(checked).on_click(move |on, _, cx| {
+            .child(toggle_switch(id).checked(checked).on_click(move |on, _, cx| {
                 let on = *on;
                 HubModel::get(cx).update(cx, |h, cx| h.update_prefs(cx, |p| f(p, on)));
             }))

@@ -3,7 +3,6 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
@@ -16,6 +15,7 @@ use crate::i18n::{I18n, t, ta};
 use crate::services::updates::{self, UpdateStatus, Updates};
 use crate::theme::{Palette, colors};
 use crate::ui::kit::{Tone, activatable, banner, format_bytes, page_title, section, segmented, setting_row};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, progress_bar, spinner};
 
 /// Release list (fallback "release notes" link and manual download for unmanaged copies).
@@ -323,7 +323,7 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
             },
         )
     };
-    let auto = Switch::new("upd-auto-check")
+    let auto = toggle_switch("upd-auto-check")
         .checked(cfg.auto_check)
         .disabled(!enabled)
         .on_click(|on, _, cx| Updates::set_auto_check(*on, cx));

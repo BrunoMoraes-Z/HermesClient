@@ -7,7 +7,6 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
@@ -24,6 +23,7 @@ use crate::services::{AppModels, user_error};
 use crate::theme::colors;
 use crate::ui::instance::running_lock_banner;
 use crate::ui::instance_settings::SettingsSubPage;
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button};
 
 /// Fixed row height (level list, design system §1.5); every cell is vertically centered.
@@ -673,8 +673,10 @@ impl HermesApp {
                     .gap(px(10.))
                     .pt(px(4.))
                     .child(
-                        Switch::new("server-auto-join").checked(auto_join).disabled(locked || inst.read_only).on_click(
-                            move |on, _, cx| {
+                        toggle_switch("server-auto-join")
+                            .checked(auto_join)
+                            .disabled(locked || inst.read_only)
+                            .on_click(move |on, _, cx| {
                                 let on = *on;
                                 st_auto.update(cx, |s, cx| {
                                     if let Some(e) = s.editor.as_mut() {
@@ -682,8 +684,7 @@ impl HermesApp {
                                     }
                                     cx.notify();
                                 })
-                            },
-                        ),
+                            }),
                     )
                     .child(
                         div()

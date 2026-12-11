@@ -10,7 +10,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, Image, InteractiveElement, IntoElement,
@@ -30,6 +29,7 @@ use crate::services::content_watch::{POLL_INTERVAL, folder_signature};
 use crate::services::toasts::{ToastAction, ToastKind};
 use crate::services::{AppModels, JobRequest, Services, user_error};
 use crate::theme::{colors, hsla};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label, tag};
 
 const COL_CHECK: f32 = 36.;
@@ -676,7 +676,7 @@ impl HermesApp {
                 },
             )))
             .child(div().w(px(COL_TOGGLE)).child(
-                Switch::new(("mod-toggle", index)).checked(m.enabled).disabled(locked).on_click(move |on, _, cx| {
+                toggle_switch(("mod-toggle", index)).checked(m.enabled).disabled(locked).on_click(move |on, _, cx| {
                     let on = *on;
                     entity2.update(cx, |this, cx| this.set_mods_enabled(&[index], on, cx))
                 }),

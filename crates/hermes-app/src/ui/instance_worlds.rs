@@ -11,7 +11,6 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement,
@@ -34,6 +33,7 @@ use crate::ui::instance::running_lock_banner;
 use crate::ui::kit::{Tone, banner, format_bytes, pill};
 use crate::ui::library::last_played_text;
 use crate::ui::menu::MenuEntry;
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button};
 
 const ROW_HEIGHT: f32 = 64.;
@@ -875,7 +875,7 @@ impl HermesApp {
                                     d.child(div().truncate().text_size(px(11.)).text_color(c.subtle).child(desc))
                                 }),
                         )
-                        .child(Switch::new(("datapack-toggle", i)).checked(p.enabled).disabled(locked).on_click(
+                        .child(toggle_switch(("datapack-toggle", i)).checked(p.enabled).disabled(locked).on_click(
                             move |on, _, cx| {
                                 let on = *on;
                                 if Services::get(cx).mock {

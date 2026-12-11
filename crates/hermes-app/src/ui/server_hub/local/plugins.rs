@@ -18,7 +18,6 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -38,6 +37,7 @@ use crate::services::{AppModels, JobRequest, ToastKind, user_error};
 use crate::theme::{Palette, colors};
 use crate::ui::kit::{activatable, check_box, format_bytes, format_count, segmented};
 use crate::ui::server_hub::{btn, btn_disabled, col_head, icon_btn};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, icon, keycap, tag};
 
 // ---------------------------------------------------------------------------
@@ -2098,7 +2098,7 @@ fn jar_row(
     }
     row.child(div().w(px(160.)).child(compat_cell(&cp, cx)))
         .child(div().w(px(56.)).child(
-            Switch::new(("local-jar-toggle", i)).checked(enabled).disabled(removed).on_click(move |v, _, cx| {
+            toggle_switch(("local-jar-toggle", i)).checked(enabled).disabled(removed).on_click(move |v, _, cx| {
                 let v = *v;
                 let _ = cur;
                 st_t.update(cx, |s, cx| {
@@ -2280,7 +2280,7 @@ fn search_view(search: &Entity<SearchState>, cx: &mut Context<HermesApp>) -> Any
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(Switch::new("local-search-compat").checked(compat_only).on_click(move |v, _, cx| {
+                .child(toggle_switch("local-search-compat").checked(compat_only).on_click(move |v, _, cx| {
                     let v = *v;
                     search_c.update(cx, |s, cx| {
                         s.compat_only = v;

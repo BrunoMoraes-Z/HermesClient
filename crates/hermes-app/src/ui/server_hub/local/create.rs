@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement,
@@ -28,6 +27,7 @@ use crate::services::server_hub::local::{CreateRequest, InstallStep, LocalServer
 use crate::services::server_hub::local_logic::{self as logic, TypeCard};
 use crate::theme::colors;
 use crate::ui::kit::{activatable, check_box, dropdown_menu, dropdown_trigger, float, radio_dot, segmented, stepper};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, keycap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -954,7 +954,7 @@ impl Wizard {
                         ),
                     )
                     .child(
-                        Switch::new("local-snapshots")
+                        toggle_switch("local-snapshots")
                             .checked(snapshots && snap_ok)
                             .disabled(!snap_ok)
                             .label(t(cx, "local-version-show-snapshots"))
@@ -1515,12 +1515,12 @@ impl Wizard {
                             .px(px(14.))
                             .h(px(44.))
                             .child(div().flex_1().child(t(cx, "local-wizard-start-after")))
-                            .child(Switch::new("local-wizard-start").checked(self.start_after).on_click(cx.listener(
-                                |this, on: &bool, _, cx| {
+                            .child(toggle_switch("local-wizard-start").checked(self.start_after).on_click(
+                                cx.listener(|this, on: &bool, _, cx| {
                                     this.start_after = *on;
                                     cx.notify();
-                                },
-                            ))),
+                                }),
+                            )),
                     )
                     .child(
                         div()
@@ -1531,7 +1531,7 @@ impl Wizard {
                             .border_t_1()
                             .border_color(c.border)
                             .child(div().flex_1().child(t(cx, "local-wizard-whitelist")))
-                            .child(Switch::new("local-wizard-whitelist").checked(self.whitelist).on_click(
+                            .child(toggle_switch("local-wizard-whitelist").checked(self.whitelist).on_click(
                                 cx.listener(|this, on: &bool, _, cx| {
                                     this.whitelist = *on;
                                     cx.notify();

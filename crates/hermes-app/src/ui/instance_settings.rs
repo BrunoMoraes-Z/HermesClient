@@ -9,7 +9,6 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue, ValueMapping};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -28,6 +27,7 @@ use crate::model::InstanceVm;
 use crate::services::{AppModels, Services, java as java_svc};
 use crate::theme::{Palette, colors};
 use crate::ui::menu::MenuEntry;
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, tag};
 
 /// Sub-pages of the instance Settings tab.
@@ -332,7 +332,7 @@ fn override_switch(
         .items_center()
         .gap(px(8.))
         .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "settings-override-global")))
-        .child(Switch::new(id).checked(on).disabled(disabled).on_click(move |v, _, cx| f(*v, cx)))
+        .child(toggle_switch(id).checked(on).disabled(disabled).on_click(move |v, _, cx| f(*v, cx)))
         .into_any_element()
 }
 
@@ -1815,7 +1815,7 @@ impl HermesApp {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(Switch::new(id).checked(on).disabled(locked).on_click(move |v, _, cx| {
+                .child(toggle_switch(id).checked(on).disabled(locked).on_click(move |v, _, cx| {
                     let v = *v;
                     edit(&iid, cx, move |c| f(&mut c.sandbox.scanner, v))
                 }))
@@ -1826,7 +1826,7 @@ impl HermesApp {
                 t(cx, "scanner-title"),
                 t(cx, "scanner-desc"),
                 Some(
-                    Switch::new("scanner-enabled")
+                    toggle_switch("scanner-enabled")
                         .checked(sc.enabled)
                         .disabled(locked)
                         .on_click({

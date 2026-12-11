@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -28,6 +27,7 @@ use crate::services::{AppModels, JobRequest};
 use crate::theme::{Palette, colors};
 use crate::ui::kit::{activatable, dropdown_menu, dropdown_trigger, float, stepper};
 use crate::ui::server_hub::{btn, btn_disabled};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, icon, keycap};
 
 /// Edits a server preference from a switch.
@@ -413,7 +413,7 @@ pub fn render(
     // Behaviour.
     let prefs = vm.prefs.clone();
     let switch = |sid: &'static str, on: bool, f: PrefEdit, id: InstanceId| {
-        Switch::new(sid).checked(on).on_click(move |v, _, cx| {
+        toggle_switch(sid).checked(on).on_click(move |v, _, cx| {
             let v = *v;
             LocalServers::get(cx).update(cx, |m, cx| m.update_prefs(&id, |p| f(p, v), cx));
         })

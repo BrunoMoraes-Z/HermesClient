@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -29,6 +28,7 @@ use crate::services::{AppModels, JobRequest, Services, user_error};
 use crate::theme::colors;
 use crate::ui::instance::running_lock_banner;
 use crate::ui::kit::{Tone, banner, format_bytes};
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button, section_label, tag};
 
 const COL_ORDER: f32 = 32.;
@@ -413,11 +413,13 @@ impl HermesApp {
             .hover(move |s| s.bg(c.surface2))
             .child(div().w(px(COL_ORDER)).text_size(px(12.)).text_color(c.subtle).child((index + 1).to_string()))
             .child(div().w(px(COL_TOGGLE)).child(
-                Switch::new(("jarmod-toggle", index)).checked(r.enabled).disabled(locked).on_click(move |on, _, cx| {
-                    let on = *on;
-                    let path = path.clone();
-                    entity.update(cx, |this, cx| this.set_jar_mod_enabled(&path, on, cx))
-                }),
+                toggle_switch(("jarmod-toggle", index)).checked(r.enabled).disabled(locked).on_click(
+                    move |on, _, cx| {
+                        let on = *on;
+                        let path = path.clone();
+                        entity.update(cx, |this, cx| this.set_jar_mod_enabled(&path, on, cx))
+                    },
+                ),
             ))
             .child(
                 div()

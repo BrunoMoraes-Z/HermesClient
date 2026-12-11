@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -10,6 +11,13 @@ use gpui_kit::{
 
 use crate::model::InstanceArt;
 use crate::theme::{Palette, colors, hsla};
+
+/// An on/off switch that shows the pointer cursor while hovered. gpui-component's `Switch` only
+/// styles the disabled state ("not allowed" cursor), so an enabled one kept the arrow and did not
+/// look clickable. The disabled cursor still wins: it is set on the inner track, drawn on top.
+pub fn toggle_switch(id: impl Into<ElementId>) -> Switch {
+    Switch::new(id).cursor_pointer()
+}
 
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
     Icon::new(name).w(px(size)).h(px(size)).text_color(color)

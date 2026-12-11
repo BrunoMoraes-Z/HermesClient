@@ -7,6 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
+
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
@@ -28,6 +29,7 @@ use crate::services::{AppModels, JobRequest};
 use crate::theme::{Palette, colors};
 use crate::ui::kit::{activatable, card, format_bytes, mono};
 use crate::ui::menu::MenuEntry;
+use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, icon};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1455,7 +1457,7 @@ fn settings(
             crate::ui::kit::setting_row(
                 t(cx, "hub-settings-hide"),
                 Some(t(cx, "hub-settings-hide-desc")),
-                Switch::new("hub-hide-server").checked(hidden).on_click(move |on, _, cx| {
+                toggle_switch("hub-hide-server").checked(hidden).on_click(move |on, _, cx| {
                     let (k, s, on) = (conn.to_string(), server_id.clone(), *on);
                     HubModel::get(cx).update(cx, |h, cx| h.update_prefs(cx, |p| p.set_hidden(&k, &s, on)));
                 }),
