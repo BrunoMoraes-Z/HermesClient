@@ -24,6 +24,7 @@ pub mod new_instance;
 pub mod server_hub;
 pub mod settings_pages;
 pub mod settings_view;
+pub mod share_world;
 pub mod shell;
 pub mod tasks;
 pub mod widgets;

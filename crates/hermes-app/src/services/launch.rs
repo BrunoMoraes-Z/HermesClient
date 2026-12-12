@@ -39,6 +39,10 @@ pub struct LaunchOptions {
     pub world: Option<String>,
     /// Launch even though required manual downloads are still missing ("Launch anyway").
     pub ignore_missing_files: bool,
+    /// Run this launch without the AppContainer (Job Object only), keeping the rest of the
+    /// instance's policy. Share world: a world opened to LAN in an AppContainer cannot be
+    /// reached from this PC. Set from [`super::RunningSessions::unsandboxed_once`].
+    pub unsandboxed: bool,
 }
 
 #[derive(Clone)]
@@ -69,6 +73,8 @@ pub struct LaunchedGame {
     pub kill: CancellationToken,
     /// Launch warnings the user should see as a notification (also written to the log).
     pub notices: Vec<Message>,
+    /// The game runs in an AppContainer.
+    pub isolated: bool,
 }
 
 fn kind_of(level: LogLevel) -> LogKind {
@@ -141,6 +147,12 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     } else if let Some(world) = &req.options.world {
         request.quick_play = Some(QuickPlay::Singleplayer(world.clone()));
     }
+    if req.options.unsandboxed {
+        let mut policy = req.config.sandbox.resolve();
+        policy.profile = hermes_core::SandboxProfile::Off;
+        policy.network = hermes_core::sandbox::NetworkPolicy::AllowAll;
+        request.policy = Some(policy);
+    }
     let sink = ctx.sink();
     let cancel = ctx.cancel.clone();
     let (mut session, warnings) = tokio::spawn(async move {
@@ -153,9 +165,14 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     .map_err(|e| user_error(&e))?;
     let pid = session.pid();
     let (loopback, container) = (session.report().loopback, session.report().appcontainer_name.clone());
+    let isolated = session.report().isolation != hermes_sandbox::IsolationLevel::JobOnly;
     let mut events = session.take_events().ok_or_else(|| internal_error("game events already taken"))?;
     let (tx, rx) = mpsc::unbounded_channel();
     let mut notices = Vec::new();
+    if req.options.unsandboxed {
+        let _ =
+            tx.send(LogLine::localized(clock(None), LogKind::Warn, "hermes", Message::new("launch-unsandboxed-share")));
+    }
     for (message, notable) in warnings {
         let _ = tx.send(LogLine::localized(clock(None), LogKind::Warn, "hermes", message.clone()));
         if notable {
@@ -218,5 +235,5 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
         // Keep the session alive until the event stream ends.
         drop(session);
     });
-    Ok(LaunchedGame { pid: Some(pid), logs: rx, exit: exit_rx, requests: requests_rx, kill, notices })
+    Ok(LaunchedGame { pid: Some(pid), logs: rx, exit: exit_rx, requests: requests_rx, kill, notices, isolated })
 }

@@ -37,6 +37,17 @@ pub struct TrayState {
     pub running: Vec<(String, String)>,
     /// Running local servers: `(server id, name)`.
     pub servers: Vec<(String, String)>,
+    /// Share world session, if any.
+    pub share: Option<TrayShare>,
+}
+
+/// What the Share world feature is doing (tray item and tooltip).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayShare {
+    /// Sharing a world opened to LAN with `peers` guests connected.
+    Hosting { peers: usize },
+    /// Connected (or connecting) to a friend's world.
+    Joined,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +64,10 @@ pub enum TrayAction {
     Stop(String),
     /// Stop a running local server (gracefully).
     StopServer(String),
+    /// Show the Share world screen.
+    OpenShare,
+    /// Stop sharing / disconnect from the shared world.
+    StopShare,
     /// Quit the launcher (confirms when games run).
     Quit,
 }
@@ -135,9 +150,24 @@ pub fn build_menu(state: &TrayState, tx: &dyn TrayText) -> Vec<TrayEntry> {
             });
         }
     }
+    if let Some(share) = state.share {
+        menu.push(TrayEntry::Separator);
+        let (status, stop) = match share {
+            TrayShare::Hosting { peers } => (hosting_label(peers, tx), "tray-share-stop"),
+            TrayShare::Joined => (tx.text("tray-share-joined"), "tray-share-disconnect"),
+        };
+        menu.push(TrayEntry::Item { label: status, action: TrayAction::OpenShare, enabled: true });
+        menu.push(TrayEntry::Item { label: tx.text(stop), action: TrayAction::StopShare, enabled: true });
+    }
     menu.push(TrayEntry::Separator);
     menu.push(TrayEntry::Item { label: tx.text("tray-quit"), action: TrayAction::Quit, enabled: true });
     menu
+}
+
+/// "Sharing your world (N connected)": the tray text API only passes a `$name` string, so the
+/// singular has its own id.
+fn hosting_label(peers: usize, tx: &dyn TrayText) -> String {
+    if peers == 1 { tx.text("tray-share-hosting-one") } else { tx.text_name("tray-share-hosting", &peers.to_string()) }
 }
 
 /// Tooltip: the app name, plus the running games.
@@ -150,6 +180,17 @@ pub fn tooltip(state: &TrayState, tx: &dyn TrayText) -> String {
     for (_, name) in &state.servers {
         tip.push('\n');
         tip.push_str(&tx.text_name("tray-tooltip-server", name));
+    }
+    match state.share {
+        Some(TrayShare::Hosting { peers }) => {
+            tip.push('\n');
+            tip.push_str(&hosting_label(peers, tx));
+        }
+        Some(TrayShare::Joined) => {
+            tip.push('\n');
+            tip.push_str(&tx.text("tray-share-joined"));
+        }
+        None => {}
     }
     if tip.chars().count() > MAX_TOOLTIP_CHARS {
         tip = tip.chars().take(MAX_TOOLTIP_CHARS - 1).collect::<String>() + "…";
@@ -313,5 +354,35 @@ mod tests {
         let tip = tooltip(&TrayState { running, ..Default::default() }, &Ids);
         assert_eq!(tip.chars().count(), MAX_TOOLTIP_CHARS);
         assert!(tip.ends_with('…'));
+    }
+
+    #[test]
+    fn share_world_items_and_tooltip() {
+        let state = TrayState { share: Some(TrayShare::Hosting { peers: 2 }), ..Default::default() };
+        let menu = build_menu(&state, &Ids);
+        assert!(menu.contains(&TrayEntry::Item {
+            label: "tray-share-hosting(2)".into(),
+            action: TrayAction::OpenShare,
+            enabled: true
+        }));
+        assert!(menu.contains(&TrayEntry::Item {
+            label: "tray-share-stop".into(),
+            action: TrayAction::StopShare,
+            enabled: true
+        }));
+        assert_eq!(tooltip(&state, &Ids), "app-title\ntray-share-hosting(2)");
+        let one = TrayState { share: Some(TrayShare::Hosting { peers: 1 }), ..Default::default() };
+        assert_eq!(tooltip(&one, &Ids), "app-title\ntray-share-hosting-one");
+        let joined = build_menu(&TrayState { share: Some(TrayShare::Joined), ..Default::default() }, &Ids);
+        assert!(joined.contains(&TrayEntry::Item {
+            label: "tray-share-disconnect".into(),
+            action: TrayAction::StopShare,
+            enabled: true
+        }));
+        assert!(
+            !build_menu(&TrayState::default(), &Ids)
+                .iter()
+                .any(|e| matches!(e, TrayEntry::Item { action: TrayAction::StopShare, .. }))
+        );
     }
 }

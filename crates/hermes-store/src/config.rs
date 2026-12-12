@@ -193,6 +193,9 @@ pub struct FeaturesConfig {
     /// "Server Hub": administer Minecraft servers through RCON and the Pterodactyl/Pelican
     /// panel (`hermes-servers`).
     pub server_hub: bool,
+    /// "Share world": play with friends on a world opened to LAN through a peer-to-peer tunnel
+    /// (`hermes-tunnel`), without opening router ports.
+    pub share_world: bool,
 }
 
 /// Window and process behaviour (`[behavior]`). A missing table loads as the defaults.
@@ -433,6 +436,7 @@ descending = true
         assert_eq!(c.sandbox.profile, SandboxProfile::Balanced);
         assert_eq!(c.language, None);
         assert!(!c.features.server_hub, "opt-in features default to off");
+        assert!(!c.features.share_world, "opt-in features default to off");
         assert!(!c.behavior.close_to_tray, "closing the window does not hide to the tray by default");
         assert_eq!(c.advanced.log_level, None, "the log level defaults to RUST_LOG");
     }

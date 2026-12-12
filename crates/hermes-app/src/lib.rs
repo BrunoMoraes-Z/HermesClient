@@ -78,6 +78,10 @@ pub fn run() -> anyhow::Result<()> {
         if mock && std::env::var_os("HERMES_MOCK_HUB").is_some() {
             settings.config.features.server_hub = true;
         }
+        // Mock mode only: `HERMES_MOCK_SHARE=<anything>` turns Share world on (screenshots).
+        if mock && std::env::var_os("HERMES_MOCK_SHARE").is_some() {
+            settings.config.features.share_world = true;
+        }
         // Mock mode only: `HERMES_MOCK_TRAY=1` turns "Minimize to system tray on close" on (screenshots).
         if mock && std::env::var("HERMES_MOCK_TRAY").is_ok_and(|v| v == "1") {
             settings.config.behavior.close_to_tray = true;

@@ -1,7 +1,7 @@
 //! Running games: start (through a `Launch` job), log buffers, stop, and the last session's log
 //! after the game exits.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Task};
@@ -37,6 +37,11 @@ pub struct GameSession {
     pub sandbox_events: u32,
     /// `Some(code)` once the game exited.
     pub exit: Option<Option<i32>>,
+    /// Port of the world this game opened to LAN (last one announced in its log).
+    pub lan_port: Option<u16>,
+    /// Runs in an AppContainer: a world it opens to LAN cannot be reached from this PC
+    /// (inbound loopback stays blocked), so it cannot be shared.
+    pub isolated: bool,
     kill: Option<CancellationToken>,
     _pump: Option<Task<()>>,
 }
@@ -49,6 +54,9 @@ impl GameSession {
     fn push(&mut self, line: LogLine) {
         if line.kind == LogKind::Sandbox {
             self.sandbox_events += 1;
+        }
+        if let Some(port) = hermes_tunnel::detect_lan_port(&line.text) {
+            self.lan_port = Some(port);
         }
         self.logs.push(line);
         if self.logs.len() > MAX_SESSION_LINES {
@@ -65,6 +73,9 @@ pub struct RunningSessions {
     pub finished: HashMap<String, GameSession>,
     /// Rate limit of the links/folders each running game asks to open.
     link_gates: HashMap<String, LinkGate>,
+    /// Instances whose next launch runs without the sandbox, once (Share world: a world opened
+    /// to LAN inside an AppContainer cannot be reached from this PC). The saved policy is kept.
+    pub unsandboxed_once: HashSet<String>,
 }
 
 fn local_now() -> OffsetDateTime {
@@ -73,7 +84,12 @@ fn local_now() -> OffsetDateTime {
 
 impl RunningSessions {
     pub fn new(mock: bool) -> Self {
-        let mut s = Self { sessions: Vec::new(), finished: HashMap::new(), link_gates: HashMap::new() };
+        let mut s = Self {
+            sessions: Vec::new(),
+            finished: HashMap::new(),
+            link_gates: HashMap::new(),
+            unsandboxed_once: HashSet::new(),
+        };
         if mock {
             let mut session = GameSession {
                 instance_id: "create-ab".into(),
@@ -85,6 +101,8 @@ impl RunningSessions {
                 revision: 0,
                 sandbox_events: 0,
                 exit: None,
+                lan_port: None,
+                isolated: false,
                 kill: None,
                 _pump: None,
             };
@@ -94,6 +112,10 @@ impl RunningSessions {
                 for (time, level, thread, text) in crate::mock::log_lines() {
                     session.push(LogLine::new(time, LogKind::parse(level).unwrap_or(LogKind::Info), thread, text));
                 }
+            }
+            // `HERMES_MOCK_SHARE`: the mock game opened its world to LAN (Share world screenshots).
+            if std::env::var_os("HERMES_MOCK_SHARE").is_some() {
+                session.lan_port = Some(52814);
             }
             // The Logs tab of the mock Cobblemon instance shows the same log as its last session.
             let mut cobble = GameSession {
@@ -122,9 +144,12 @@ impl RunningSessions {
     }
 
     /// Starts the instance: a `Launch` job ("Preparing…" with progress), then a running session.
-    pub fn play(&mut self, instance_id: &str, options: LaunchOptions, cx: &mut Context<Self>) {
+    pub fn play(&mut self, instance_id: &str, mut options: LaunchOptions, cx: &mut Context<Self>) {
         if self.is_running(instance_id) {
             return;
+        }
+        if self.unsandboxed_once.contains(instance_id) {
+            options.unsandboxed = true;
         }
         let models = AppModels::get(cx);
         let Some(inst) = models.instances.read(cx).get(instance_id).cloned() else { return };
@@ -158,6 +183,10 @@ impl RunningSessions {
             accounts: services.accounts.clone(),
             global: cx.global::<crate::settings::AppSettings>().config.clone(),
         };
+        if request.options.unsandboxed {
+            self.unsandboxed_once.remove(instance_id);
+            cx.notify();
+        }
         let id = inst.id.clone();
         let name = inst.name.clone();
         let sessions = cx.entity().downgrade();
@@ -186,6 +215,8 @@ impl RunningSessions {
             revision: 0,
             sandbox_events: 0,
             exit: None,
+            lan_port: None,
+            isolated: false,
             kill: None,
             _pump: None,
         });
@@ -194,7 +225,7 @@ impl RunningSessions {
 
     fn attach(&mut self, id: &str, name: &str, game: LaunchedGame, cx: &mut Context<Self>) {
         let started = local_now();
-        let LaunchedGame { pid, mut logs, mut exit, mut requests, kill, notices } = game;
+        let LaunchedGame { pid, mut logs, mut exit, mut requests, kill, notices, isolated } = game;
         self.link_gates.insert(id.to_owned(), LinkGate::default());
         if !notices.is_empty() {
             let toasts = super::AppModels::get(cx).toasts;
@@ -262,6 +293,8 @@ impl RunningSessions {
             revision: 0,
             sandbox_events: 0,
             exit: None,
+            lan_port: None,
+            isolated,
             kill: Some(kill),
             _pump: Some(pump),
         });
@@ -372,6 +405,8 @@ impl GameSession {
             revision: self.revision,
             sandbox_events: self.sandbox_events,
             exit: self.exit,
+            lan_port: self.lan_port,
+            isolated: self.isolated,
             kill: None,
             _pump: None,
         }

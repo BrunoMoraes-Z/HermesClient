@@ -32,6 +32,8 @@ hermes-skin-render.workspace = true
 hermes-servers.workspace = true
 # Local servers (Server Hub): create, install and run Minecraft servers on this PC.
 hermes-local-servers.workspace = true
+# Share world (opt-in): peer-to-peer tunnel (iroh) to a world opened to LAN.
+hermes-tunnel.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 tokio-util.workspace = true
 anyhow.workspace = true

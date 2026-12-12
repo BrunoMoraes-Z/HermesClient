@@ -134,6 +134,30 @@ impl HermesApp {
                     },
                 ))
             })
+            // Share world (opt-in): after the Server Hub, with a dot while a tunnel is open.
+            .when(crate::services::share_world::enabled(cx), |d| {
+                let live = crate::services::share_world::tray_state(cx).is_some();
+                let tip =
+                    crate::services::shortcuts::tooltip(&t(cx, "share-title"), ShortcutAction::OpenShareWorld, cx);
+                let active = matches!(current, Route::ShareWorld);
+                d.child(
+                    nav("nav-share-world", IconName::RadioTower, active, Route::ShareWorld, tip.into(), cx)
+                        .relative()
+                        .when(live, |n| {
+                            n.child(
+                                div()
+                                    .absolute()
+                                    .top(px(7.))
+                                    .right(px(7.))
+                                    .size(px(8.))
+                                    .rounded(px(4.))
+                                    .bg(c.success)
+                                    .border_1()
+                                    .border_color(c.rail),
+                            )
+                        }),
+                )
+            })
             .child(nav(
                 "nav-discover",
                 IconName::Compass,
@@ -236,6 +260,7 @@ impl HermesApp {
             Route::Discover => vec![t(cx, "nav-discover")],
             Route::Accounts => vec![t(cx, "breadcrumb-accounts")],
             Route::Settings(_) => vec![t(cx, "nav-settings")],
+            Route::ShareWorld => vec![t(cx, "share-title")],
             Route::ServerHub(_) => Vec::new(),
         };
         labels.into_iter().map(|l| (l, Route::Library)).collect()
@@ -464,6 +489,16 @@ impl HermesApp {
                 action: PaletteAction::Go(Route::Settings(SettingsSection::Appearance)),
             },
         ];
+        if crate::services::share_world::enabled(cx) {
+            items.push(PaletteItem {
+                icon: IconName::RadioTower,
+                label: t(cx, "share-palette-open"),
+                hint: primary_display(ShortcutAction::OpenShareWorld, cx)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| t(cx, "palette-kind-screen")),
+                action: PaletteAction::Go(Route::ShareWorld),
+            });
+        }
         // Server Hub (only with the feature on): open, add a connection, connect to each saved one.
         if crate::ui::server_hub::available(cx) {
             items.push(PaletteItem {

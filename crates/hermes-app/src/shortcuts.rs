@@ -286,6 +286,8 @@ pub enum ShortcutAction {
     OpenServerHub,
     /// Reload the current screen (Discover: run the search again).
     Refresh,
+    /// Share world (only while `[features] share_world` is on).
+    OpenShareWorld,
 }
 
 /// One row of the action registry.
@@ -360,6 +362,13 @@ pub const ACTIONS: &[ActionSpec] = &[
         label_id: "settings-shortcut-refresh",
         defaults: &["f5"],
         enabled: None,
+    },
+    ActionSpec {
+        action: ShortcutAction::OpenShareWorld,
+        id: "open-share-world",
+        label_id: "settings-shortcut-share-world",
+        defaults: &["secondary-shift-w"],
+        enabled: Some(|c| c.features.share_world),
     },
 ];
 
@@ -700,11 +709,16 @@ mod tests {
         assert_eq!(ids.len(), ACTIONS.len(), "ids are unique");
         // Opt-in actions are off with the default configuration and on with their feature.
         let defaults = hermes_store::GlobalConfig::default();
-        assert!(ShortcutAction::all().filter(|a| *a != ShortcutAction::OpenServerHub).all(|a| a.is_enabled(&defaults)));
+        let opt_in = [ShortcutAction::OpenServerHub, ShortcutAction::OpenShareWorld];
+        assert!(ShortcutAction::all().filter(|a| !opt_in.contains(a)).all(|a| a.is_enabled(&defaults)));
         assert!(!ShortcutAction::OpenServerHub.is_enabled(&defaults));
+        assert!(!ShortcutAction::OpenShareWorld.is_enabled(&defaults));
         let mut hub_on = defaults.clone();
         hub_on.features.server_hub = true;
         assert!(ShortcutAction::OpenServerHub.is_enabled(&hub_on));
+        let mut share_on = defaults.clone();
+        share_on.features.share_world = true;
+        assert!(ShortcutAction::OpenShareWorld.is_enabled(&share_on));
     }
 
     #[test]

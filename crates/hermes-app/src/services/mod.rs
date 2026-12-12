@@ -54,6 +54,7 @@ pub mod server_hub;
 pub mod servers;
 pub mod sessions;
 pub mod settings;
+pub mod share_world;
 pub mod shortcuts;
 pub mod toasts;
 pub mod tokens;

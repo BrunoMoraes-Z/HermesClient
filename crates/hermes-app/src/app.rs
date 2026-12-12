@@ -131,6 +131,8 @@ pub enum Route {
     Settings(SettingsPage),
     /// Server Hub (opt-in feature; see `ui::server_hub`).
     ServerHub(crate::ui::server_hub::HubRoute),
+    /// Share world (opt-in feature; see `ui::share_world`).
+    ShareWorld,
 }
 
 impl Route {
@@ -145,7 +147,7 @@ impl Route {
         match self {
             Route::Settings(_) | Route::Discover | Route::Accounts => true,
             Route::Instance { tab, .. } => matches!(tab, InstanceTab::Logs | InstanceTab::Settings),
-            Route::ServerHub(_) => true,
+            Route::ServerHub(_) | Route::ShareWorld => true,
             Route::Library | Route::NewInstance | Route::IconPicker { .. } => false,
         }
     }
@@ -159,6 +161,7 @@ impl Route {
             Route::Accounts => "content-scroll-accounts",
             Route::Settings(_) => "content-scroll-settings",
             Route::ServerHub(_) => "content-scroll-hub",
+            Route::ShareWorld => "content-scroll-share",
         }
     }
 }
@@ -522,6 +525,8 @@ impl HermesApp {
             crate::services::shortcuts::cancel_capture(cx);
         } else if self.group_editing(cx).is_some() {
             self.cancel_group_edit(window, cx);
+        } else if crate::ui::share_world::dismiss(self, cx) {
+            // Closed a Share world confirmation or menu.
         } else if crate::ui::server_hub::dismiss(self, cx) {
             // Closed a Server Hub dialog.
         } else if self.overlay != Overlay::None {
@@ -587,6 +592,7 @@ impl HermesApp {
             Route::Accounts => crate::ui::accounts::render(self, window, cx),
             Route::Settings(page) => self.render_settings(page, window, cx),
             Route::ServerHub(r) => crate::ui::server_hub::render(self, r, window, cx),
+            Route::ShareWorld => crate::ui::share_world::render(self, window, cx),
             // Modal routes never reach here (`History::page` skips them).
             Route::NewInstance | Route::IconPicker { .. } => self.render_library(window, cx),
         }
@@ -658,6 +664,7 @@ impl Render for HermesApp {
             .on_action(cx.listener(Self::focus_filter))
             .on_action(cx.listener(Self::refresh))
             .on_action(cx.listener(crate::ui::server_hub::open_hub))
+            .on_action(cx.listener(crate::ui::share_world::open_share_world))
             .relative()
             .size_full()
             .flex()
@@ -713,6 +720,7 @@ fn start_route() -> (Route, crate::ui::instance_settings::SettingsSubPage) {
     match parts.as_slice() {
         ["discover"] => (Route::Discover, SettingsSubPage::General),
         ["accounts"] => (Route::Accounts, SettingsSubPage::General),
+        ["share"] => (Route::ShareWorld, SettingsSubPage::General),
         // `hub`, `hub/rcon/<id>`, `hub/panel/<id>/<server>[/<tab>]` (Server Hub screenshots).
         ["hub", rest @ ..] => {
             (Route::ServerHub(crate::ui::server_hub::HubRoute::parse(rest)), SettingsSubPage::General)

@@ -133,6 +133,7 @@ pub fn state(cx: &App) -> TrayState {
         active_account: accounts.default.clone(),
         running: lifecycle::running_games(cx),
         servers: lifecycle::running_servers(cx),
+        share: crate::services::share_world::tray_state(cx),
     }
 }
 
@@ -200,6 +201,8 @@ pub fn run(action: TrayAction, cx: &mut App) {
                 m.update(cx, |m, cx| m.stop(&id, cx));
             }
         }
+        TrayAction::OpenShare => lifecycle::show_route(crate::app::Route::ShareWorld, cx),
+        TrayAction::StopShare => crate::services::share_world::stop_all(cx),
         TrayAction::Quit => lifecycle::request_quit(cx),
     }
 }

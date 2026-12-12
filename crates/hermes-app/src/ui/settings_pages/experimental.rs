@@ -1,4 +1,5 @@
-//! Settings → Experimental features (frame 18): the Server Hub toggle and its options.
+//! Settings → Experimental features (frame 18): the Server Hub toggle and its options, and the
+//! Share world toggle.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -231,6 +232,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                     ),
             ),
         )
+        .child(share_card(cx))
         .child(
             div()
                 .flex()
@@ -241,6 +243,68 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                 .text_color(c.subtle)
                 .child(icon(IconName::Info, 13., c.subtle))
                 .child(t(cx, "settings-experimental-note")),
+        )
+        .into_any_element()
+}
+
+/// The Share world card: title, description and the feature toggle.
+fn share_card(cx: &mut Context<HermesApp>) -> AnyElement {
+    let c = colors(cx);
+    let enabled = crate::services::share_world::enabled(cx);
+    let toggle = toggle_switch("share-feature-toggle").checked(enabled).on_click(move |on, _, cx| {
+        crate::services::share_world::set_enabled(*on, cx);
+    });
+    card(&c)
+        .p(px(18.))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(14.))
+                .child(crate::ui::server_hub::tile(IconName::RadioTower, 40., c.accent, c.accent_soft))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(t(cx, "share-title")),
+                                )
+                                .child(
+                                    crate::ui::widgets::tag(
+                                        t(cx, "hub-experimental"),
+                                        Some(IconName::FlaskConical),
+                                        c.warning,
+                                        c.warning_soft,
+                                    )
+                                    .h(px(22.)),
+                                ),
+                        )
+                        .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "share-feature-desc"))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(c.muted)
+                                .child(t(cx, if enabled { "hub-enabled" } else { "hub-disabled" })),
+                        )
+                        .child(toggle),
+                ),
         )
         .into_any_element()
 }
