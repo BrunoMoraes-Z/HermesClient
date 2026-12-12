@@ -26,6 +26,7 @@ hermes-update = { path = "crates/hermes-update" }
 hermes-skin-render = { path = "crates/hermes-skin-render" }
 hermes-servers = { path = "crates/hermes-servers" }
 hermes-local-servers = { path = "crates/hermes-local-servers" }
+hermes-tunnel = { path = "crates/hermes-tunnel" }
 
 # common third-party (agents: prefer these versions; add new ones in your crate's Cargo.toml)
 serde = { version = "1", features = ["derive"] }

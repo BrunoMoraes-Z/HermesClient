@@ -22,3 +22,15 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "allow"
+
+# Only the desktop targets Hermes ships: wasm-only dependencies (e.g. iroh-relay's browser
+# WebSocket stack) are never built and are not checked.
+[graph]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
