@@ -261,6 +261,81 @@ async fn run_sandboxed(profile: SandboxProfile) -> String {
     probe_line(&String::from_utf8_lossy(&so))
 }
 
+/// DACL of this process' window station in SDDL form.
+fn window_station_sddl() -> String {
+    use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_WINDOW_OBJECT,
+    };
+    use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    use windows::Win32::System::StationsAndDesktops::GetProcessWindowStation;
+    // SAFETY: the window station handle is owned by the system; `sd` and `s` are LocalAlloc'd
+    // by the APIs and freed below.
+    unsafe {
+        let ws = GetProcessWindowStation().unwrap();
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        let r = GetSecurityInfo(
+            HANDLE(ws.0),
+            SE_WINDOW_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            Some(&mut sd),
+        );
+        assert!(r.is_ok(), "GetSecurityInfo: {r:?}");
+        let mut s = windows::core::PWSTR::null();
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut s,
+            None,
+        )
+        .unwrap();
+        let out = s.to_string().unwrap();
+        LocalFree(Some(HLOCAL(s.0.cast())));
+        LocalFree(Some(HLOCAL(sd.0)));
+        out
+    }
+}
+
+/// While a sandboxed game runs, the window station must hold no ACE for its AppContainer SID:
+/// any such ACE makes Chromium-based apps (Edge, VS Code...) close at start-up (see
+/// `windows::winsta`). The cursor right goes to a capability in the game's token instead, and
+/// is removed when the game ends.
+#[tokio::test]
+#[ignore = "needs an interactive window station"]
+async fn window_station_grants_the_cursor_capability_not_the_container() {
+    let inst = tempfile::tempdir().unwrap();
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let mut plan = sandboxed_plan(&Path::new(&root).join("System32").join("cmd.exe"), inst.path());
+    plan.instance = InstanceId::parse("hermes-test-winsta-ace").unwrap();
+    plan.main_class = "/c".into();
+    plan.game_args = ["for", "/l", "%i", "in", "(1,1,30000)", "do", "rem"].into_iter().map(Arg::plain).collect();
+    let mut policy = SandboxPolicy::for_profile(SandboxProfile::Balanced);
+    policy.network = NetworkPolicy::Blocked;
+    let opts = SpawnOptions { grant_java_home: false, ..SpawnOptions::default() };
+    let p = Sandbox::spawn(&plan, &policy, &opts).unwrap();
+    let container = p.report().appcontainer_sid.clone().unwrap();
+    let caps = p.token_capabilities().unwrap();
+    let running = window_station_sddl();
+    eprintln!("container {container}, token capabilities {caps:?}\nrunning: {running}");
+    assert!(!running.contains(&container), "container SID on the window station: {running}");
+    let cap = caps
+        .iter()
+        .find(|c| running.contains(&format!(";;;{c})")))
+        .unwrap_or_else(|| panic!("no token capability is granted on the window station: {running}"))
+        .clone();
+    assert!(p.report().capabilities.contains(&"hermesClientCursorCapture".to_owned()), "{:?}", p.report());
+    p.kill().unwrap();
+    let _ = p.wait().await;
+    drop(p);
+    let after = window_station_sddl();
+    assert!(!after.contains(&cap), "cursor capability left on the window station: {after}");
+}
+
 #[tokio::test]
 #[ignore = "needs an interactive desktop (moves the mouse cursor)"]
 async fn cursor_can_be_confined_inside_the_sandbox() {

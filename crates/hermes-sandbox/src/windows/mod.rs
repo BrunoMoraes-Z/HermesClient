@@ -59,7 +59,7 @@ pub struct ProcessInner {
     process: Arc<OwnedHandle>,
     job: OwnedHandle,
     port: Arc<OwnedHandle>,
-    /// Removes the window-station ACE added for this process when it is dropped.
+    /// This game's share of the window-station cursor ACE (the last share dropped removes it).
     _cursor_grant: Option<winsta::CursorGrant>,
 }
 
@@ -223,6 +223,20 @@ fn sync_loopback(container: &str, want: bool) -> Result<crate::LoopbackStatus, S
 /// changed; other entries are preserved. Works whether or not the profile exists.
 pub fn set_loopback_exemption(instance: &hermes_core::InstanceId, exempt: bool) -> Result<bool, SandboxError> {
     loopback::set_exempt(&crate::appcontainer_name(instance), exempt)
+}
+
+/// Removes the window-station ACEs that Hermes 1.1.0 granted to the AppContainers of
+/// `instances` for mouse capture and could leave behind (a crashed launcher, or a game still
+/// running across an update). While such an ACE exists, Chromium-based apps (Edge, VS Code...)
+/// close right after they start; see `winsta`. Call it at startup with every known instance.
+/// Running games are not affected. Returns whether anything was removed.
+pub fn remove_legacy_window_station_grants(instances: &[hermes_core::InstanceId]) -> Result<bool, SandboxError> {
+    let sids = instances
+        .iter()
+        .map(|i| appcontainer::derive_sid(&crate::appcontainer_name(i)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let raw: Vec<_> = sids.iter().map(|s| s.0).collect();
+    winsta::remove_container_grants(&raw)
 }
 
 /// Whether `instance`'s AppContainer is loopback-exempt (can reach servers on this PC).
@@ -486,15 +500,22 @@ pub fn spawn(plan: &LaunchPlan, policy: &SandboxPolicy, opts: &SpawnOptions) -> 
             }
         }
 
-        // Mouse capture (`ClipCursor`/`SetCursorPos`) needs `WINSTA_WRITEATTRIBUTES`; see
-        // `winsta`. Not fatal: only cursor confinement depends on it.
-        cursor_grant = match winsta::allow_cursor(sid.0) {
-            Ok(grant) => Some(grant),
-            Err(e) => {
-                tracing::warn!(error = %e, "could not let the AppContainer capture the cursor");
-                None
+        // Mouse capture (`ClipCursor`/`SetCursorPos`) needs `WINSTA_WRITEATTRIBUTES`, granted
+        // to a capability the token carries, never to the container SID; see `winsta`. Not
+        // fatal: only cursor confinement depends on it.
+        match winsta::remove_container_grants(&[sid.0]) {
+            Ok(true) => tracing::info!("removed a legacy window-station ACE of the AppContainer"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, "could not remove a legacy window-station ACE of the AppContainer"),
+        }
+        match winsta::allow_cursor().and_then(|g| Ok((g, winsta::cursor_capability_sid()?))) {
+            Ok((grant, cap)) => {
+                cursor_grant = Some(grant);
+                report.capabilities.push(winsta::CURSOR_CAPABILITY.to_owned());
+                cap_sids.push(cap);
             }
-        };
+            Err(e) => tracing::warn!(error = %e, "could not let the AppContainer capture the cursor"),
+        }
 
         report.loopback = sync_loopback(&container_name, crate::loopback_exempt_for(policy))?;
 

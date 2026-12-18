@@ -181,6 +181,11 @@ pub(crate) fn dacl_covers(dacl: *const ACL, sids: &[PSID], wanted: u32, is_dir: 
     })
 }
 
+/// Does the DACL hold an allow ACE for `sid`?
+pub(crate) fn dacl_names(dacl: *const ACL, sid: PSID) -> bool {
+    for_each_ace(dacl, |_, _, _, ace_sid| sid_eq(ace_sid, sid))
+}
+
 /// Options for [`ensure`].
 pub struct EnsureOpts {
     /// Accept `ALL APPLICATION PACKAGES` ACEs as sufficient (non-LPAC).

@@ -47,7 +47,8 @@ pub use crate::ledger::{AclGrant, AclLedger, GrantAccess};
 pub use crate::vdrive::{DriveMapping, VirtualDrive, VirtualDriveGuard, host_any, map_any, mapping_for};
 #[cfg(windows)]
 pub use crate::windows::{
-    capability_sid_string, delete_appcontainer_profile, is_loopback_exempt, revoke_ledger, set_loopback_exemption,
+    capability_sid_string, delete_appcontainer_profile, is_loopback_exempt, remove_legacy_window_station_grants,
+    revoke_ledger, set_loopback_exemption,
 };
 
 #[cfg(unix)]

@@ -339,6 +339,23 @@ fn restore_from_trash(from: PathBuf, to: PathBuf, cx: &mut App) {
     .detach();
 }
 
+/// Hermes 1.1.0 granted each game's AppContainer an ACE on the window station, which makes
+/// Chromium-based apps (Edge, VS Code...) close at start-up while it exists. One left behind by
+/// a crash or an update is removed once per run, the first time the instances are listed.
+fn remove_legacy_window_station_grants(ids: &[InstanceId]) {
+    #[cfg(windows)]
+    {
+        static DONE: std::sync::Once = std::sync::Once::new();
+        DONE.call_once(|| match hermes_sandbox::remove_legacy_window_station_grants(ids) {
+            Ok(true) => tracing::info!("removed legacy window-station ACEs of instance AppContainers"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("could not remove legacy window-station ACEs: {e}"),
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = ids;
+}
+
 fn load_all(repo: &InstanceRepo, icons: &hermes_instance::IconLibrary) -> Result<Loaded, InstanceError> {
     let groups_file = repo.groups()?;
     let mut groups: Vec<Group> = groups_file
@@ -348,9 +365,11 @@ fn load_all(repo: &InstanceRepo, icons: &hermes_instance::IconLibrary) -> Result
         .collect();
     let mut instances = Vec::new();
     let mut broken = Vec::new();
+    let mut ids = Vec::new();
     for item in repo.list()? {
         match item {
             ListedInstance::Ok(inst) => {
+                ids.push(inst.config.instance.id.clone());
                 let pt = playtime::load_playtime(&inst.dir);
                 let mut vm = to_vm(&inst.config, &inst.dir, inst.read_only, &pt, icons);
                 if !groups.iter().any(|g| g.id == vm.group) {
@@ -364,6 +383,7 @@ fn load_all(repo: &InstanceRepo, icons: &hermes_instance::IconLibrary) -> Result
             }
         }
     }
+    remove_legacy_window_station_grants(&ids);
     if instances.iter().any(|i| i.group.is_empty()) {
         groups.push(Group { id: String::new(), name: String::new(), collapsed: false });
     }

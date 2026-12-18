@@ -53,7 +53,8 @@ Other items:
   without it); the desktop-apps microphone privacy switch is the only gate
   (`tests/microphone_wasapi.rs`, ignored: needs a microphone).
 - `appcontainer_name(&InstanceId)` -> `HermesClient.<instance-id>` (truncated + FNV-1a hash if > 64 chars).
-- Windows only: `revoke_ledger(path)`, `delete_appcontainer_profile(&InstanceId)`.
+- Windows only: `revoke_ledger(path)`, `delete_appcontainer_profile(&InstanceId)`,
+  `remove_legacy_window_station_grants(&[InstanceId])` (call at startup, see step 4 below).
 - `AclLedger`, `AclGrant`, `GrantAccess`, `windows_mitigations(block_low_label_images)`,
   `blocks_low_label_images_by_default(profile)`, `SpawnOptions::{blocks_low_label_images, mitigations}(profile)`,
   `SpawnReport::low_label_images_blocked`.
@@ -150,10 +151,21 @@ while a sandboxed game runs, the Hermes data root is mapped to a drive letter an
    window station, which `WinSta0` grants only to the logon SID, so inside the AppContainer both
    failed with `ERROR_ACCESS_DENIED` and the captured (hidden) cursor left the game window
    (GLFW/LWJGL 3 and LWJGL 2 confine it with `ClipCursor` and re-centre it with `SetCursorPos`).
-   No `JOB_OBJECT_UILIMIT_*` flag is involved (each one alone, measured). `spawn` adds an ACE
-   for the container SID with exactly `WINSTA_WRITEATTRIBUTES` before `CreateProcessW` (the
-   access is evaluated when the process connects to the window station) and removes the
-   container's ACEs when the `GameProcess` is dropped (`windows/winsta.rs`). The rest of that
+   No `JOB_OBJECT_UILIMIT_*` flag is involved (each one alone, measured). `spawn` puts the
+   Hermes-only capability `hermesClientCursorCapture` (SID from `DeriveCapabilitySidsFromName`,
+   listed in `SpawnReport::capabilities`) in the token and grants that capability SID exactly
+   `WINSTA_WRITEATTRIBUTES` before `CreateProcessW` (the access is evaluated when the process
+   connects to the window station). The ACE is shared and reference-counted: the last
+   `GameProcess` dropped removes it (`windows/winsta.rs`).
+   **Never an ACE for the container SID:** any `S-1-15-2-*` ACE on `WinSta0` (even a made-up
+   SID, first or last, with or without `NP`) makes every Chromium-based app started meanwhile
+   (Edge, VS Code, Electron apps) close: the GPU process exits with `0xE0000008` until the
+   browser gives up ("GPU process isn't usable") with `0x80000003`. A capability or user SID ACE
+   does not (measured with Edge on 26200). 1.1.0 granted the container SID, so other apps closed
+   while a game ran. `spawn` removes such a leftover for the instance it starts, and
+   `remove_legacy_window_station_grants(&[InstanceId])` (called by the app when it lists the
+   instances) for every instance. Checked by `window_station_grants_the_cursor_capability_not_the_container`
+   (`tests/cursor_clip.rs`, ignored). The rest of that
    right stays closed by the Job: `SYSTEMPARAMETERS` (`SystemParametersInfo` writes),
    `DISPLAYSETTINGS` (Strict) and the clipboard limits. `SetCursorPos` is also refused (UIPI,
    no error code) while a higher-IL window has the focus; the game only re-centres the cursor

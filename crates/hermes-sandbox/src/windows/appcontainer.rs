@@ -30,7 +30,7 @@ pub fn capability_sid_string(c: Capability) -> Result<String, SandboxError> {
 }
 
 /// Derives the capability SID (not the group SID) for `name`.
-fn derive_capability_sid(name: &str) -> Result<LocalSid, SandboxError> {
+pub(crate) fn derive_capability_sid(name: &str) -> Result<LocalSid, SandboxError> {
     let wname = wide(name)?;
     let mut groups: *mut PSID = std::ptr::null_mut();
     let mut group_count = 0u32;
@@ -82,6 +82,15 @@ pub fn create_or_derive(name: &str) -> Result<FreeSidGuard, SandboxError> {
         }
         Err(e) => Err(fail(e.code().0 as u32, format!("CreateAppContainerProfile: {}", e.message()))),
     }
+}
+
+/// SID of the AppContainer `name`, whether or not its profile exists.
+pub(crate) fn derive_sid(name: &str) -> Result<FreeSidGuard, SandboxError> {
+    let wname = wide(name)?;
+    // SAFETY: NUL-terminated name; the SID is freed by `FreeSidGuard`.
+    unsafe { DeriveAppContainerSidFromAppContainerName(pcwstr(&wname)) }
+        .map(FreeSidGuard)
+        .map_err(|e| os_err("DeriveAppContainerSidFromAppContainerName", e))
 }
 
 /// Deletes an instance's AppContainer profile (when the instance is deleted).
