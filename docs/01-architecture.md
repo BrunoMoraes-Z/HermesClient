@@ -547,6 +547,7 @@ Inside an AppContainer, `Path.toRealPath()` fails because the JDK calls `FindFir
 │   ├── indexes/<id>.json
 │   ├── objects/<first 2 hex>/<sha1>
 │   ├── virtual/legacy/...       # for asset indexes with "virtual": true
+│   ├── skins/<2 hex>/<hash>     # skins and capes cached by the game itself (the only part it may write)
 │   └── log_configs/client-1.12.xml ...
 ├── versions/<id>/<id>.jar       # client.jar per version (and processed loader jars)
 ├── java/                        # managed runtimes: <vendor>-<major>-<os>-<arch>/

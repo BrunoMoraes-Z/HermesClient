@@ -179,6 +179,7 @@ Proposed on-disk layout (Hermes root under `%LOCALAPPDATA%\Hermes`, never under 
   java\<runtime>\       ← RX for capability "hermesSharedRuntime" (managed runtimes, see 04 §2.4)
   libraries\            ← RX for capability "hermesSharedLibs"
   assets\               ← RX for capability "hermesSharedLibs"
+    skins\              ← RW: skin/cape cache the game downloads into (shared by all instances)
   instances\<id>\
     .hermes\            ← launcher ONLY (integrity manifest, policy)
     natives\            ← RX for the instance SID (extracted by the launcher)
@@ -189,6 +190,7 @@ Proposed on-disk layout (Hermes root under `%LOCALAPPDATA%\Hermes`, never under 
 ```
 
 - Granting via `SetEntriesInAclW` + `SetNamedSecurityInfoW` with `EXPLICIT_ACCESS_W` (`TRUSTEE_IS_SID`, `SUB_CONTAINERS_AND_OBJECTS_INHERIT` inheritance).
+- **`assets\skins` is the one writable shared folder.** Minecraft saves every downloaded skin and cape to `<assetsDir>/skins/<xx>/<hash>` and does not load a texture it cannot save. The launcher creates the folder before the grant (removing any link found in its place). *Accepted risk:* the game does not revalidate cached files, so a malicious mod in one instance can replace a skin or cape that other instances then show, and hand them a crafted image to decode. A per-instance cache would need a path redirection that also covers `java.io` (the NIO shim does not).
 - **Shared resources get an ACE for a custom capability SID**, derived with `DeriveCapabilitySidsFromName`, not for each instance SID: we apply the ACL **once** (without rewriting the `libraries/` tree for every instance) and revoke centrally. The precedent is Chromium's `lpacChromeInstallFiles`. **[to be validated with a prototype]**: that custom capabilities work outside MSIX packages when passed in `SECURITY_CAPABILITIES`. Chromium does this with an unpackaged executable, so the expectation is positive. *F1 status:* the prototype grants per-instance-SID ACEs (see §2.7); custom capabilities are still TODO.
 - For LPAC, the Java runtime folder and the DLLs it loads also need RX via a capability, because `ALL APPLICATION PACKAGES` does not apply.
 - **Known traversal problem:** the AppContainer token has `SeChangeNotifyPrivilege` (*bypass traverse checking*), so opening `C:\Users\u\AppData\Local\Hermes\instances\x\minecraft\options.txt` works without ACEs on the ancestors. But **listing** or **canonicalizing** ancestors fails. *Measured by the prototype (§2.7):* `Path.toRealPath()` fails with `AccessDeniedException` on every JDK tested, and JDK 24+ cannot even initialize `java.security`. This is what motivated the virtual-drive decision (§2.8).

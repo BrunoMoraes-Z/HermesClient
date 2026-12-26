@@ -88,6 +88,25 @@ impl InstanceLayout {
     }
 }
 
+/// Skin and cape cache of the game (`<assetsDir>/skins`), shared by every instance.
+fn skins_cache_dir(dirs: &DataDirs) -> PathBuf {
+    dirs.assets().join("skins")
+}
+
+/// Creates the skin cache: a grant needs an existing folder, and the game cannot create it
+/// inside the read-only `assets`.
+///
+/// A link in its place is removed first. The sandboxed game may write this folder, so a link
+/// there must never decide which host folder receives the next read-write grant.
+pub(crate) fn ensure_skins_cache(dirs: &DataDirs) -> Result<()> {
+    let dir = skins_cache_dir(dirs);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        // Removes the link itself, never its target.
+        std::fs::remove_dir(&dir).or_else(|_| std::fs::remove_file(&dir)).map_err(crate::error::io_err(&dir))?;
+    }
+    std::fs::create_dir_all(&dir).map_err(crate::error::io_err(&dir))
+}
+
 /// Everything resolved, downloaded and extracted; ready for [`crate::launch`].
 /// Holds the instance lock (released when the session ends or this is dropped).
 #[derive(Debug)]
@@ -347,7 +366,9 @@ impl PreparedLaunch {
         if let Some(parent) = self.files.client_jar.parent() {
             read_only.push(map(parent));
         }
-        let mut read_write = vec![map(&l.game_dir), map(&l.home), map(&l.tmp)];
+        // `assets/skins` is the game's download cache for skins and capes: it drops a texture it
+        // cannot save. The rest of `assets` stays read-only (docs/02 §2.1.5).
+        let mut read_write = vec![map(&l.game_dir), map(&l.home), map(&l.tmp), map(&skins_cache_dir(&self.dirs))];
         read_write.extend(self.natives_writable.iter().map(|d| map(d)));
 
         for u in &unknown {
@@ -700,6 +721,47 @@ mod tests {
         // Unicode user names.
         let u = [DriveMapping::new('Z', r"C:\Users\Jürgen\Hermes\data")];
         assert_eq!(map_embedded_paths(r"-Dp=C:\USERS\JÜRGEN\Hermes\data\x", &u).as_deref(), Some(r"-Dp=Z:\x"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn only_the_skin_cache_of_assets_is_writable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prepared = fabric_like(tmp.path(), 21);
+        let mappings = [DriveMapping::new('Z', &prepared.dirs.root)];
+        let fs = prepared.build_plan(&|p: &Path| hermes_sandbox::map_any(&mappings, p)).unwrap().plan.fs;
+        assert!(fs.read_write.contains(&PathBuf::from(r"Z:\assets\skins")), "{:?}", fs.read_write);
+        assert!(!fs.read_write.contains(&PathBuf::from(r"Z:\assets")));
+        assert!(fs.read_only.contains(&PathBuf::from(r"Z:\assets")));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn skin_cache_is_a_real_folder_even_if_a_link_took_its_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs =
+            DataDirs { root: tmp.path().join("data"), config: tmp.path().join("c"), cache: tmp.path().join("k") };
+        ensure_skins_cache(&dirs).unwrap();
+        let skins = skins_cache_dir(&dirs);
+        assert!(skins.is_dir());
+
+        let target = tmp.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), "x").unwrap();
+        std::fs::remove_dir(&skins).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&skins)
+            .arg(&target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(made.success(), "mklink /J failed");
+
+        ensure_skins_cache(&dirs).unwrap();
+        assert!(!std::fs::symlink_metadata(&skins).unwrap().file_type().is_symlink());
+        assert!(skins.is_dir());
+        assert!(target.join("keep.txt").is_file(), "the link's target is untouched");
     }
 
     #[test]

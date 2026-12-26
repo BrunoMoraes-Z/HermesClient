@@ -309,6 +309,7 @@ pub async fn prepare(
         &mut warnings,
     ))
     .await?;
+    crate::plan::ensure_skins_cache(&ctx.dirs)?;
     // Jar mods / Forge ≤ 1.5.2 / FML runtime files: the patched jar replaces the vanilla one.
     if let Some(l) = crate::send_boxed(crate::legacy::prepare_legacy(
         ctx,
