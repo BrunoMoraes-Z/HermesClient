@@ -9,7 +9,7 @@ use hermes_tunnel::{
 };
 use iroh::SecretKey;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::watch;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -222,11 +222,20 @@ async fn host_start_errors() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn world_closing_is_reported_and_port_can_change() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
     let (hn, gn) = (node().await, node().await);
-    let (session, _) = host(&hn, port, false).await;
-    drop(listener);
+    // The world is closed, but its port stays ours (bound, not listening): tests running in
+    // parallel bind ephemeral ports and could otherwise take it and answer in its place.
+    let (session, _closed) = loop {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (session, _) = host(&hn, port, false).await;
+        drop(listener);
+        let closed = TcpSocket::new_v4().unwrap();
+        if closed.bind(([127, 0, 0, 1], port).into()).is_ok() {
+            break (session, closed);
+        }
+        session.stop(); // Taken in between: start over on another port.
+    };
     let g = join(&gn, session.ticket(), "Bruno").await;
     wait_guest(&mut g.subscribe(), |s| s.phase == GuestPhase::Connected).await;
     let mut tcp = TcpStream::connect(g.local_addr()).await.unwrap();
