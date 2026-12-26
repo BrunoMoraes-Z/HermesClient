@@ -193,7 +193,7 @@ minisign -V -p crates/hermes-update/keys/release.pub -m latest.json
 4. **Next start** — `hermes.exe.old`/`.new` leftovers and installed packages are removed.
 
 Settings → *About & updates*: current version, *Check now*, status/progress, release notes,
-*Restart to update*, *Check for updates automatically* (startup + daily, default on), and the
+*Restart to update*, *Check for updates automatically* (startup + hourly, default on), and the
 channel (*Stable* / *Pre-release*). Preferences are stored in `config.toml`:
 
 ```toml

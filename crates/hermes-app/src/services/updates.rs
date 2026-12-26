@@ -2,7 +2,7 @@
 //!
 //! The [`Updates`] entity lives in the [`UpdatesModel`] global. At startup [`init`] cleans up after
 //! a previous update (old executable, installed packages), restores a staged update ("Restart to
-//! update") and, when enabled, checks for a new version in the background (then once a day).
+//! update") and, when enabled, checks for a new version in the background (then once an hour).
 //! Mock mode never touches the network.
 
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use crate::settings::AppSettings;
 /// Version of the running launcher.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(8);
-const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_TICK: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq)]
