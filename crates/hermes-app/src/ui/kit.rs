@@ -247,7 +247,8 @@ pub fn radio_dot(active: bool, c: &Palette) -> Div {
         .when(active, |d| d.child(div().size(px(6.)).rounded(px(3.)).bg(c.accent)))
 }
 
-/// Radio card (title, description, optional leading icon). Fixed height for level grids.
+/// Radio card (title, description, optional leading icon). `height` is a minimum: long translations
+/// wrap, and cards of one row stretch to the same height.
 #[allow(clippy::too_many_arguments)]
 pub fn radio_card<V: 'static>(
     id: impl Into<ElementId>,
@@ -265,25 +266,25 @@ pub fn radio_card<V: 'static>(
         .flex()
         .flex_col()
         .flex_1()
+        .min_w_0()
         .gap(px(4.))
-        .h(px(height))
+        .min_h(px(height))
         .p(px(12.))
         .rounded(px(10.))
         .border_1()
         .border_color(if active { c.accent } else { c.border })
         .bg(if active { c.accent_soft } else { c.surface })
         .cursor_pointer()
-        .overflow_hidden()
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .when_some(glyph, |d, g| d.child(icon(g, 15., if active { c.accent } else { c.muted })))
-                .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(radio_dot(active, &c)),
         )
-        .child(div().text_size(px(12.)).text_color(c.muted).line_clamp(2).child(desc));
+        .child(div().text_size(px(12.)).text_color(c.muted).child(desc));
     activatable(el, cx, on_select)
 }
 

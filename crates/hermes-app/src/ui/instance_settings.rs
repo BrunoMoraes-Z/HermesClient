@@ -50,10 +50,17 @@ pub struct SettingsState {
     pub notes: Entity<TextareaState>,
     pub args: Entity<TextareaState>,
     pub memory: Entity<SliderState>,
+    /// Typed memory limits (MB), next to the slider.
+    pub min_input: Entity<InputState>,
+    pub max_input: Entity<InputState>,
+    /// Effective `(min, max)` last shown by the slider and the inputs.
+    mem_synced: Option<(u32, u32)>,
     pub env_key: Entity<InputState>,
     pub env_value: Entity<InputState>,
     pub javas: Option<Vec<JavaInstall>>,
     pub detecting: bool,
+    /// [`java_svc::installs_epoch`] of the last detection.
+    javas_epoch: u64,
     pub system_ram_mb: Option<u64>,
     pub mod_count: Option<u32>,
     /// JVM validation of the extra arguments (`-version` run), per line.
@@ -79,12 +86,23 @@ impl SettingsState {
                 .mapping(ValueMapping::Logarithmic)
                 .default_value(SliderValue::Range(1024., 4096.))
         });
+        let min_input = cx.new(|cx| InputState::new(window, cx));
+        let max_input = cx.new(|cx| InputState::new(window, cx));
         let env_key = cx.new(|cx| InputState::new(window, cx));
         let env_value = cx.new(|cx| InputState::new(window, cx));
         let mut subs = Vec::new();
-        subs.push(cx.subscribe(&memory, |s, _, ev: &SliderEvent, cx| {
+        for (input, is_min) in [(&min_input, true), (&max_input, false)] {
+            subs.push(cx.subscribe_in(input, window, move |s, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    s.commit_memory(is_min, window, cx);
+                }
+            }));
+        }
+        subs.push(cx.subscribe_in(&memory, window, |s, _, ev: &SliderEvent, window, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
             let (min, max) = (round_mb(v.start()), round_mb(v.end()));
+            // The config is saved later (debounced): show the dragged values right away.
+            s.show_memory_text(min, max, window, cx);
             s.debounce_save(cx, move |c| {
                 // Only when the section overrides the global values (moving a disabled slider never saves).
                 if c.java.min_memory_mb.is_some() || c.java.max_memory_mb.is_some() {
@@ -124,10 +142,14 @@ impl SettingsState {
             notes,
             args,
             memory,
+            min_input,
+            max_input,
+            mem_synced: None,
             env_key,
             env_value,
             javas: None,
             detecting: false,
+            javas_epoch: java_svc::installs_epoch(),
             system_ram_mb: ram,
             mod_count: None,
             jvm_errors: Vec::new(),
@@ -139,21 +161,9 @@ impl SettingsState {
     }
 
     fn ensure(&mut self, inst: &InstanceVm, window: &mut Window, cx: &mut Context<Self>) {
-        if self.instance_id == inst.id {
-            return;
-        }
-        self.instance_id = inst.id.clone();
-        self.jvm_errors.clear();
-        self.off_confirm = false;
         let cfg = inst.config.as_deref();
-        let name = inst.name.clone();
-        let notes = cfg.map(|c| c.instance.notes.clone()).unwrap_or_default();
-        let args = cfg.map(|c| c.java.extra_jvm_args.join("\n")).unwrap_or_default();
-        self.name.update(cx, |i, cx| i.set_value(name, window, cx));
-        self.notes.update(cx, |i, cx| i.set_value(notes, window, cx));
-        self.args.update(cx, |i, cx| i.set_value(args, window, cx));
         let global = cx.global::<crate::settings::AppSettings>().config.java.clone();
-        let (min, max) = cfg
+        let memory = cfg
             .map(|c| {
                 (
                     c.java.min_memory_mb.unwrap_or(global.min_memory_mb),
@@ -161,7 +171,32 @@ impl SettingsState {
                 )
             })
             .unwrap_or((2048, 8192));
-        self.memory.update(cx, |m, cx| m.set_value(SliderValue::Range(min as f32, max as f32), window, cx));
+        // The values also change outside the inputs (override switch, recommendation, global
+        // settings), so this runs even when the instance is the same.
+        if self.instance_id != inst.id {
+            self.mem_synced = None;
+        }
+        if self.mem_synced != Some(memory) {
+            self.mem_synced = Some(memory);
+            self.show_memory(memory.0, memory.1, window, cx);
+        }
+        // A Java downloaded from the settings must show up here too.
+        if self.javas_epoch != java_svc::installs_epoch() && !self.detecting {
+            self.javas_epoch = java_svc::installs_epoch();
+            self.detect(false, cx);
+        }
+        if self.instance_id == inst.id {
+            return;
+        }
+        self.instance_id = inst.id.clone();
+        self.jvm_errors.clear();
+        self.off_confirm = false;
+        let name = inst.name.clone();
+        let notes = cfg.map(|c| c.instance.notes.clone()).unwrap_or_default();
+        let args = cfg.map(|c| c.java.extra_jvm_args.join("\n")).unwrap_or_default();
+        self.name.update(cx, |i, cx| i.set_value(name, window, cx));
+        self.notes.update(cx, |i, cx| i.set_value(notes, window, cx));
+        self.args.update(cx, |i, cx| i.set_value(args, window, cx));
         // Mods count (recommendation) in the background.
         self.mod_count = None;
         if let Some(game) = inst.game_dir() {
@@ -184,6 +219,43 @@ impl SettingsState {
         if self.javas.is_none() {
             self.detect(false, cx);
         }
+    }
+
+    fn show_memory_text(&mut self, min: u32, max: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.min_input.update(cx, |i, cx| i.set_value(min.to_string(), window, cx));
+        self.max_input.update(cx, |i, cx| i.set_value(max.to_string(), window, cx));
+    }
+
+    fn show_memory(&mut self, min: u32, max: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.memory.update(cx, |m, cx| m.set_value(SliderValue::Range(min as f32, max as f32), window, cx));
+        self.show_memory_text(min, max, window, cx);
+    }
+
+    /// Saves the value typed in the minimum (`is_min`) or maximum input.
+    fn commit_memory(&mut self, is_min: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = self.mem_synced else { return };
+        let input = if is_min { &self.min_input } else { &self.max_input };
+        let text = input.read(cx).value().to_string();
+        let limit = self.system_ram_mb.map(|r| r as u32).unwrap_or(65536);
+        let (min, max) = match parse_memory_mb(&text) {
+            Some(typed) => apply_memory(current, is_min, typed, limit),
+            None => current,
+        };
+        let id = self.instance_id.clone();
+        let editable = AppModels::get(cx).instances.read(cx).get(&id).is_some_and(|i| {
+            !i.read_only
+                && i.config.as_ref().is_some_and(|c| c.java.min_memory_mb.is_some() || c.java.max_memory_mb.is_some())
+        });
+        if !editable || (min, max) == current {
+            self.show_memory_text(current.0, current.1, window, cx);
+            return;
+        }
+        self.mem_synced = Some((min, max));
+        self.show_memory(min, max, window, cx);
+        edit(&id, cx, move |c| {
+            c.java.min_memory_mb = Some(min);
+            c.java.max_memory_mb = Some(max);
+        });
     }
 
     /// Detects installed Javas (`hermes-java`, cached in `<data>/java/detected.json`).
@@ -261,6 +333,34 @@ fn round_mb(v: f32) -> u32 {
     ((v / 256.).round() * 256.).max(MEM_MIN_MB) as u32
 }
 
+/// Memory typed by the user, in MB: `6144`, `6.144`, `6 GB`, `1,5g`.
+fn parse_memory_mb(text: &str) -> Option<u32> {
+    let t = text.trim().to_ascii_lowercase();
+    let t = t.strip_suffix('b').unwrap_or(&t);
+    let value = if let Some(gb) = t.strip_suffix('g') {
+        gb.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.)? * 1024.
+    } else {
+        let t = t.strip_suffix('m').unwrap_or(t).trim();
+        // Separators only group thousands (`6.144`): `6.5` is a mistake, not 65 MB.
+        let groups: Vec<&str> = t.split(['.', ',', ' ']).collect();
+        let digits = |g: &&str| !g.is_empty() && g.chars().all(|c| c.is_ascii_digit());
+        if !groups.iter().all(digits) || groups.iter().skip(1).any(|g| g.len() != 3) {
+            return None;
+        }
+        groups.concat().parse::<u32>().ok()?.into()
+    };
+    // `as` saturates, and the caller clamps to the system RAM anyway.
+    Some(value.round() as u32)
+}
+
+/// New `(min, max)` after typing `typed` in one of the inputs: kept within `512..=limit`, the other
+/// value follows so the minimum never exceeds the maximum.
+fn apply_memory((min, max): (u32, u32), is_min: bool, typed: u32, limit: u32) -> (u32, u32) {
+    let floor = MEM_MIN_MB as u32;
+    let v = typed.clamp(floor, limit.max(floor));
+    if is_min { (v, max.max(v)) } else { (min.min(v), v) }
+}
+
 /// One argument per line or separated by spaces (quotes keep spaces).
 pub fn split_args(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -294,6 +394,13 @@ fn arg_lines(text: &str) -> Vec<usize> {
         }
     }
     v
+}
+
+/// A [`tag`] whose text may take several lines.
+fn wrapping_tag(label: impl Into<SharedString>, fg: gpui_kit::Hsla, bg: gpui_kit::Hsla) -> gpui_kit::Div {
+    let mut t = tag("", None, fg, bg).h_auto().min_h(px(26.)).py(px(3.));
+    t.style().flex_shrink = Some(1.);
+    t.child(div().min_w_0().child(label.into()))
 }
 
 fn card(c: &Palette) -> gpui_kit::Div {
@@ -746,10 +853,10 @@ impl HermesApp {
             let is_rec = recommended.as_ref().is_some_and(|r| r.path == j.path);
             let badge: Option<AnyElement> = match &compat {
                 Compatibility::Blocked(issue) => {
-                    Some(tag(i18n.message(&issue.message()), None, c.danger, c.danger_soft).into_any_element())
+                    Some(wrapping_tag(i18n.message(&issue.message()), c.danger, c.danger_soft).into_any_element())
                 }
                 Compatibility::Warning(w) if !w.is_empty() => {
-                    Some(tag(i18n.message(&w[0].message()), None, c.warning, c.warning_soft).into_any_element())
+                    Some(wrapping_tag(i18n.message(&w[0].message()), c.warning, c.warning_soft).into_any_element())
                 }
                 _ if is_rec => Some(tag(t(cx, "java-recommended"), None, c.success, c.success_soft).into_any_element()),
                 _ => None,
@@ -781,6 +888,7 @@ impl HermesApp {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(8.))
                                     .child(
@@ -788,7 +896,7 @@ impl HermesApp {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(format!("{} {}", j.vendor, j.version)),
                                     )
-                                    .when_some(badge, |d, b| d.child(b)),
+                                    .when_some(badge, |d, b| d.child(div().min_w_0().max_w_full().child(b))),
                             )
                             .child(
                                 div()
@@ -923,9 +1031,22 @@ impl HermesApp {
         let (rec_min, rec_max) = hermes_java::recommend_memory(ram.unwrap_or(0), mods.unwrap_or(0));
         let issues = hermes_java::validate_memory(min, max, ram, false);
         let gb = |mb: u64| i18n.number(mb as f64 / 1024., 1);
+        let (min_input, max_input) = {
+            let s = st.read(cx);
+            (s.min_input.clone(), s.max_input.clone())
+        };
+        let mem_field = |label: SharedString, input: &Entity<InputState>| {
+            div().flex().flex_col().gap(px(4.)).child(div().text_size(px(12.)).text_color(c.muted).child(label)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().w(px(92.)).child(Input::new(input).disabled(locked || !override_mem)))
+                    .child(div().text_color(c.muted).child("MB")),
+            )
+        };
         let ram_text = ram.map(|r| format!("{} GB", gb(r))).unwrap_or_else(|| "—".into());
         let iid_rec = inst.id.clone();
-        let st_rec = st.clone();
         let issue_rows: Vec<AnyElement> = issues
             .iter()
             .map(|i| {
@@ -958,30 +1079,8 @@ impl HermesApp {
                         div()
                             .flex()
                             .gap(px(14.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "memory-min")))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(format!("{} MB", i18n.number(min as f64, 0))),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "memory-max")))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(format!("{} MB", i18n.number(max as f64, 0))),
-                                    ),
-                            ),
+                            .child(mem_field(t(cx, "memory-min"), &min_input))
+                            .child(mem_field(t(cx, "memory-max"), &max_input)),
                     ),
             )
             .children(issue_rows)
@@ -993,7 +1092,7 @@ impl HermesApp {
                     .text_size(px(12.))
                     .text_color(c.muted)
                     .child(icon(IconName::Sparkles, 14., c.success))
-                    .child(div().flex_1().child(ta(
+                    .child(div().flex_1().min_w_0().child(ta(
                         cx,
                         "memory-recommendation",
                         crate::args![
@@ -1012,12 +1111,7 @@ impl HermesApp {
                             cx,
                         )
                         .when(!locked, |b| {
-                            b.on_click(cx.listener(move |_, _, window, cx| {
-                                st_rec.update(cx, |s, cx| {
-                                    s.memory.update(cx, |m, cx| {
-                                        m.set_value(SliderValue::Range(rec_min as f32, rec_max as f32), window, cx)
-                                    })
-                                });
+                            b.on_click(cx.listener(move |_, _, _, cx| {
                                 edit(&iid_rec, cx, move |c| {
                                     c.java.min_memory_mb = Some(rec_min);
                                     c.java.max_memory_mb = Some(rec_max);
@@ -1054,7 +1148,7 @@ impl HermesApp {
                     .flex_basis(px(0.))
                     .min_w_0()
                     .gap(px(4.))
-                    .h(px(64.))
+                    .min_h(px(64.))
                     .p(px(12.))
                     .rounded(px(10.))
                     .border_1()
@@ -1068,7 +1162,7 @@ impl HermesApp {
                             .child(radio_dot(active, &c))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, title))),
                     )
-                    .child(div().truncate().text_size(px(12.)).text_color(c.muted).child(t(cx, desc)))
+                    .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, desc)))
                     .when(!locked && override_gc, |d| {
                         d.cursor_pointer().on_click(move |_, _, cx| edit(&iid, cx, move |c| c.java.gc = Some(p)))
                     })
@@ -2071,6 +2165,26 @@ fn disable_server_packs(inst: &InstanceVm, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_typed_memory() {
+        assert_eq!(parse_memory_mb("6144"), Some(6144));
+        assert_eq!(parse_memory_mb(" 6.144 MB "), Some(6144));
+        assert_eq!(parse_memory_mb("6 GB"), Some(6144));
+        assert_eq!(parse_memory_mb("1,5g"), Some(1536));
+        assert_eq!(parse_memory_mb(""), None);
+        assert_eq!(parse_memory_mb("abc"), None);
+        assert_eq!(parse_memory_mb("6.5"), None);
+        assert_eq!(parse_memory_mb("-1g"), None);
+    }
+
+    #[test]
+    fn typed_memory_is_clamped_and_ordered() {
+        assert_eq!(apply_memory((1024, 4096), true, 6000, 16384), (6000, 6000));
+        assert_eq!(apply_memory((2048, 4096), false, 1024, 16384), (1024, 1024));
+        assert_eq!(apply_memory((1024, 4096), false, 99999, 16384), (1024, 16384));
+        assert_eq!(apply_memory((1024, 4096), true, 1, 16384), (512, 4096));
+    }
 
     #[test]
     fn splits_arguments_and_lines() {
