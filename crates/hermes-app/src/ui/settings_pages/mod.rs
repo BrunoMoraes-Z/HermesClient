@@ -7,5 +7,6 @@ pub mod behavior;
 pub mod downloads;
 pub mod experimental;
 pub mod java;
+mod release_notes;
 pub mod sandbox;
 pub mod shortcuts;

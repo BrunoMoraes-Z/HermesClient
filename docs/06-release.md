@@ -88,12 +88,14 @@ Uninstaller: `uninstall.exe` (`/S` for silent).
    2. runs the tests, builds the installer and the portable zip (`scripts/package-windows.ps1`) with
       the Microsoft client ID and the CurseForge API key baked in (`HERMES_BUILD_*`, read with
       `option_env!`);
-   3. creates a **draft** release with generated notes and uses them as the manifest notes;
+   3. creates a **draft** release whose notes come from `scripts/release-notes.ps1` (the `feat`,
+      `fix` and `perf` commit subjects since the previous tag) and uses them as the manifest notes;
+      write those subjects for users, because the launcher shows them;
    4. writes `latest.json` with `hermes-release manifest` (sizes and SHA-256 computed from the files);
    5. signs it with `hermes-release sign --key-env HERMES_UPDATE_SIGNING_KEY --expect-pubkey crates/hermes-update/keys/release.pub`
       (refuses a secret that does not match the committed public key) and verifies the result;
    6. uploads everything and publishes the release (`--latest` for stable releases).
-4. Edit the release notes on GitHub if needed.
+4. Edit the release notes on GitHub if needed (the launcher keeps showing the signed manifest notes).
 
 Secrets of the `production` environment (*Settings → Environments → production*). The first two
 hold the same values as the local `.env`:

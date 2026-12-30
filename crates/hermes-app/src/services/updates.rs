@@ -130,12 +130,15 @@ impl Updates {
 
     fn startup(&mut self, cx: &mut Context<Self>) {
         if self.mock {
-            // Screenshots: `HERMES_MOCK_UPDATE=<version>` shows that version as available.
+            // Screenshots: `HERMES_MOCK_UPDATE=<version>` shows that version as available, with the
+            // notes in the file named by `HERMES_MOCK_UPDATE_NOTES`.
             if let Some(version) = std::env::var("HERMES_MOCK_UPDATE").ok().and_then(|v| Version::parse(&v).ok()) {
                 self.status = UpdateStatus::Available(UpdateInfo {
                     version,
                     channel: Self::channel(cx),
-                    notes: String::new(),
+                    notes: std::env::var_os("HERMES_MOCK_UPDATE_NOTES")
+                        .and_then(|p| std::fs::read_to_string(p).ok())
+                        .unwrap_or_default(),
                     notes_url: None,
                     pub_date: None,
                     assets: None,

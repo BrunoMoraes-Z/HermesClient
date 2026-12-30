@@ -333,6 +333,8 @@ mod tests {
             file: zip.clone(),
             size: bytes.len() as u64,
             sha256: sha,
+            notes: String::new(),
+            notes_url: None,
         };
         let install = InstallKind::Portable { exe: exe.clone() };
         assert!(matches!(apply(&staged, &install, &Version::new(1, 0, 0)), Err(UpdateError::Downgrade { .. })));

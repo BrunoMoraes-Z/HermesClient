@@ -5,8 +5,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
-    div, linear_color_stop, linear_gradient, px, rgb,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, div, linear_color_stop, linear_gradient, px, rgb,
 };
 use hermes_core::UpdateChannel;
 
@@ -15,13 +15,14 @@ use crate::i18n::{I18n, t, ta};
 use crate::services::updates::{self, UpdateStatus, Updates};
 use crate::theme::{Palette, colors};
 use crate::ui::kit::{Tone, activatable, banner, format_bytes, page_title, section, segmented, setting_row};
+use crate::ui::settings_pages::release_notes;
 use crate::ui::widgets::toggle_switch;
 use crate::ui::widgets::{ButtonKind, button, icon, progress_bar, spinner};
 
 /// Release list (fallback "release notes" link and manual download for unmanaged copies).
 const RELEASES_URL: &str = "https://github.com/BrunoMoraes-Z/HermesClient/releases";
-/// Release notes longer than this are cut (the full text is one click away).
-const NOTES_PREVIEW_CHARS: usize = 600;
+/// Height of the release notes box; longer notes scroll.
+const NOTES_MAX_HEIGHT: f32 = 240.;
 
 pub const LINKS: [(&str, &str); 4] = [
     ("settings-about-link-license", "https://www.apache.org/licenses/LICENSE-2.0"),
@@ -125,16 +126,6 @@ pub fn render(app: &mut HermesApp, _window: &mut Window, cx: &mut Context<Hermes
                 .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "settings-about-name-notice"))),
         )
         .into_any_element()
-}
-
-fn notes_preview(notes: &str) -> String {
-    let notes = notes.trim();
-    if notes.chars().count() <= NOTES_PREVIEW_CHARS {
-        return notes.to_owned();
-    }
-    let mut cut: String = notes.chars().take(NOTES_PREVIEW_CHARS).collect();
-    cut.push('…');
-    cut
 }
 
 fn link_button(id: &'static str, label: SharedString, url: String, cx: &mut Context<HermesApp>) -> AnyElement {
@@ -268,6 +259,7 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
             (ta(cx, "settings-updates-downloading", crate::args![("version", info.version.to_string())]), None, control)
         }
         UpdateStatus::Ready(staged) => {
+            notes = Some((staged.notes.clone(), staged.notes_url.clone()));
             let control = if game_running {
                 button(
                     "upd-restart",
@@ -341,7 +333,7 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
     .when(!enabled, |d| d.child(banner(Tone::Info, t(cx, "update-no-key"), None, &c)))
     .when(enabled, |d| d.child(status_row))
     .when_some(notes, |d, (text, url)| {
-        let text = notes_preview(&text);
+        let blocks = release_notes::parse(&text);
         let url = url.unwrap_or_else(|| RELEASES_URL.to_owned());
         d.child(
             div()
@@ -356,7 +348,24 @@ fn updates_section(app: &mut HermesApp, cx: &mut Context<HermesApp>) -> AnyEleme
                 .child(
                     div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(t(cx, "settings-updates-notes")),
                 )
-                .when(!text.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(c.muted).child(text)))
+                .child(if blocks.is_empty() {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c.subtle)
+                        .child(t(cx, "settings-updates-notes-empty"))
+                        .into_any_element()
+                } else {
+                    div()
+                        .id("upd-notes-body")
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .max_h(px(NOTES_MAX_HEIGHT))
+                        .overflow_y_scroll()
+                        .text_size(px(12.))
+                        .children(release_notes::elements(blocks, &c))
+                        .into_any_element()
+                })
                 .child(div().flex().child(link_button("upd-notes", t(cx, "settings-updates-notes-link"), url, cx))),
         )
     })

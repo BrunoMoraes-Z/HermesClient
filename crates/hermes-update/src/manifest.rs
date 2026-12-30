@@ -38,7 +38,7 @@ pub struct Manifest {
     /// RFC 3339 time after which clients refuse the manifest (protects against freeze attacks).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires: Option<String>,
-    /// Release notes (Markdown, shown as plain text).
+    /// Release notes (Markdown; the launcher renders headings, lists, bold and code).
     #[serde(default)]
     pub notes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

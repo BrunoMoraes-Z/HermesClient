@@ -26,6 +26,7 @@ settings-updates-applying = Instalando a atualização…
 settings-updates-applying-short = Reiniciando…
 settings-updates-notes = Novidades
 settings-updates-notes-link = Notas completas da versão
+settings-updates-notes-empty = Esta versão não tem descrição.
 settings-updates-auto = Procurar atualizações automaticamente
 settings-updates-auto-desc = Verifica ao iniciar e a cada hora. As atualizações só são instaladas quando você escolhe reiniciar.
 settings-updates-channel = Canal de atualização

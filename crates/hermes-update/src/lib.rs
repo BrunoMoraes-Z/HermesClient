@@ -201,6 +201,11 @@ pub struct StagedUpdate {
     pub file: PathBuf,
     pub size: u64,
     pub sha256: String,
+    /// Release notes, so they can still be read before restarting.
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub notes_url: Option<String>,
 }
 
 impl StagedUpdate {
@@ -362,6 +367,8 @@ impl Updater {
             file,
             size: asset.size,
             sha256: asset.sha256.clone(),
+            notes: info.notes.clone(),
+            notes_url: info.notes_url.clone(),
         };
         let pending = dir.join(PENDING_FILE);
         let json = serde_json::to_vec_pretty(&staged).map_err(|e| UpdateError::InvalidManifest(e.to_string()))?;

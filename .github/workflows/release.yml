@@ -36,6 +36,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The release notes are built from the commits since the previous tag.
+          fetch-depth: 0
 
       - name: Install the pinned toolchain
         run: |
@@ -95,10 +98,10 @@ jobs:
       - name: Create the draft release
         shell: pwsh
         run: |
-          $flags = @("--draft", "--generate-notes", "--title", "Hermes Client $env:VERSION", "--verify-tag")
+          ./scripts/release-notes.ps1 -To $env:TAG -Repository "${{ github.repository }}" -OutFile dist/notes.md
+          $flags = @("--draft", "--notes-file", "dist/notes.md", "--title", "Hermes Client $env:VERSION", "--verify-tag")
           if ($env:PRERELEASE -eq "true") { $flags += "--prerelease" }
           gh release create $env:TAG @flags
-          gh release view $env:TAG --json body --jq .body | Out-File -Encoding utf8 dist/notes.md
 
       - name: Write the update manifest
         shell: pwsh
