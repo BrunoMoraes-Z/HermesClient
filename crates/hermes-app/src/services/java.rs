@@ -1,4 +1,79 @@
-//! Java helpers for the instance screens (detection through `hermes-java`).
+//! Java helpers for the instance and settings screens (detection and downloads through
+//! `hermes-java`).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use gpui_kit::App;
+use hermes_core::Message;
+use hermes_core::jobs::JobKind;
+use hermes_java::{RuntimeInstaller, RuntimeProvider, RuntimeRequest};
+
+use crate::services::errors::user_error;
+use crate::services::{AppModels, JobRequest, Services};
+
+/// Bumped after a download, so screens holding a list of installed Javas detect again.
+static INSTALLS_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub fn installs_epoch() -> u64 {
+    INSTALLS_EPOCH.load(Ordering::Relaxed)
+}
+
+/// A distribution the user can download from the Java settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Distribution {
+    pub provider: RuntimeProvider,
+    /// Product name (not translated).
+    pub name: &'static str,
+    /// Java majors offered.
+    pub majors: &'static [u32],
+}
+
+pub const DISTRIBUTIONS: [Distribution; 3] = [
+    Distribution { provider: RuntimeProvider::Mojang, name: "Mojang", majors: &[8, 16, 17, 21, 25] },
+    Distribution { provider: RuntimeProvider::Adoptium, name: "Eclipse Temurin", majors: &[8, 11, 17, 21, 25] },
+    Distribution { provider: RuntimeProvider::Azul, name: "Azul Zulu", majors: &[8, 11, 17, 21, 25] },
+];
+
+/// Display name of a managed runtime's origin (`None` for imported copies).
+pub fn distribution_name(provider: RuntimeProvider) -> Option<&'static str> {
+    DISTRIBUTIONS.iter().find(|d| d.provider == provider).map(|d| d.name)
+}
+
+/// Whether a Java download is queued or running.
+pub fn download_active(cx: &App) -> bool {
+    AppModels::get(cx).jobs.read(cx).jobs().any(|j| j.is_active() && j.request.kind == JobKind::InstallJava)
+}
+
+/// Downloads (or updates) a managed runtime as a background job.
+pub fn download(dist: Distribution, major: u32, cx: &mut App) {
+    let services = Services::get(cx);
+    if services.mock || download_active(cx) {
+        return;
+    }
+    let (http, java_dir) = (services.http.clone(), services.dirs.java());
+    let title = Message::new("job-install-java").arg("major", major).arg("vendor", dist.name);
+    AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+        jobs.submit(
+            JobRequest::new(JobKind::InstallJava, title),
+            move |ctx| {
+                let installer = RuntimeInstaller::new(http.clone(), java_dir.clone());
+                async move {
+                    let request = RuntimeRequest::native(major, None);
+                    let sink = ctx.sink();
+                    // Boxed: the installer's future is not `Send` for every lifetime otherwise.
+                    let install: std::pin::Pin<Box<dyn Future<Output = _> + Send + '_>> =
+                        Box::pin(installer.install_from(dist.provider, &request, sink.as_ref(), &ctx.cancel));
+                    install.await.map(|_| ()).map_err(|e| user_error(&e))
+                }
+            },
+            |(), cx| {
+                INSTALLS_EPOCH.fetch_add(1, Ordering::Relaxed);
+                cx.refresh_windows();
+            },
+            cx,
+        );
+    });
+}
 
 /// Java major the game version most likely needs, without the version JSON (header chip,
 /// recommendations). The launcher uses `javaVersion.majorVersion` from the version JSON.

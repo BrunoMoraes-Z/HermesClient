@@ -217,7 +217,9 @@ Preference order when the instance is on **"Automatic"** (implemented: `select_f
 - Response: `binary.package.{link, checksum (sha256), size, name}` (zip/tar.gz) and `binary.installer` (msi/pkg; **do not use**, it installs system-wide). Also `release_name` and `version`.
 - **Gap:** **there is no Temurin 8 aarch64 for macOS nor for Windows** (the API query returned nothing). Native Java 8 on Apple Silicon requires Azul Zulu.
 
-**Provider 3 — Azul Zulu (optional, not implemented).** Covers Java 8 arm64 (macOS/Linux). Metadata API `https://api.azul.com/metadata/v1/zulu/packages/?java_version=8&os=macos&arch=arm&java_package_type=jre&archive_type=zip&latest=true` **[to be confirmed: parameters]**. Prism offers Mojang, Adoptium and Azul in its Java download **[to be confirmed: current list]**.
+**Provider 3 — Azul Zulu.** Implemented, installed only when the user picks it. Metadata API: `GET https://api.azul.com/metadata/v1/zulu/packages/?java_version={major}&os={windows|linux-glibc|macos}&arch={x64|i686|aarch64}&archive_type={zip|tar.gz}&java_package_type={jre|jdk}&latest=true&release_status=ga&availability_types=CA`, then `GET .../packages/{package_uuid}` for `sha256_hash` (the list does not carry it).
+
+**User downloads (Settings → Java and memory).** The user picks Mojang, Temurin or Zulu and a major; `install_from` does not fall back to another provider. When several managed runtimes share a major, launches prefer imported, then Mojang, Temurin, Zulu (`list_managed_preferred`), so for instances in the default (managed) mode a download does not replace a runtime already installed for that major (`Auto` mode still picks the newest version); an instance uses a specific one by selecting it in its Java settings.
 
 **On-disk layout (implemented):**
 

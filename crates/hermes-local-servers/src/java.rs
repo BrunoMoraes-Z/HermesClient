@@ -7,7 +7,7 @@ use hermes_core::ProgressSink;
 use hermes_core::instance::JavaMode;
 use hermes_java::{
     Arch, DiscoverOptions, OsKind, PROBE_TIMEOUT, RuntimeInstaller, RuntimeRequest, SelectPrefs, detect_installs,
-    list_managed, locate_java_home, probe_binary_for, probe_java, select_for,
+    list_managed_preferred, locate_java_home, probe_binary_for, probe_java, select_for,
 };
 use hermes_net::HttpClient;
 use hermes_store::DataDirs;
@@ -75,7 +75,7 @@ pub async fn select_runtime(
 /// Already-installed managed runtime for exactly `major`.
 pub fn find_managed(dirs: &DataDirs, major: u32) -> Option<ServerRuntime> {
     let (os, arch) = (OsKind::current(), Arch::current());
-    list_managed(&dirs.java()).into_iter().find_map(|(dir, meta)| {
+    list_managed_preferred(&dirs.java()).into_iter().find_map(|(dir, meta)| {
         if meta.major != major || meta.os != os || meta.arch != arch {
             return None;
         }

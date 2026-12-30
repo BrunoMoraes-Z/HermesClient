@@ -1,6 +1,6 @@
 //! Settings → Java and memory (global defaults): detected Java installations (`hermes-java`
 //! discovery, cached in `<data>/java/detected.json`), Hermes-managed runtimes, default memory and
-//! garbage collector, extra JVM arguments.
+//! downloads by distribution, garbage collector, extra JVM arguments.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,9 +15,12 @@ use hermes_java::{DiscoverOptions, JavaInstall, JavaSource, RuntimeMeta};
 
 use crate::app::HermesApp;
 use crate::i18n::{I18n, t, ta};
+use crate::services::java::{self as java_svc, DISTRIBUTIONS};
 use crate::services::{AppModels, Services};
 use crate::theme::colors;
-use crate::ui::kit::{Tone, activatable, banner, mono, page_title, pill, radio_card, section, setting_row, stepper};
+use crate::ui::kit::{
+    Tone, activatable, banner, mono, page_title, pill, radio_card, section, segmented, setting_row, stepper,
+};
 use crate::ui::new_instance_view::Load;
 use crate::ui::widgets::{ButtonKind, button, icon};
 
@@ -27,6 +30,10 @@ pub struct JavaPageState {
     ram_mb: Option<u64>,
     args: Entity<InputState>,
     args_locale: Option<Locale>,
+    /// Distribution (index in [`DISTRIBUTIONS`]) and major picked for download.
+    download: (usize, u32),
+    /// [`java_svc::installs_epoch`] of the last detection.
+    epoch: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -47,6 +54,8 @@ impl JavaPageState {
             ram_mb: hermes_java::system_ram_mb(),
             args,
             args_locale: None,
+            download: (0, 21),
+            epoch: java_svc::installs_epoch(),
             _subs: subs,
         };
         this.detect(cx);
@@ -129,6 +138,10 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         let locale = cx.global::<I18n>().locale();
         let p = t(cx, "settings-java-args-placeholder");
         state.update(cx, |s, cx| {
+            if s.epoch != java_svc::installs_epoch() {
+                s.epoch = java_svc::installs_epoch();
+                s.detect(cx);
+            }
             if s.args_locale != Some(locale) {
                 s.args_locale = Some(locale);
                 s.args.update(cx, |i, cx| i.set_placeholder(p, window, cx));
@@ -142,6 +155,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
     let args_input = st.args.clone();
     let managed = st.managed.clone();
     let installs: Load<Vec<JavaInstall>> = st.installs.clone();
+    let (dist_index, major) = st.download;
 
     let list: AnyElement = match &installs {
         Load::Ready(list) if list.is_empty() => {
@@ -234,7 +248,12 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                 .py(px(6.))
                 .child(icon(IconName::Package, 14., c.muted))
                 .child(div().font_weight(FontWeight::MEDIUM).child(format!("Java {} · {}", m.major, m.version_name)))
-                .child(div().text_size(px(12.)).text_color(c.muted).child(m.provider.slug().to_string()))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child(java_svc::distribution_name(m.provider).unwrap_or(m.provider.slug())),
+                )
                 .child(div().flex_1())
                 .child(div().max_w(px(300.)).truncate().text_color(c.subtle).child(mono(dir.display().to_string(), cx)))
                 .into_any_element()
@@ -306,6 +325,78 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
         None => t(cx, "settings-java-ram-unknown"),
     };
 
+    // --- Download a runtime
+    let dist = DISTRIBUTIONS[dist_index];
+    let installed = managed.iter().any(|(_, m)| m.provider == dist.provider && m.major == major);
+    let busy = java_svc::download_active(cx);
+    let dist_picker = {
+        let s = state.clone();
+        segmented(
+            "java-dl-dist",
+            DISTRIBUTIONS.iter().enumerate().map(|(i, d)| (d.name.into(), i == dist_index, true)).collect(),
+            false,
+            cx,
+            move |_, i, _, cx| {
+                s.update(cx, |s, cx| {
+                    s.download.0 = i;
+                    // A major the new distribution does not offer falls back to the current LTS.
+                    if !DISTRIBUTIONS[i].majors.contains(&s.download.1) {
+                        s.download.1 = 21;
+                    }
+                    cx.notify();
+                });
+            },
+        )
+    };
+    let major_picker = {
+        let s = state.clone();
+        segmented(
+            "java-dl-major",
+            dist.majors.iter().map(|m| (format!("Java {m}").into(), *m == major, true)).collect(),
+            false,
+            cx,
+            move |_, i, _, cx| {
+                s.update(cx, |s, cx| {
+                    s.download.1 = dist.majors[i];
+                    cx.notify();
+                });
+            },
+        )
+    };
+    let download_label = match (busy, installed) {
+        (true, _) => "settings-java-downloading",
+        (false, true) => "settings-java-download-again",
+        (false, false) => "settings-java-download-button",
+    };
+    let download_btn =
+        button("java-download", ButtonKind::Primary, Some(IconName::Download), t(cx, download_label), !busy, cx);
+    let download_btn = if busy {
+        download_btn
+    } else {
+        activatable(download_btn, cx, move |_, _, cx| java_svc::download(dist, major, cx))
+    };
+    let dist_desc = match dist.provider {
+        hermes_java::RuntimeProvider::Adoptium => "settings-java-dist-temurin",
+        hermes_java::RuntimeProvider::Azul => "settings-java-dist-zulu",
+        _ => "settings-java-dist-mojang",
+    };
+    let download_section = section(t(cx, "settings-java-download"), Some(t(cx, "settings-java-download-desc")), &c)
+        .child(div().flex().flex_wrap().child(dist_picker))
+        .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, dist_desc)))
+        .child(div().flex().flex_wrap().items_center().gap(px(10.)).child(major_picker).child(download_btn))
+        .when(installed && !busy, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .child(icon(IconName::CircleCheck, 14., c.success))
+                    .child(t(cx, "settings-java-download-installed")),
+            )
+        });
+
     div()
         .flex()
         .flex_col()
@@ -326,6 +417,7 @@ pub fn render(app: &mut HermesApp, window: &mut Window, cx: &mut Context<HermesA
                     .children(managed_rows),
             )
         })
+        .child(download_section)
         .child(
             section(t(cx, "settings-java-memory"), Some(ram_text), &c)
                 .child(setting_row(t(cx, "settings-java-min"), Some(t(cx, "settings-java-min-desc")), min_step, &c))

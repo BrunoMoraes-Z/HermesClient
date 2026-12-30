@@ -1,5 +1,5 @@
 //! Managed Java runtimes: download from the Mojang runtime manifest, with Eclipse Adoptium
-//! (Temurin) as fallback. Installed under `<data>/java/<vendor>-<major>-<os>-<arch>/`.
+//! (Temurin) as fallback, or from the distribution the user picks (Temurin, Azul Zulu). Installed under `<data>/java/<vendor>-<major>-<os>-<arch>/`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,8 @@ pub const MOJANG_RUNTIME_INDEX: &str =
     "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 /// Adoptium API base URL.
 pub const ADOPTIUM_API: &str = "https://api.adoptium.net";
+/// Azul metadata API base URL.
+pub const AZUL_API: &str = "https://api.azul.com";
 /// Metadata file written next to an installed runtime.
 pub(crate) const META_FILE: &str = ".hermes-runtime.json";
 const PARALLEL_DOWNLOADS: usize = 8;
@@ -32,11 +34,16 @@ const PARALLEL_DOWNLOADS: usize = 8;
 pub struct ProviderUrls {
     pub mojang_index: String,
     pub adoptium_api: String,
+    pub azul_api: String,
 }
 
 impl Default for ProviderUrls {
     fn default() -> Self {
-        Self { mojang_index: MOJANG_RUNTIME_INDEX.to_owned(), adoptium_api: ADOPTIUM_API.to_owned() }
+        Self {
+            mojang_index: MOJANG_RUNTIME_INDEX.to_owned(),
+            adoptium_api: ADOPTIUM_API.to_owned(),
+            azul_api: AZUL_API.to_owned(),
+        }
     }
 }
 
@@ -45,6 +52,8 @@ impl Default for ProviderUrls {
 pub enum RuntimeProvider {
     Mojang,
     Adoptium,
+    /// Azul Zulu (only installed when the user asks for it).
+    Azul,
     /// Copied from a system installation by [`crate::import_runtime`].
     Imported,
 }
@@ -54,6 +63,7 @@ impl RuntimeProvider {
         match self {
             Self::Mojang => "mojang",
             Self::Adoptium => "adoptium",
+            Self::Azul => "azul",
             Self::Imported => "imported",
         }
     }
@@ -142,6 +152,20 @@ pub fn list_managed(java_dir: &Path) -> Vec<(PathBuf, RuntimeMeta)> {
         .filter_map(|p| hermes_store::read_json::<RuntimeMeta>(&p.join(META_FILE)).ok().map(|m| (p, m)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// [`list_managed`] in the order the launcher should try them for a major: a runtime the user
+/// downloaded from another distribution never replaces an imported or Mojang one by itself.
+pub fn list_managed_preferred(java_dir: &Path) -> Vec<(PathBuf, RuntimeMeta)> {
+    let mut out = list_managed(java_dir);
+    // Stable: folders of the same provider stay in name order.
+    out.sort_by_key(|(_, m)| match m.provider {
+        RuntimeProvider::Imported => 0,
+        RuntimeProvider::Mojang => 1,
+        RuntimeProvider::Adoptium => 2,
+        RuntimeProvider::Azul => 3,
+    });
     out
 }
 
@@ -290,6 +314,32 @@ pub(crate) fn plan_mojang(manifest: &MojangManifest, limits: &ExtractLimits) -> 
 }
 
 // ---- Adoptium wire format ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AzulListed {
+    pub package_uuid: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AzulPackage {
+    pub name: String,
+    pub download_url: String,
+    pub sha256_hash: String,
+    pub size: u64,
+    pub java_version: Vec<u32>,
+}
+
+/// One downloadable zip/tar.gz of a runtime.
+struct ArchivePackage {
+    name: String,
+    url: String,
+    sha256: String,
+    size: u64,
+    /// Whether `size` is exact enough to reject a download. Azul's metadata is off by a few bytes
+    /// for some packages, so there the SHA-256 alone decides.
+    exact_size: bool,
+    version_name: String,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct AdoptiumPackage {
@@ -454,6 +504,23 @@ impl RuntimeInstaller {
         }
     }
 
+    /// Installs from one distribution, without falling back to another.
+    pub async fn install_from(
+        &self,
+        provider: RuntimeProvider,
+        req: &RuntimeRequest,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledRuntime> {
+        progress.stage(Stage::InstallingJava);
+        match provider {
+            RuntimeProvider::Mojang => self.install_mojang(req, progress, cancel).await,
+            RuntimeProvider::Adoptium => self.install_adoptium(req, progress, cancel).await,
+            RuntimeProvider::Azul => self.install_azul(req, progress, cancel).await,
+            RuntimeProvider::Imported => Err(JavaError::NoRuntime { major: req.major, platform: "imported".into() }),
+        }
+    }
+
     /// Installs from the Mojang runtime manifest (raw files, sha1-verified).
     pub async fn install_mojang(
         &self,
@@ -607,37 +674,119 @@ impl RuntimeInstaller {
         cancel: &CancellationToken,
     ) -> Result<InstalledRuntime> {
         let (asset, pkg) = self.adoptium_asset(req).await?;
+        let pkg = ArchivePackage {
+            name: pkg.name,
+            url: pkg.link,
+            sha256: pkg.checksum,
+            size: pkg.size,
+            exact_size: true,
+            version_name: asset.release_name,
+        };
+        self.install_archive(RuntimeProvider::Adoptium, pkg, req, progress, cancel).await
+    }
+
+    /// Queries the Azul metadata API for the latest `jre` (then `jdk`) build of a major.
+    async fn azul_package(&self, req: &RuntimeRequest) -> Result<ArchivePackage> {
+        let no_runtime =
+            || JavaError::NoRuntime { major: req.major, platform: format!("{}-{}", req.os.slug(), req.arch) };
+        let os = match req.os {
+            OsKind::Windows => "windows",
+            OsKind::Linux => "linux-glibc",
+            OsKind::MacOs => "macos",
+        };
+        let arch = match req.arch {
+            Arch::X64 => "x64",
+            Arch::X86 => "i686",
+            Arch::Arm64 => "aarch64",
+            Arch::Arm32 | Arch::Other => return Err(no_runtime()),
+        };
+        let archive = if req.os == OsKind::Windows { "zip" } else { "tar.gz" };
+        let base = self.urls.azul_api.trim_end_matches('/');
+        for image in ["jre", "jdk"] {
+            let url = format!(
+                "{base}/metadata/v1/zulu/packages/?java_version={}&os={os}&arch={arch}&archive_type={archive}\
+                 &java_package_type={image}&javafx_bundled=false&crac_supported=false&latest=true\
+                 &release_status=ga&availability_types=CA&page=1&page_size=1",
+                req.major
+            );
+            let found: Vec<AzulListed> = match self.http.get_json(&url).await {
+                Ok(f) => f,
+                Err(NetError::Status { status: 404, .. }) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let Some(listed) = found.into_iter().next() else { continue };
+            // The id becomes part of the URL.
+            let id = listed.package_uuid;
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(JavaError::Manifest("invalid package id".into()));
+            }
+            // Only the package details carry the checksum.
+            let p: AzulPackage = self.http.get_json(&format!("{base}/metadata/v1/zulu/packages/{id}")).await?;
+            let version_name = p.java_version.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
+            return Ok(ArchivePackage {
+                name: p.name,
+                url: p.download_url,
+                sha256: p.sha256_hash,
+                size: p.size,
+                exact_size: false,
+                version_name,
+            });
+        }
+        Err(no_runtime())
+    }
+
+    /// Installs the latest Azul Zulu build (zip/tar.gz, sha256-verified, safely extracted).
+    pub async fn install_azul(
+        &self,
+        req: &RuntimeRequest,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledRuntime> {
+        let pkg = self.azul_package(req).await?;
+        self.install_archive(RuntimeProvider::Azul, pkg, req, progress, cancel).await
+    }
+
+    /// Downloads, verifies and extracts a packaged runtime.
+    async fn install_archive(
+        &self,
+        provider: RuntimeProvider,
+        pkg: ArchivePackage,
+        req: &RuntimeRequest,
+        progress: &dyn ProgressSink,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledRuntime> {
         let kind = archive_kind(&pkg.name)?;
-        check_url(&pkg.link)?;
-        if pkg.checksum.len() != 64 || !pkg.checksum.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(JavaError::Manifest(format!("invalid sha256 {}", pkg.checksum)));
+        check_url(&pkg.url)?;
+        if pkg.sha256.len() != 64 || !pkg.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(JavaError::Manifest(format!("invalid sha256 {}", pkg.sha256)));
         }
         if pkg.size > self.limits.max_total_bytes {
             return Err(JavaError::LimitExceeded("package size".into()));
         }
         let archive = self.java_dir.join(".downloads").join(&pkg.name);
         let spec = DownloadSpec {
-            url: pkg.link.clone(),
+            url: pkg.url,
             dest: archive.clone(),
-            hash: Some(Hash::Sha256(pkg.checksum.to_ascii_lowercase())),
-            size: Some(pkg.size),
+            hash: Some(Hash::Sha256(pkg.sha256.to_ascii_lowercase())),
+            size: pkg.exact_size.then_some(pkg.size),
         };
         progress.items(0, 1);
-        self.downloader.download(&spec, cancel).await.map_err(|e| match e {
+        let total = pkg.size;
+        let mut on_bytes = |now: u64| progress.bytes(now, Some(total.max(now)));
+        self.downloader.download_one(&spec, cancel, &mut on_bytes).await.map_err(|e| match e {
             NetError::Cancelled => JavaError::Cancelled,
             other => JavaError::Net(other),
         })?;
         progress.items(1, 1);
-        progress.bytes(pkg.size, Some(pkg.size));
         if cancel.is_cancelled() {
             return Err(JavaError::Cancelled);
         }
-        let final_dir = self.install_dir(RuntimeProvider::Adoptium, req.major, req.os, req.arch);
-        let staging = self.staging_dir(&format!("adoptium-{}", req.major));
+        let final_dir = self.install_dir(provider, req.major, req.os, req.arch);
+        let staging = self.staging_dir(&format!("{}-{}", provider.slug(), req.major));
         let meta = RuntimeMeta {
-            provider: RuntimeProvider::Adoptium,
+            provider,
             major: req.major,
-            version_name: asset.release_name.clone(),
+            version_name: pkg.version_name,
             component: None,
             os: req.os,
             arch: req.arch,

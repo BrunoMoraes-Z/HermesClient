@@ -7,7 +7,8 @@
 //! - **Validation:** [`read_release`]/[`parse_release`] (the `release` file), [`probe_java`] and
 //!   [`parse_show_settings`] (`java -XshowSettings:properties -version`).
 //! - **Selection:** [`select_for`], [`check_compatibility`], [`required_major`], [`requires_java8_only`].
-//! - **Managed download:** [`RuntimeInstaller`] (Mojang with Adoptium fallback) and safe extraction.
+//! - **Managed download:** [`RuntimeInstaller`] (Mojang with Adoptium fallback, or a chosen distribution)
+//!   and safe extraction.
 //! - **Import:** [`import_runtime`] copies a system Java into `<data>/java/imported-<vendor>-<major>-<arch>/`
 //!   with a SHA-256 manifest ([`ImportManifest`], [`verify_import`]), so it runs from inside the data root.
 //! - **Arguments:** [`memory_flags`], [`gc_flags`], [`recommend_memory`], [`system_ram_mb`],
@@ -54,8 +55,8 @@ pub use model::{Arch, JavaInstall, JavaSource, OsKind, VmKind, launch_binary_for
 pub use probe::{PROBE_TIMEOUT, ProbeResult, parse_properties, parse_show_settings, probe_java};
 pub use release::{ReleaseInfo, parse_release, read_release};
 pub use runtime::{
-    ADOPTIUM_API, InstalledRuntime, MOJANG_RUNTIME_INDEX, ProviderUrls, RuntimeInstaller, RuntimeMeta, RuntimeProvider,
-    RuntimeRequest, list_managed, locate_java_home, mojang_platform,
+    ADOPTIUM_API, AZUL_API, InstalledRuntime, MOJANG_RUNTIME_INDEX, ProviderUrls, RuntimeInstaller, RuntimeMeta,
+    RuntimeProvider, RuntimeRequest, list_managed, list_managed_preferred, locate_java_home, mojang_platform,
 };
 pub use select::{
     CompatIssue, Compatibility, SelectPrefs, check_compatibility, no_java_message, required_major, requires_java8_only,

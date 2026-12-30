@@ -26,8 +26,11 @@ fn sha256_hex(b: &[u8]) -> String {
 
 fn installer(base: &str, java_dir: &Path) -> RuntimeInstaller {
     let http = HttpClient::new(HttpClientConfig::default()).unwrap();
-    RuntimeInstaller::new(http, java_dir)
-        .with_urls(ProviderUrls { mojang_index: format!("{base}/mojang/all.json"), adoptium_api: base.to_owned() })
+    RuntimeInstaller::new(http, java_dir).with_urls(ProviderUrls {
+        mojang_index: format!("{base}/mojang/all.json"),
+        adoptium_api: base.to_owned(),
+        azul_api: base.to_owned(),
+    })
 }
 
 fn request() -> RuntimeRequest {
@@ -208,6 +211,44 @@ async fn falls_back_to_adoptium() {
     assert_eq!(read_release(&rt.home).and_then(|r| r.major()), Some(21));
     assert!(leftovers(&java_dir).is_empty());
     assert!(!java_dir.join(".downloads/OpenJDK21U-jre_x64_windows_hotspot_21.0.5_11.zip").exists());
+}
+
+fn azul_routes(base_placeholder: &str, zip: &[u8]) -> HashMap<String, Vec<u8>> {
+    let name = "zulu21.0.5-ca-jre21.0.5-win_x64.zip";
+    let listed = serde_json::json!([{"package_uuid": "abc-123"}]);
+    let details = serde_json::json!({
+        "name": name, "download_url": format!("{base_placeholder}/files/{name}"),
+        // The real API reports a few bytes less for some packages.
+        "sha256_hash": sha256_hex(zip), "size": zip.len() - 13, "java_version": [21, 0, 5]
+    });
+    HashMap::from([
+        ("/metadata/v1/zulu/packages/".to_owned(), serde_json::to_vec(&listed).unwrap()),
+        ("/metadata/v1/zulu/packages/abc-123".to_owned(), serde_json::to_vec(&details).unwrap()),
+        (format!("/files/{name}"), zip.to_vec()),
+    ])
+}
+
+#[tokio::test]
+async fn installs_chosen_distribution_without_replacing_mojang() {
+    let tmp = tempfile::tempdir().unwrap();
+    let java_dir = tmp.path().join("java");
+    let java = format!("zulu-jre/bin/{}", java_name("java"));
+    let zip = build_zip(&[(&java, b"fake")]);
+    let base = serve_with(|b| {
+        let mut r = mojang_routes(b, true);
+        r.extend(azul_routes(b, &zip));
+        r
+    })
+    .await;
+    let inst = installer(&base, &java_dir);
+    let cancel = CancellationToken::new();
+    let rt = inst.install_from(RuntimeProvider::Azul, &request(), &NullProgress, &cancel).await.unwrap();
+    assert_eq!(rt.dir, java_dir.join("azul-21-windows-x64"));
+    assert_eq!(rt.meta.version_name, "21.0.5");
+    inst.install_from(RuntimeProvider::Mojang, &request(), &NullProgress, &cancel).await.unwrap();
+    // By name Azul sorts first; for launching, Mojang does.
+    assert_eq!(list_managed(&java_dir)[0].1.provider, RuntimeProvider::Azul);
+    assert_eq!(list_managed_preferred(&java_dir)[0].1.provider, RuntimeProvider::Mojang);
 }
 
 #[tokio::test]

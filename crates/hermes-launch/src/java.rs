@@ -15,7 +15,8 @@ use hermes_core::ProgressSink;
 use hermes_core::instance::{JavaMode, JavaSettings};
 use hermes_java::{
     Arch, DiscoverOptions, OsKind, PROBE_TIMEOUT, RuntimeInstaller, RuntimeRequest, SelectPrefs, VmKind,
-    detect_installs, launch_binary_for, list_managed, locate_java_home, probe_binary_for, probe_java, select_for,
+    detect_installs, launch_binary_for, list_managed_preferred, locate_java_home, probe_binary_for, probe_java,
+    select_for,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -82,7 +83,7 @@ fn java_in(home: &Path) -> PathBuf {
 /// Already-installed managed runtime for `major` on this OS/arch.
 pub fn find_managed(java_dir: &Path, major: u32) -> Option<SelectedJava> {
     let (os, arch) = (OsKind::current(), Arch::current());
-    list_managed(java_dir).into_iter().find_map(|(dir, meta)| {
+    list_managed_preferred(java_dir).into_iter().find_map(|(dir, meta)| {
         if meta.major != major || meta.os != os || meta.arch != arch {
             return None;
         }
