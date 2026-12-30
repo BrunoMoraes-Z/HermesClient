@@ -211,8 +211,8 @@ impl HermesApp {
             .into_any_element()
     }
 
-    /// Launcher version under the account avatar; opens Settings → About & updates. Highlighted
-    /// (accent color and a dot) when an update is available or ready to install.
+    /// Launcher version under the account avatar; opens Settings → About & updates. When an update
+    /// is available or ready to install it becomes an accent badge with a star.
     fn render_rail_version(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let version = crate::services::updates::CURRENT_VERSION;
@@ -225,7 +225,8 @@ impl HermesApp {
             Some(v) => ta(cx, "rail-update-available", crate::args![("version", v.clone())]),
             None => ta(cx, "rail-version-tip", crate::args![("version", version)]),
         };
-        let color = if update.is_some() { c.accent } else { c.subtle };
+        let has_update = update.is_some();
+        let color = if has_update { c.accent } else { c.subtle };
         div()
             .id("nav-version")
             .flex()
@@ -233,13 +234,22 @@ impl HermesApp {
             .justify_center()
             .gap(px(3.))
             .max_w(px(64.))
+            .when(has_update, |d| {
+                d.flex_col()
+                    .mt(px(4.))
+                    .py(px(3.))
+                    .bg(c.accent_soft)
+                    .border_1()
+                    .border_color(c.accent)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            })
             .px(px(4.))
             .rounded(px(4.))
             .cursor_pointer()
             .hover(move |s| s.bg(c.surface2))
             .text_size(px(10.))
             .text_color(color)
-            .when(update.is_some(), |d| d.child(div().flex_none().size(px(5.)).rounded_full().bg(c.accent)))
+            .when(has_update, |d| d.child(crate::ui::widgets::icon(IconName::Star, 14., c.accent)))
             .child(div().truncate().child(ta(cx, "rail-version", crate::args![("version", version)])))
             .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
             .on_click(click(cx, |this, _, cx| this.navigate(Route::Settings(SettingsSection::About), cx)))
