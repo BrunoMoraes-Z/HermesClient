@@ -15,6 +15,7 @@ use crate::app::{HermesApp, Route, SettingsSection, click};
 use crate::i18n::{LanguagePref, t};
 use crate::settings::{self, AppSettings};
 use crate::theme::{Palette, colors, hsla};
+use crate::ui::kit::{dropdown_menu, dropdown_trigger, float};
 use crate::ui::widgets::icon;
 use crate::ui::widgets::toggle_switch;
 
@@ -28,6 +29,14 @@ pub fn theme_display_name(id: &str, cx: &App) -> SharedString {
             .get(id)
             .map(|t| SharedString::from(t.name.clone()))
             .unwrap_or_else(|| id.to_string().into()),
+    }
+}
+
+/// A language's name in that language, as shown in the language list.
+fn native_name(locale: Locale) -> &'static str {
+    match locale {
+        Locale::EnUs => "English",
+        Locale::PtBr => "Português",
     }
 }
 
@@ -71,7 +80,10 @@ impl HermesApp {
                     .when(!active, |d| d.text_color(c.muted).hover(move |st| st.bg(c.surface2)))
                     .child(icon(glyph, 16., if active { c.accent } else { c.muted }))
                     .child(t(cx, id))
-                    .on_click(click(cx, move |this, _, cx| this.replace_route(Route::Settings(s), cx)))
+                    .on_click(click(cx, move |this, _, cx| {
+                        this.language_menu = false;
+                        this.replace_route(Route::Settings(s), cx)
+                    }))
             })
             .collect::<Vec<_>>();
         let body = match section {
@@ -120,7 +132,14 @@ impl HermesApp {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(div().px(px(32.)).py(px(24.)).child(body))
+                    .child(div().id("settings-body").px(px(32.)).py(px(24.)).child(body).on_click(click(
+                        cx,
+                        |this, _, cx| {
+                            if std::mem::take(&mut this.language_menu) {
+                                cx.notify();
+                            }
+                        },
+                    )))
                     .overflow_y_scrollbar()
                     .id(SharedString::from(format!("{section_id}-scroll"))),
             )
@@ -204,25 +223,38 @@ impl HermesApp {
             })
             .collect::<Vec<_>>();
 
-        let lang_options = [
-            (LanguagePref::System, t(cx, "language-system")),
-            (LanguagePref::Fixed(Locale::EnUs), "English".into()),
-            (LanguagePref::Fixed(Locale::PtBr), "Português".into()),
-        ];
-        let lang_seg = segmented(
-            "language",
-            lang_options.iter().map(|(p, l)| (l.clone(), *p == lang)).collect(),
-            cx,
-            |this, i, cx| {
-                let pref = match i {
-                    1 => LanguagePref::Fixed(Locale::EnUs),
-                    2 => LanguagePref::Fixed(Locale::PtBr),
-                    _ => LanguagePref::System,
-                };
-                settings::set_language(pref, cx);
-                this.notify_settings(cx);
-            },
-        );
+        // System first, then every supported language, named in itself.
+        let languages: Vec<LanguagePref> =
+            std::iter::once(LanguagePref::System).chain(Locale::ALL.into_iter().map(LanguagePref::Fixed)).collect();
+        let labels: Vec<SharedString> = languages
+            .iter()
+            .map(|p| match p {
+                LanguagePref::System => t(cx, "language-system"),
+                LanguagePref::Fixed(locale) => native_name(*locale).into(),
+            })
+            .collect();
+        let selected = languages.iter().position(|p| *p == lang).unwrap_or(0);
+        let open = self.language_menu;
+        let trigger = dropdown_trigger("language", None, labels[selected].clone(), open, cx, |this, _, cx| {
+            this.language_menu = !this.language_menu;
+            cx.notify();
+        });
+        let language_select = div()
+            .relative()
+            .flex_none()
+            .w(px(220.))
+            .child(trigger)
+            .when(open, |d| {
+                let items = labels.iter().enumerate().map(|(i, l)| (l.clone(), i == selected)).collect();
+                d.child(float(dropdown_menu("language-items", items, cx, move |this, i, _, cx| {
+                    this.language_menu = false;
+                    if let Some(pref) = languages.get(i) {
+                        settings::set_language(*pref, cx);
+                    }
+                    this.notify_settings(cx);
+                })))
+            })
+            .into_any_element();
         let density = segmented(
             "density",
             vec![
@@ -269,7 +301,7 @@ impl HermesApp {
                     .into_any_element(),
                 &c,
             ))
-            .child(setting_row(t(cx, "appearance-language"), t(cx, "appearance-language-desc"), lang_seg, &c))
+            .child(setting_row(t(cx, "appearance-language"), t(cx, "appearance-language-desc"), language_select, &c))
             .child(setting_row(
                 t(cx, "appearance-follow-system"),
                 t(cx, "appearance-follow-system-desc"),

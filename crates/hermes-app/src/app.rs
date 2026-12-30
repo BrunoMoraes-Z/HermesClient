@@ -283,6 +283,8 @@ pub struct HermesApp {
     pub discover_for: Option<String>,
     /// Open context menu (see `ui::menu`).
     pub menu: Option<crate::ui::menu::MenuState>,
+    /// The language list of Settings → Appearance is open.
+    pub language_menu: bool,
     /// Instance settings sub-page (Settings tab).
     pub instance_settings_page: crate::ui::instance_settings::SettingsSubPage,
     /// Group waiting for the "Delete group" confirmation.
@@ -416,6 +418,7 @@ impl HermesApp {
             compact_density: false,
             discover_for: None,
             menu: None,
+            language_menu: false,
             instance_settings_page: settings_page,
             pending_group_delete: None,
             screens: HashMap::new(),
