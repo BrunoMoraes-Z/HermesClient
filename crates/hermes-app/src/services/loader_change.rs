@@ -289,6 +289,7 @@ mod tests {
             source: None,
             sandbox: Default::default(),
             jar_mods: Vec::new(),
+            bedrock: None,
         };
         cfg.loader.kind = loader;
         cfg.loader.version = version.map(Into::into);

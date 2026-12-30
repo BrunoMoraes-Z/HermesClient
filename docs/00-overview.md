@@ -44,7 +44,9 @@ default and fallback) and Brazilian Portuguese (`pt-BR`) with Project Fluent, sw
 | Tasks | Single panel for downloads/installs/scans with pause, retry and actionable errors |
 | Window | Custom, theme-aware title bar: the top bar doubles as the window caption (drag, snap, minimize/maximize/close) |
 
-**Out of scope for v1:** Bedrock Edition, server hosting, world editor, modpack publishing.
+**Bedrock Edition (Windows only):** a Bedrock instance is a shortcut to the one Microsoft Store install of *Minecraft for Windows* (`docs/03-integrations.md` §12). Hermes detects it, plays it (main menu, a saved world or server) and counts play time. It does not download, version, isolate or sandbox it.
+
+**Out of scope for v1:** Bedrock version switching or isolated Bedrock instances, server hosting, world editor, modpack publishing.
 
 ## 3. Screen map (prototype)
 

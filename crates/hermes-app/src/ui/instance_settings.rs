@@ -45,6 +45,8 @@ const MEM_MIN_MB: f32 = 512.;
 
 /// Settings tab state (inputs and detected Javas).
 pub struct SettingsState {
+    /// The world/server list of a Bedrock instance is open.
+    bedrock_menu: bool,
     pub instance_id: String,
     pub name: Entity<InputState>,
     pub notes: Entity<TextareaState>,
@@ -137,6 +139,7 @@ impl SettingsState {
             }
         }));
         Self {
+            bedrock_menu: false,
             instance_id: String::new(),
             name,
             notes,
@@ -462,7 +465,9 @@ impl HermesApp {
         let c = colors(cx);
         let st = self.screen::<SettingsState>(cx, |cx| cx.new(|cx| SettingsState::new(window, cx)));
         st.update(cx, |s, cx| s.ensure(inst, window, cx));
-        let page = self.instance_settings_page;
+        // Bedrock: no version, Java or sandbox to configure.
+        let bedrock = inst.bedrock.is_some();
+        let page = if bedrock { SettingsSubPage::General } else { self.instance_settings_page };
         let nav_item = |i: usize, p: SettingsSubPage, glyph: IconName, label: SharedString, cx: &mut Context<Self>| {
             let active = p == page;
             div()
@@ -489,7 +494,15 @@ impl HermesApp {
             nav_item(1, SettingsSubPage::Java, IconName::Coffee, t(cx, "inst-settings-java"), cx),
             nav_item(2, SettingsSubPage::Sandbox, IconName::Shield, t(cx, "inst-settings-sandbox"), cx),
         ];
+        let nav = if bedrock { nav.into_iter().take(1).collect() } else { nav };
         let body = match page {
+            SettingsSubPage::General if bedrock => div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(self.render_settings_general(inst, &st, cx))
+                .child(self.render_settings_bedrock(inst, &st, cx))
+                .into_any_element(),
             SettingsSubPage::General => self.render_settings_general(inst, &st, cx),
             SettingsSubPage::Game => crate::ui::instance_loader::render(self, inst, cx),
             SettingsSubPage::Java => self.render_settings_java(inst, &st, cx),
@@ -543,6 +556,47 @@ impl HermesApp {
                     .overflow_y_scrollbar()
                     .id(page_scroll),
             )
+            .into_any_element()
+    }
+
+    /// "When Play is clicked" of a Bedrock instance.
+    fn render_settings_bedrock(
+        &mut self,
+        inst: &InstanceVm,
+        st: &Entity<SettingsState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = colors(cx);
+        let Some(spec) = inst.bedrock.clone() else { return div().into_any_element() };
+        let bedrock = AppModels::get(cx).bedrock;
+        if !bedrock.read(cx).loaded {
+            bedrock.update(cx, |b, cx| b.ensure_loaded(cx));
+        }
+        let data = bedrock.read(cx).data.clone();
+        let open = st.read(cx).bedrock_menu;
+        let (id, toggle_state) = (inst.id.clone(), st.clone());
+        let picker = crate::ui::bedrock::target_picker(
+            &spec.target,
+            &data,
+            open,
+            cx,
+            move |_: &mut HermesApp, target, cx| {
+                edit(&id, cx, move |cfg| {
+                    if let Some(spec) = cfg.bedrock.as_mut() {
+                        spec.target = target;
+                    }
+                });
+            },
+            move |_, open, cx| {
+                toggle_state.update(cx, |s, _| s.bedrock_menu = open);
+                cx.notify();
+            },
+        );
+        card(&c)
+            .gap(px(12.))
+            .p(px(16.))
+            .child(card_header(t(cx, "bedrock-on-play"), t(cx, "bedrock-on-play-desc"), None, &c))
+            .child(picker)
             .into_any_element()
     }
 

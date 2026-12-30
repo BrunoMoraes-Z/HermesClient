@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use hermes_core::instance::BedrockSpec;
 use hermes_core::{InstanceConfig, LoaderKind, SandboxProfile};
 use hermes_theme::Rgba;
 
@@ -50,6 +51,9 @@ pub struct InstanceVm {
     /// Group id (`""` = ungrouped).
     pub group: String,
     pub loader: LoaderKind,
+    /// Bedrock instance (`loader`, `java` and `sandbox` do not apply). `mc_version` is then the
+    /// installed game version, empty when the game is not installed.
+    pub bedrock: Option<BedrockSpec>,
     pub loader_version: String,
     pub mc_version: String,
     pub java: u32,
@@ -75,6 +79,15 @@ pub struct InstanceVm {
 }
 
 impl InstanceVm {
+    /// The secondary line of cards and rows: `Fabric  •  1.21.1`, `Bedrock  •  26.71`.
+    pub fn version_label(&self) -> String {
+        match &self.bedrock {
+            Some(_) if self.mc_version.is_empty() => "Bedrock".to_owned(),
+            Some(_) => format!("Bedrock  •  {}", self.mc_version),
+            None => format!("{}  •  {}", self.loader.display_name(), self.mc_version),
+        }
+    }
+
     pub fn play_hours(&self) -> u64 {
         self.play_secs.unwrap_or(0) / 3600
     }

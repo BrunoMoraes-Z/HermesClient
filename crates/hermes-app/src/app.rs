@@ -30,7 +30,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
-use hermes_core::{LoaderKind, Locale};
+use hermes_core::Locale;
 
 use crate::i18n::{I18n, t};
 use crate::services::AppModels;
@@ -266,7 +266,7 @@ pub struct HermesApp {
     pub overlay: Overlay,
 
     // Library UI state.
-    pub loader_filter: Option<LoaderKind>,
+    pub loader_filter: Option<crate::ui::library::arrange::Flavor>,
     pub library_filter: Entity<InputState>,
     pub list_view: bool,
 
@@ -331,6 +331,7 @@ impl HermesApp {
         subs.push(cx.observe(&m.settings, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.toasts, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.missing, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&m.bedrock, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&m.content, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&crate::services::data_location::DataLocationModel::get(cx), |_, _, cx| cx.notify()));
         // Lets models and toast actions navigate (e.g. "Show" missing files).
@@ -649,7 +650,10 @@ impl Render for HermesApp {
             }));
         // Full-height pages (settings, Discover, Logs...) lay out their own scroll regions so their
         // side navigation stays put; the rest scroll as a whole, with a scrollbar.
-        let content_area = if page.fills_viewport() {
+        // A Bedrock instance page scrolls below its header, which the route alone cannot tell.
+        let bedrock_page = matches!(&page, Route::Instance { id, .. }
+            if AppModels::get(cx).instances.read(cx).get(id).is_some_and(|i| i.bedrock.is_some()));
+        let content_area = if page.fills_viewport() || bedrock_page {
             area.id("content-fill").flex().flex_col().overflow_hidden().child(content).into_any_element()
         } else {
             area.flex().flex_col().child(content).overflow_y_scrollbar().id(page.scroll_key()).into_any_element()

@@ -12,6 +12,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 # internal crates
 hermes-core = { path = "crates/hermes-core" }
+hermes-bedrock = { path = "crates/hermes-bedrock" }
 hermes-store = { path = "crates/hermes-store" }
 hermes-net = { path = "crates/hermes-net" }
 hermes-meta = { path = "crates/hermes-meta" }

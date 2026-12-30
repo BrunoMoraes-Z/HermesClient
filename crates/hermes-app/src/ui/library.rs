@@ -175,7 +175,7 @@ impl HermesApp {
                 let loader = *loader;
                 let label: SharedString = match loader {
                     None => t(cx, "library-filter-all"),
-                    Some(l) => l.display_name().into(),
+                    Some(f) => f.display_name().into(),
                 };
                 let active = loader_filter == loader || chip_loaders.len() == 1;
                 chip(("loader-chip", i), label, active, cx).on_click(click(cx, move |this, _, cx| {
@@ -189,7 +189,7 @@ impl HermesApp {
         let q = self.library_filter.read(cx).value().to_lowercase();
         let mut visible: Vec<InstanceVm> = instances
             .iter()
-            .filter(|i| loader_filter.is_none_or(|l| i.loader == l))
+            .filter(|i| loader_filter.is_none_or(|f| arrange::Flavor::of(i) == f))
             .filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q))
             .cloned()
             .collect();
@@ -223,6 +223,7 @@ impl HermesApp {
                     (Some(name), g.is_some_and(|g| g.collapsed) && !filtering, Some(id.clone()))
                 }
                 SectionKey::Loader(l) => (Some(l.display_name().into()), false, None),
+                SectionKey::Bedrock => (Some("Bedrock".into()), false, None),
                 SectionKey::GameVersion(v) => {
                     (Some(ta(cx, "library-section-version", crate::args![("version", v.clone())])), false, None)
                 }
@@ -231,6 +232,7 @@ impl HermesApp {
             let section_id = match &key {
                 SectionKey::Group(id) => format!("group-{id}"),
                 SectionKey::Loader(l) => format!("loader-{l:?}"),
+                SectionKey::Bedrock => "bedrock".to_owned(),
                 SectionKey::GameVersion(v) => format!("version-{v}"),
                 SectionKey::All => "all".to_owned(),
             };
@@ -503,6 +505,8 @@ impl HermesApp {
                 div()
                     .flex()
                     .items_center()
+                    // One chip per loader plus Bedrock does not always fit: the controls wrap.
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(div().w(px(260.)).flex_shrink_0().child(Input::new(&self.library_filter).prefix(icon(
                         IconName::ListFilter,
@@ -510,47 +514,60 @@ impl HermesApp {
                         c.muted,
                     ))))
                     .child(div().flex().gap(px(6.)).ml(px(4.)).children(chips))
-                    .child(div().flex_1())
                     .child(
                         div()
-                            .id("library-new-group")
                             .flex()
-                            .flex_none()
                             .items_center()
-                            .justify_center()
-                            .size(px(34.))
-                            .rounded(px(8.))
-                            .bg(c.surface)
-                            .border_1()
-                            .border_color(c.border)
-                            .cursor_pointer()
-                            .hover(move |s| s.border_color(c.border_strong))
-                            .tooltip({
-                                let tip = t(cx, "library-new-group");
-                                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-                            })
-                            .child(icon(IconName::FolderPlus, 15., c.muted))
-                            .on_click(click(cx, |this, w, cx| this.start_new_group(w, cx))),
-                    )
-                    .child(select_like(
-                        "library-group",
-                        t(cx, "library-group-by"),
-                        t(cx, group_by_id(prefs.group_by)),
-                        cx,
-                    ))
-                    .child(select_like("library-sort", t(cx, "library-sort-by"), t(cx, sort_id(prefs.sort)), cx))
-                    .child(direction)
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(2.))
-                            .p(px(3.))
-                            .rounded(px(8.))
-                            .bg(c.surface)
-                            .border_1()
-                            .border_color(c.border)
-                            .child(view_toggle("view-grid", IconName::LayoutGrid, !self.list_view, cx))
-                            .child(view_toggle("view-list", IconName::List, self.list_view, cx)),
+                            .gap(px(8.))
+                            .ml_auto()
+                            .child(
+                                div()
+                                    .id("library-new-group")
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(34.))
+                                    .rounded(px(8.))
+                                    .bg(c.surface)
+                                    .border_1()
+                                    .border_color(c.border)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.border_color(c.border_strong))
+                                    .tooltip({
+                                        let tip = t(cx, "library-new-group");
+                                        move |w, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                        }
+                                    })
+                                    .child(icon(IconName::FolderPlus, 15., c.muted))
+                                    .on_click(click(cx, |this, w, cx| this.start_new_group(w, cx))),
+                            )
+                            .child(select_like(
+                                "library-group",
+                                t(cx, "library-group-by"),
+                                t(cx, group_by_id(prefs.group_by)),
+                                cx,
+                            ))
+                            .child(select_like(
+                                "library-sort",
+                                t(cx, "library-sort-by"),
+                                t(cx, sort_id(prefs.sort)),
+                                cx,
+                            ))
+                            .child(direction)
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(2.))
+                                    .p(px(3.))
+                                    .rounded(px(8.))
+                                    .bg(c.surface)
+                                    .border_1()
+                                    .border_color(c.border)
+                                    .child(view_toggle("view-grid", IconName::LayoutGrid, !self.list_view, cx))
+                                    .child(view_toggle("view-list", IconName::List, self.list_view, cx)),
+                            ),
                     ),
             )
             .children(sections)
@@ -682,12 +699,15 @@ impl HermesApp {
                 })
                 .disabled(busy),
             );
-            entries.push(
-                MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |this, w, cx| {
-                    this.play_offline(&i2, w, cx)
-                })
-                .disabled(busy),
-            );
+            // Bedrock signs in through the Xbox app: there is no offline profile to pick.
+            if inst.bedrock.is_none() {
+                entries.push(
+                    MenuEntry::item(IconName::WifiOff, t(cx, "action-play-offline"), move |this, w, cx| {
+                        this.play_offline(&i2, w, cx)
+                    })
+                    .disabled(busy),
+                );
+            }
         }
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::item(IconName::Pencil, t(cx, "action-edit"), move |this, _, cx| {
@@ -735,14 +755,19 @@ impl HermesApp {
             }));
         }
         entries.push(MenuEntry::Separator);
-        let dir = inst.dir.clone();
+        // "Open folder" of a Bedrock instance shows the game's data (worlds, packs).
+        let dir = match &inst.bedrock {
+            Some(_) => hermes_bedrock::data::data_dir().filter(|d| d.is_dir()),
+            None => inst.dir.clone(),
+        };
+        let no_folder = dir.is_none();
         entries.push(
             MenuEntry::item(IconName::FolderOpen, t(cx, "action-open-folder"), move |_, _, cx| {
                 if let Some(d) = &dir {
                     cx.open_with_system(d);
                 }
             })
-            .disabled(inst.dir.is_none()),
+            .disabled(no_folder),
         );
         let i5 = id.clone();
         entries.push(
@@ -994,11 +1019,7 @@ impl HermesApp {
                                 })
                                 .child(name),
                         )
-                        .child(div().text_size(px(12.)).text_color(c.muted).truncate().child(format!(
-                            "{}  •  {}",
-                            inst.loader.display_name(),
-                            inst.mc_version
-                        ))),
+                        .child(div().text_size(px(12.)).text_color(c.muted).truncate().child(inst.version_label())),
                 ),
             )
             .child(
@@ -1028,7 +1049,7 @@ impl HermesApp {
                             ),
                     )
                     .child(self.hours_badge(inst, cx))
-                    .child(self.shield(inst, cx))
+                    .when(inst.bedrock.is_none(), |d| d.child(self.shield(inst, cx)))
                     .child(self.card_action(inst, &status, cx)),
             )
             .into_any_element()
@@ -1066,11 +1087,7 @@ impl HermesApp {
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview { name: d.name.clone() }))
             .child(art(&inst.art, 36., 8.))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
-            .child(div().w(px(160.)).truncate().text_size(px(12.)).text_color(c.muted).child(format!(
-                "{}  •  {}",
-                inst.loader.display_name(),
-                inst.mc_version
-            )))
+            .child(div().w(px(160.)).truncate().text_size(px(12.)).text_color(c.muted).child(inst.version_label()))
             .child(
                 div()
                     .w(px(170.))
@@ -1083,7 +1100,7 @@ impl HermesApp {
                     .child(div().truncate().child(status_text)),
             )
             .child(self.hours_badge(inst, cx))
-            .child(self.shield(inst, cx))
+            .when(inst.bedrock.is_none(), |d| d.child(self.shield(inst, cx)))
             .child(self.card_action(inst, &status, cx))
             .into_any_element()
     }

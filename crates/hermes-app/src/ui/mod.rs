@@ -31,6 +31,7 @@ pub mod widgets;
 pub mod window_controls;
 // Helpers of the Discover / New instance / Icon picker / Accounts / Settings pages (U2).
 pub mod accounts_view;
+pub mod bedrock;
 pub mod content_install;
 pub mod discover_view;
 pub mod icon_picker_view;

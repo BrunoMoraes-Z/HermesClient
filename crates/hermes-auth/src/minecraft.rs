@@ -93,6 +93,8 @@ pub(crate) struct McLogin {
     pub expires_at: OffsetDateTime,
     pub profile: MinecraftProfile,
     pub owns_game: bool,
+    /// Bedrock Edition ownership according to the entitlements (`None` = they say nothing).
+    pub owns_bedrock: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -199,21 +201,33 @@ pub(crate) async fn login_chain(
     drop(body);
     let expires_at = OffsetDateTime::now_utc() + time::Duration::seconds(mc.expires_in.clamp(60, 7 * 86_400));
 
-    let owns_by_entitlement = entitlements(http, ep, &mc.access_token).await?;
+    let owned = entitlements(http, ep, &mc.access_token).await?;
 
     progress.step(LoginStep::Profile);
     let profile = match fetch_profile(http, ep, &mc.access_token).await {
         Ok(p) => p,
         Err(AuthError::Net(NetError::Status { status: 404, .. })) => {
-            return Err(if owns_by_entitlement { AuthError::NoProfile } else { AuthError::NoGame });
+            return Err(if owned.any { AuthError::NoProfile } else { AuthError::NoGame });
         }
         Err(e) => return Err(e),
     };
     // An existing profile is the most reliable ownership signal (Game Pass may have no entitlements).
-    Ok(McLogin { access_token: mc.access_token, expires_at, profile, owns_game: true })
+    Ok(McLogin { access_token: mc.access_token, expires_at, profile, owns_game: true, owns_bedrock: owned.bedrock })
 }
 
-async fn entitlements(http: &HttpClient, ep: &Endpoints, token: &SecretString) -> Result<bool> {
+/// What `/entitlements/mcstore` says about the account.
+pub(crate) struct Owned {
+    /// The list is not empty.
+    pub any: bool,
+    /// Bedrock Edition. `None` when the list is empty (some licenses, e.g. Game Pass, may not
+    /// show up there, so an empty list proves nothing).
+    pub bedrock: Option<bool>,
+}
+
+/// Item names of a Bedrock Edition license, as documented by the community (docs/03 §1.4).
+const BEDROCK_ITEMS: [&str; 2] = ["product_minecraft_bedrock", "game_minecraft_bedrock"];
+
+pub(crate) async fn entitlements(http: &HttpClient, ep: &Endpoints, token: &SecretString) -> Result<Owned> {
     #[derive(Deserialize)]
     struct Entitlements {
         #[serde(default)]
@@ -224,7 +238,10 @@ async fn entitlements(http: &HttpClient, ep: &Endpoints, token: &SecretString) -
         .get_json_with_headers(&ep.mc("/entitlements/mcstore"), &[("Authorization", &auth), JSON_HEADERS[0]])
         .await
         .map_err(mc_error)?;
-    Ok(!e.items.is_empty())
+    let bedrock = (!e.items.is_empty()).then(|| {
+        e.items.iter().any(|i| i.get("name").and_then(|n| n.as_str()).is_some_and(|n| BEDROCK_ITEMS.contains(&n)))
+    });
+    Ok(Owned { any: !e.items.is_empty(), bedrock })
 }
 
 fn bearer(token: &SecretString) -> String {

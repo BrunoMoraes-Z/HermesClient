@@ -42,6 +42,9 @@ pub struct GameSession {
     /// Runs in an AppContainer: a world it opens to LAN cannot be reached from this PC
     /// (inbound loopback stays blocked), so it cannot be shared.
     pub isolated: bool,
+    /// Bedrock: the game is not a child of the launcher. "Stop" only asks it to close, and
+    /// quitting Hermes leaves it running.
+    pub bedrock: bool,
     kill: Option<CancellationToken>,
     _pump: Option<Task<()>>,
 }
@@ -103,6 +106,7 @@ impl RunningSessions {
                 exit: None,
                 lan_port: None,
                 isolated: false,
+                bedrock: false,
                 kill: None,
                 _pump: None,
             };
@@ -156,8 +160,9 @@ impl RunningSessions {
         if models.jobs.read(cx).is_locked(instance_id) {
             return;
         }
+        let bedrock = inst.bedrock.is_some();
         // Required files the author only lets users download by hand are still missing.
-        if !options.ignore_missing_files {
+        if !bedrock && !options.ignore_missing_files {
             let missing = models.missing.read(cx).required_count(instance_id);
             if missing > 0 {
                 super::missing_files::launch_blocked(&inst.id, &inst.name, missing, options, cx);
@@ -166,7 +171,7 @@ impl RunningSessions {
         }
         let (Some(dir), Some(config)) = (inst.dir.clone(), inst.config.clone()) else {
             // Mock instance: go straight to a fake running session.
-            self.attach_mock(&inst.id, &inst.name, cx);
+            self.attach_mock(&inst.id, &inst.name, bedrock, cx);
             return;
         };
         let account = models.accounts.read(cx).default_account().map(|a| a.to_ref());
@@ -196,14 +201,14 @@ impl RunningSessions {
                     .instance(id.clone()),
                 move |ctx| launch::launch(request.clone(), ctx),
                 move |game: LaunchedGame, cx: &mut App| {
-                    let _ = sessions.update(cx, |s, cx| s.attach(&id, &name, game, cx));
+                    let _ = sessions.update(cx, |s, cx| s.attach(&id, &name, bedrock, game, cx));
                 },
                 cx,
             );
         });
     }
 
-    fn attach_mock(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+    fn attach_mock(&mut self, id: &str, name: &str, bedrock: bool, cx: &mut Context<Self>) {
         let started = local_now();
         self.sessions.push(GameSession {
             instance_id: id.into(),
@@ -217,13 +222,14 @@ impl RunningSessions {
             exit: None,
             lan_port: None,
             isolated: false,
+            bedrock,
             kill: None,
             _pump: None,
         });
         cx.notify();
     }
 
-    fn attach(&mut self, id: &str, name: &str, game: LaunchedGame, cx: &mut Context<Self>) {
+    fn attach(&mut self, id: &str, name: &str, bedrock: bool, game: LaunchedGame, cx: &mut Context<Self>) {
         let started = local_now();
         let LaunchedGame { pid, mut logs, mut exit, mut requests, kill, notices, isolated } = game;
         self.link_gates.insert(id.to_owned(), LinkGate::default());
@@ -295,6 +301,7 @@ impl RunningSessions {
             exit: None,
             lan_port: None,
             isolated,
+            bedrock,
             kill: Some(kill),
             _pump: Some(pump),
         });
@@ -373,6 +380,8 @@ impl RunningSessions {
         }
         // Worlds were played (new ones created) and servers added in game: refresh the play menus.
         super::quick_join::invalidate(instance_id, cx);
+        // Worlds and servers may have changed in the game.
+        AppModels::get(cx).bedrock.update(cx, |b, cx| b.refresh(cx));
         // Play time changed on disk.
         AppModels::get(cx).instances.update(cx, |l, cx| l.refresh(cx));
         cx.notify();
@@ -407,6 +416,7 @@ impl GameSession {
             exit: self.exit,
             lan_port: self.lan_port,
             isolated: self.isolated,
+            bedrock: self.bedrock,
             kill: None,
             _pump: None,
         }

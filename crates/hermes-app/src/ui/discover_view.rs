@@ -1875,6 +1875,7 @@ impl DiscoverState {
                         .read(cx)
                         .instances
                         .iter()
+                        .filter(|vm| vm.bedrock.is_none())
                         .map(|vm| InstanceContext {
                             id: vm.id.clone(),
                             name: vm.name.clone(),

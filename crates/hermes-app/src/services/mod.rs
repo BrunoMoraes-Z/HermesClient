@@ -30,6 +30,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod accounts;
+pub mod bedrock;
 pub mod content;
 pub mod content_icons;
 pub mod content_watch;
@@ -177,6 +178,8 @@ pub struct AppModels {
     pub missing: Entity<missing_files::MissingFiles>,
     /// Per-instance content revisions (installed/removed/renamed content files).
     pub content: Entity<content_watch::ContentRevisions>,
+    /// Bedrock Edition on this PC (install, worlds, servers, ownership).
+    pub bedrock: Entity<bedrock::BedrockInfo>,
 }
 
 impl Global for AppModels {}
@@ -203,7 +206,9 @@ impl AppModels {
             JobEvent::ContentChanged(id) => revisions.update(cx, |r, cx| r.bump(id, cx)),
         })
         .detach();
+        let bedrock = cx.new(|_| bedrock::BedrockInfo::new(mock));
         cx.set_global(AppModels {
+            bedrock,
             instances: instances.clone(),
             jobs,
             accounts,

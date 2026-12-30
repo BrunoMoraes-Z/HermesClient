@@ -178,6 +178,7 @@ fn mock_account(id: &str, name: &str, kind: AccountKind) -> AccountInfo {
         profile: PlayerProfile { uuid: hermes_auth::offline_uuid(name), name: name.into() },
         status: AccountStatus::Ok,
         owns_game: kind == AccountKind::Microsoft,
+        owns_bedrock: None,
         ownership_checked_at: None,
         token_expires_at: None,
         added_at: time::OffsetDateTime::now_utc(),

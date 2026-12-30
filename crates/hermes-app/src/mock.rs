@@ -32,6 +32,7 @@ fn inst(
         name: name.into(),
         group: group.into(),
         loader,
+        bedrock: None,
         loader_version: match loader {
             LoaderKind::Fabric => "0.16.9",
             LoaderKind::Forge => "47.3.0",
@@ -105,9 +106,75 @@ fn mock_sandbox(vm: &mut InstanceVm) {
         source: None,
         sandbox,
         jar_mods: Vec::new(),
+        bedrock: None,
     };
     vm.sandbox = profile;
     vm.config = Some(std::sync::Arc::new(cfg));
+}
+
+/// `HERMES_MOCK_BEDROCK=1`: two Bedrock shortcuts in their own group (screens 69–72).
+pub fn bedrock_instances() -> Vec<InstanceVm> {
+    use hermes_core::instance::{BedrockSpec, BedrockTarget};
+    let make = |id: &str, name: &str, glyph, colors, hours, days, target| {
+        let mut vm = inst(
+            id,
+            name,
+            "bedrock",
+            LoaderKind::Vanilla,
+            "26.71",
+            glyph,
+            colors,
+            InstanceStatus::Idle,
+            Some(hours),
+            Some(days),
+        );
+        vm.bedrock = Some(BedrockSpec { target });
+        vm.java = 0;
+        vm
+    };
+    vec![
+        make("bedrock", "Bedrock", IconName::Box, (0x3DBE7E, 0x23885A), 18, 0, BedrockTarget::Menu),
+        make(
+            "bedrock-smp",
+            "Friends server",
+            IconName::Atom,
+            (0x2FC2C8, 0x1A8E99),
+            6,
+            1,
+            BedrockTarget::Server { name: "Friends SMP".into(), host: "play.friends.example".into(), port: 19132 },
+        ),
+    ]
+}
+
+/// The game, worlds and servers the mock Bedrock screens show.
+pub fn bedrock_environment(missing: bool) -> (Option<hermes_bedrock::Install>, hermes_bedrock::BedrockData) {
+    use hermes_bedrock::{BedrockData, Install, Server, World};
+    let install = (!missing).then(|| Install {
+        package_version: "1.26.7101.0".into(),
+        version: "26.71".into(),
+        install_dir: Default::default(),
+    });
+    let ago = |hours: u64| std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(hours * 3600));
+    let worlds = [("Mountain village", 2), ("Test city", 72), ("Lighthouse island", 170), ("Parkour", 340)]
+        .into_iter()
+        // `HERMES_MOCK_BEDROCK=many`: enough worlds to scroll.
+        .cycle()
+        .take(if std::env::var("HERMES_MOCK_BEDROCK").is_ok_and(|v| v == "many") { 14 } else { 4 })
+        .enumerate()
+        .map(|(i, (name, hours))| World {
+            id: format!("mock-world-{i}"),
+            name: name.into(),
+            dir: Default::default(),
+            icon: None,
+            last_played: ago(hours),
+        })
+        .collect();
+    let servers =
+        [("Friends SMP", "play.friends.example"), ("Skyblock", "sky.example.com"), ("Minigames", "mini.example.com")]
+            .into_iter()
+            .map(|(name, host)| Server { name: name.into(), host: host.into(), port: 19132 })
+            .collect();
+    (install, BedrockData { root: None, worlds, servers })
 }
 
 pub fn instances() -> Vec<InstanceVm> {

@@ -74,8 +74,16 @@ impl HermesApp {
             return under_construction(t(cx, if loaded { "instance-not-found" } else { "library-loading" }), "", cx);
         };
         let c = colors(cx);
+        // Bedrock instances have two tabs: Home (in place of Content) and Settings.
+        let bedrock = inst.bedrock.is_some();
+        let tab = match tab {
+            InstanceTab::Settings => tab,
+            _ if bedrock => InstanceTab::Content,
+            _ => tab,
+        };
         let tabs = InstanceTab::ALL
             .into_iter()
+            .filter(|tb| !bedrock || matches!(tb, InstanceTab::Content | InstanceTab::Settings))
             .map(|tb| {
                 let active = tb == tab;
                 let iid = inst.id.clone();
@@ -92,7 +100,10 @@ impl HermesApp {
                             .text_size(px(14.))
                             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(if active { c.text } else { c.muted })
-                            .child(t(cx, tb.label_id())),
+                            .child(t(
+                                cx,
+                                if bedrock && tb == InstanceTab::Content { "bedrock-tab-home" } else { tb.label_id() },
+                            )),
                     )
                     .child(div().h(px(2.)).rounded(px(1.)).when(active, |d| d.bg(c.accent)))
                     .on_click(click(cx, move |this, _, cx| {
@@ -102,6 +113,7 @@ impl HermesApp {
             })
             .collect::<Vec<_>>();
         let body = match tab {
+            InstanceTab::Content if bedrock => self.render_bedrock_home(&inst, window, cx),
             InstanceTab::Content => self.render_content_tab(&inst, window, cx),
             InstanceTab::Servers => self.render_servers_tab(&inst, window, cx),
             InstanceTab::Controls => self.render_controls_tab(&inst, window, cx),
@@ -111,7 +123,7 @@ impl HermesApp {
         };
         // The Logs console and the Settings tab (fixed sub-page menu, scrolling body) fill the page
         // and scroll by themselves; the page does not scroll (see `Route::fills_viewport`).
-        let fill = matches!(tab, InstanceTab::Logs | InstanceTab::Settings);
+        let fill = bedrock || matches!(tab, InstanceTab::Logs | InstanceTab::Settings);
         div()
             .flex()
             .flex_col()
@@ -193,8 +205,13 @@ impl HermesApp {
         let menu_id = inst.id.clone();
         let more_id = inst.id.clone();
         // Servers and worlds of the play menu, read in the background before it is opened.
-        crate::services::quick_join::ensure(inst, cx);
-        let dir = inst.dir.clone();
+        if inst.bedrock.is_none() {
+            crate::services::quick_join::ensure(inst, cx);
+        }
+        let dir = match &inst.bedrock {
+            Some(_) => hermes_bedrock::data::data_dir().filter(|d| d.is_dir()),
+            None => inst.dir.clone(),
+        };
         // Modpack update available: "Update" next to Play (opens the update dialog).
         let pack_update = crate::ui::pack_update::header_button(&inst.id, cx);
         // Narrow windows: the play-time stats give their room to the name and the buttons.
@@ -247,49 +264,65 @@ impl HermesApp {
                             .flex()
                             .gap(px(6.))
                             .overflow_hidden()
-                            .child(game_chip(
-                                "chip-game-version",
-                                header_chip(
-                                    IconName::Box,
-                                    format!("Minecraft {}", inst.mc_version).into(),
-                                    c.muted,
-                                    c.surface2,
-                                    c.border,
-                                ),
-                                &inst.id,
-                                cx,
-                            ))
-                            .child(game_chip(
-                                "chip-loader",
-                                header_chip(IconName::Layers, loader.into(), c.muted, c.surface2, c.border),
-                                &inst.id,
-                                cx,
-                            ))
-                            .child(header_chip(
-                                IconName::Coffee,
-                                format!("Java {}", inst.java).into(),
-                                c.muted,
-                                c.surface2,
-                                c.border,
-                            ))
-                            .child(header_chip(
-                                IconName::ShieldCheck,
-                                match sandbox_overrides {
-                                    0 => ta(
+                            .map(|d| match &inst.bedrock {
+                                Some(spec) => {
+                                    let version = if inst.mc_version.is_empty() {
+                                        t(cx, "bedrock-chip-not-installed")
+                                    } else {
+                                        format!("Bedrock {}", inst.mc_version).into()
+                                    };
+                                    let (glyph, label) = crate::ui::bedrock::target_chip(&spec.target, cx);
+                                    d.child(header_chip(IconName::Blocks, version, c.muted, c.surface2, c.border))
+                                        .child(header_chip(glyph, label, c.muted, c.surface2, c.border))
+                                }
+                                None => d
+                                    .child(game_chip(
+                                        "chip-game-version",
+                                        header_chip(
+                                            IconName::Box,
+                                            format!("Minecraft {}", inst.mc_version).into(),
+                                            c.muted,
+                                            c.surface2,
+                                            c.border,
+                                        ),
+                                        &inst.id,
                                         cx,
-                                        "instance-sandbox-chip",
-                                        crate::args![("profile", sandbox_label.to_string())],
-                                    ),
-                                    n => ta(
+                                    ))
+                                    .child(game_chip(
+                                        "chip-loader",
+                                        header_chip(IconName::Layers, loader.into(), c.muted, c.surface2, c.border),
+                                        &inst.id,
                                         cx,
-                                        "instance-sandbox-chip-overrides",
-                                        crate::args![("profile", sandbox_label.to_string()), ("count", n as i64)],
-                                    ),
-                                },
-                                sb_fg,
-                                sb_bg,
-                                sb_bg,
-                            ))
+                                    ))
+                                    .child(header_chip(
+                                        IconName::Coffee,
+                                        format!("Java {}", inst.java).into(),
+                                        c.muted,
+                                        c.surface2,
+                                        c.border,
+                                    ))
+                                    .child(header_chip(
+                                        IconName::ShieldCheck,
+                                        match sandbox_overrides {
+                                            0 => ta(
+                                                cx,
+                                                "instance-sandbox-chip",
+                                                crate::args![("profile", sandbox_label.to_string())],
+                                            ),
+                                            n => ta(
+                                                cx,
+                                                "instance-sandbox-chip-overrides",
+                                                crate::args![
+                                                    ("profile", sandbox_label.to_string()),
+                                                    ("count", n as i64)
+                                                ],
+                                            ),
+                                        },
+                                        sb_fg,
+                                        sb_bg,
+                                        sb_bg,
+                                    )),
+                            })
                             .when(inst.read_only, |d| {
                                 d.child(header_chip(
                                     IconName::Lock,
@@ -481,6 +514,9 @@ impl HermesApp {
         let models = AppModels::get(cx);
         let Some(inst) = models.instances.read(cx).get(id).cloned() else { return Vec::new() };
         let busy = models.jobs.read(cx).is_locked(id) || models.sessions.read(cx).is_running(id);
+        if inst.bedrock.is_some() {
+            return crate::ui::bedrock::play_entries(&inst, busy, cx);
+        }
         let mut entries = Vec::new();
         let i1 = id.to_owned();
         entries.push(

@@ -44,6 +44,9 @@ pub struct AccountInfo {
     /// Game ownership verified at least once (Microsoft accounts only).
     #[serde(default)]
     pub owns_game: bool,
+    /// Bedrock Edition ownership (`None` = not checked, or the services do not say).
+    #[serde(default)]
+    pub owns_bedrock: Option<bool>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub ownership_checked_at: Option<OffsetDateTime>,
     /// Expiry of the Minecraft token kept in the token store.
@@ -273,6 +276,7 @@ impl AccountManager {
                         profile: mc.profile.player_profile(),
                         status: AccountStatus::Ok,
                         owns_game: false,
+                        owns_bedrock: None,
                         ownership_checked_at: None,
                         token_expires_at: None,
                         added_at: now,
@@ -286,6 +290,7 @@ impl AccountManager {
             info.profile = mc.profile.player_profile();
             info.status = AccountStatus::Ok;
             info.owns_game = mc.owns_game;
+            info.owns_bedrock = mc.owns_bedrock;
             info.ownership_checked_at = Some(now);
             info.token_expires_at = Some(mc.expires_at);
             info.skin_url = skin.as_ref().map(|s| s.url.clone());
@@ -304,6 +309,15 @@ impl AccountManager {
     /// whole chain when needed.
     pub async fn ensure_fresh(&self, id: &str) -> Result<MinecraftSession> {
         self.ensure_fresh_with_progress(id, &NoProgress).await
+    }
+
+    /// Asks the services whether this Microsoft account owns Bedrock Edition and remembers the
+    /// answer. Accounts added before Hermes knew about Bedrock have none yet.
+    pub async fn check_bedrock(&self, id: &str) -> Result<Option<bool>> {
+        let session = self.ensure_fresh(id).await?;
+        let owned = minecraft::entitlements(&self.ctx.http, &self.ctx.cfg.endpoints, &session.access_token).await?;
+        self.update_account(id, |a| a.owns_bedrock = owned.bedrock)?;
+        Ok(owned.bedrock)
     }
 
     pub async fn ensure_fresh_with_progress(&self, id: &str, progress: &dyn LoginProgress) -> Result<MinecraftSession> {
@@ -392,6 +406,7 @@ impl AccountManager {
                 profile,
                 status: AccountStatus::Ok,
                 owns_game: false,
+                owns_bedrock: None,
                 ownership_checked_at: None,
                 token_expires_at: None,
                 added_at: OffsetDateTime::now_utc(),

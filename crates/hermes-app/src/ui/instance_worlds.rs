@@ -1295,7 +1295,7 @@ fn world_menu(
         .read(cx)
         .instances
         .iter()
-        .filter(|o| o.id != inst.id && o.dir.is_some())
+        .filter(|o| o.id != inst.id && o.dir.is_some() && o.bedrock.is_none())
         .cloned()
         .collect();
     if !others.is_empty() {

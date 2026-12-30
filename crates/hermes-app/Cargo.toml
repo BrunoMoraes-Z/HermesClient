@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 [dependencies]
 hermes-core.workspace = true
+# Bedrock Edition: detection, worlds, servers and launching.
+hermes-bedrock.workspace = true
 hermes-store.workspace = true
 hermes-theme.workspace = true
 hermes-instance = { workspace = true, features = ["srv"] }

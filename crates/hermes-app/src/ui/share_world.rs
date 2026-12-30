@@ -1328,8 +1328,14 @@ fn guest_active(st: &Entity<ShareUi>, g: &GuestSnapshot, cx: &mut Context<Hermes
 fn server_list_box(st: &Entity<ShareUi>, g: &GuestSnapshot, cx: &mut Context<HermesApp>) -> Div {
     let c = colors(cx);
     let models = AppModels::get(cx);
-    let instances: Vec<(String, String, Option<std::sync::Arc<hermes_core::InstanceConfig>>)> =
-        models.instances.read(cx).instances.iter().map(|i| (i.id.clone(), i.name.clone(), i.config.clone())).collect();
+    let instances: Vec<(String, String, Option<std::sync::Arc<hermes_core::InstanceConfig>>)> = models
+        .instances
+        .read(cx)
+        .instances
+        .iter()
+        .filter(|i| i.bedrock.is_none())
+        .map(|i| (i.id.clone(), i.name.clone(), i.config.clone()))
+        .collect();
     let (selected, menu_open) = {
         let s = st.read(cx);
         (s.guest_instance.clone(), s.instance_menu)

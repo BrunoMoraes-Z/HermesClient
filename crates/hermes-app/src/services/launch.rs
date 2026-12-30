@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hermes_auth::AccountManager;
+use hermes_core::instance::BedrockTarget;
 use hermes_core::jobs::UserFacingError;
 use hermes_core::{AccountRef, InstanceConfig, InstanceId, Localize as _, LogLevel, Message};
 use hermes_launch::{Credentials, GameEvent, GameRequest, LaunchContext, QuickPlay};
@@ -43,6 +44,9 @@ pub struct LaunchOptions {
     /// instance's policy. Share world: a world opened to LAN in an AppContainer cannot be
     /// reached from this PC. Set from [`super::RunningSessions::unsandboxed_once`].
     pub unsandboxed: bool,
+    /// Bedrock instances: play this instead of the saved target (a world or server picked on
+    /// the instance page).
+    pub bedrock_target: Option<BedrockTarget>,
 }
 
 #[derive(Clone)]
@@ -116,6 +120,10 @@ pub async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, Use
     let Some(instance) = InstanceId::parse(&req.instance_id) else {
         return Err(internal_error(format!("invalid instance id {:?}", req.instance_id)));
     };
+    // Bedrock: no Java pipeline, no Hermes account, no sandbox.
+    if req.config.bedrock.is_some() {
+        return super::bedrock::launch(req, ctx).await;
+    }
     // Credentials.
     let credentials = match (&req.account, &req.accounts) {
         _ if req.options.offline && req.options.offline_name.is_some() => {

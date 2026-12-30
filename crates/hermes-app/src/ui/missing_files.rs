@@ -271,7 +271,10 @@ impl HermesApp {
         if files.is_empty() {
             return;
         }
-        if let Route::Instance { id, .. } = self.history.page() {
+        // Bedrock instances hold no content of their own: files go through the usual import.
+        if let Route::Instance { id, .. } = self.history.page()
+            && AppModels::get(cx).instances.read(cx).get(&id).is_none_or(|i| i.bedrock.is_none())
+        {
             if AppModels::get(cx).sessions.read(cx).is_running(&id) {
                 let msg = Message::new("instance-error-running");
                 AppModels::get(cx).toasts.update(cx, |t, cx| t.info(msg, cx));

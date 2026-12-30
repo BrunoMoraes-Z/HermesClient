@@ -129,6 +129,18 @@ pub fn running_games(cx: &App) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Games that quitting Hermes stops. Bedrock is started by Windows and keeps running.
+fn games_stopped_on_quit(cx: &App) -> Vec<(String, String)> {
+    AppModels::get(cx)
+        .sessions
+        .read(cx)
+        .sessions
+        .iter()
+        .filter(|s| s.is_running() && !s.bedrock)
+        .map(|s| (s.instance_id.clone(), s.instance_name.clone()))
+        .collect()
+}
+
 /// Running local servers (`(server id, name)`), real or mock.
 pub fn running_servers(cx: &App) -> Vec<(String, String)> {
     crate::services::server_hub::local::LocalServers::existing(cx)
@@ -255,7 +267,7 @@ pub fn request_quit(cx: &mut App) {
     if cx.global::<Lifecycle>().quitting {
         return;
     }
-    let mut running = running_games(cx);
+    let mut running = games_stopped_on_quit(cx);
     let servers = if Services::get(cx).mock { Vec::new() } else { running_servers(cx) };
     running.extend(servers);
     if running.is_empty() {
@@ -286,7 +298,7 @@ fn stop_all_and_quit(cx: &mut App) {
             jobs.cancel(id, cx);
         }
     });
-    let running = running_games(cx);
+    let running = games_stopped_on_quit(cx);
     m.sessions.update(cx, |s, cx| {
         for (id, _) in &running {
             s.stop(id, cx);
@@ -299,7 +311,7 @@ fn stop_all_and_quit(cx: &mut App) {
         let step = Duration::from_millis(100);
         let mut waited = Duration::ZERO;
         // Servers save their worlds on `stop`: give them their own (longer) timeout.
-        let done = |cx: &App| Services::get(cx).mock || (running_games(cx).is_empty() && !servers_alive(cx));
+        let done = |cx: &App| Services::get(cx).mock || (games_stopped_on_quit(cx).is_empty() && !servers_alive(cx));
         let timeout = if cx.update(|cx| servers_alive(cx)) { SERVER_STOP_TIMEOUT } else { STOP_TIMEOUT };
         while waited < timeout && !cx.update(|cx| done(cx)) {
             cx.background_executor().timer(step).await;

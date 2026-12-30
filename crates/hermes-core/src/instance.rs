@@ -32,6 +32,36 @@ pub struct InstanceConfig {
     /// Jar mods merged over the client jar, in order (later wins). `[[jar_mods]]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jar_mods: Vec<JarMod>,
+    /// Present on Bedrock Edition instances: a shortcut to the Windows install of the game.
+    /// Java-only tables (`loader`, `java`, `sandbox`...) do not apply to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bedrock: Option<BedrockSpec>,
+}
+
+/// `game.version` of Bedrock instances. The game updates itself through the Microsoft Store, so
+/// the installed version is detected and never stored; launchers that predate Bedrock support
+/// find no Java version with this id.
+pub const BEDROCK_GAME_VERSION: &str = "bedrock";
+
+/// `[bedrock]` in `instance.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BedrockSpec {
+    /// What "Play" does.
+    #[serde(default)]
+    pub target: BedrockTarget,
+}
+
+/// Where a Bedrock instance lands when played.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum BedrockTarget {
+    /// The game's main menu.
+    #[default]
+    Menu,
+    /// A local world: `id` is its folder under `minecraftWorlds`, `name` is for display.
+    World { id: String, name: String },
+    /// A server, joined as soon as the game is up.
+    Server { name: String, host: String, port: u16 },
 }
 
 /// A zip/jar whose entries are merged over the vanilla client jar (legacy "jar mod":
@@ -341,6 +371,7 @@ mod tests {
             source: Some(SourceSpec { platform: Platform::Modrinth, project_id: "5FFgwNNP".into(), version_id: None }),
             sandbox: SandboxSettings::default(),
             jar_mods: Vec::new(),
+            bedrock: None,
         }
     }
 
@@ -352,6 +383,21 @@ mod tests {
         assert_eq!(cfg, back);
         assert!(text.contains("kind = \"fabric\""));
         assert!(!text.contains("jar_mods"));
+    }
+
+    #[test]
+    fn bedrock_table_roundtrip_and_absent_on_java() {
+        let mut cfg = sample();
+        assert!(!toml::to_string_pretty(&cfg).unwrap().contains("[bedrock"));
+        for target in [
+            BedrockTarget::Menu,
+            BedrockTarget::World { id: "ng-gtjiUVMo=".into(), name: "Village".into() },
+            BedrockTarget::Server { name: "SMP".into(), host: "play.example.com".into(), port: 19132 },
+        ] {
+            cfg.bedrock = Some(BedrockSpec { target });
+            let text = toml::to_string_pretty(&cfg).unwrap();
+            assert_eq!(toml::from_str::<InstanceConfig>(&text).unwrap(), cfg, "{text}");
+        }
     }
 
     #[test]

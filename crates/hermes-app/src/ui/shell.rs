@@ -397,7 +397,12 @@ impl HermesApp {
                         .child(div().size(px(7.)).rounded(px(4.)).bg(c.success))
                         .child(div().max_w(px(220.)).truncate().font_weight(FontWeight::MEDIUM).child(label))
                         .on_click(click(cx, move |this, _, cx| {
-                            this.navigate(Route::Instance { id: id.clone(), tab: crate::app::InstanceTab::Logs }, cx)
+                            // Bedrock has no game log here: its page opens on Home.
+                            let bedrock =
+                                AppModels::get(cx).instances.read(cx).get(&id).is_some_and(|i| i.bedrock.is_some());
+                            let tab =
+                                if bedrock { crate::app::InstanceTab::Content } else { crate::app::InstanceTab::Logs };
+                            this.navigate(Route::Instance { id: id.clone(), tab }, cx)
                         }))
                         .child(
                             div()

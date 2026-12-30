@@ -8,12 +8,35 @@ use hermes_store::{LibraryGroupBy, LibrarySort};
 
 use crate::model::{Group, InstanceVm};
 
+/// What an instance runs: a Java loader, or Bedrock Edition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavor {
+    Java(LoaderKind),
+    Bedrock,
+}
+
+impl Flavor {
+    pub fn of(i: &InstanceVm) -> Self {
+        if i.bedrock.is_some() { Self::Bedrock } else { Self::Java(i.loader) }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Java(l) => l.display_name(),
+            Self::Bedrock => "Bedrock",
+        }
+    }
+
+    fn all() -> impl Iterator<Item = Self> {
+        LoaderKind::ALL.into_iter().map(Self::Java).chain([Self::Bedrock])
+    }
+}
+
 /// Loader chips to show: `None` = "All". One loader present → only its chip; two or more → "All"
 /// plus one chip per loader present, in [`LoaderKind::ALL`] order (Vanilla, Fabric, Quilt, Forge,
-/// NeoForge). No instances → nothing.
-pub fn loader_chips(instances: &[InstanceVm]) -> Vec<Option<LoaderKind>> {
-    let present: Vec<LoaderKind> =
-        LoaderKind::ALL.into_iter().filter(|l| instances.iter().any(|i| i.loader == *l)).collect();
+/// NeoForge), then Bedrock. No instances → nothing.
+pub fn loader_chips(instances: &[InstanceVm]) -> Vec<Option<Flavor>> {
+    let present: Vec<Flavor> = Flavor::all().filter(|f| instances.iter().any(|i| Flavor::of(i) == *f)).collect();
     match present.len() {
         0 => Vec::new(),
         1 => vec![Some(present[0])],
@@ -22,7 +45,7 @@ pub fn loader_chips(instances: &[InstanceVm]) -> Vec<Option<LoaderKind>> {
 }
 
 /// The filter actually applied: a loader no instance uses any more falls back to "All".
-pub fn effective_filter(selected: Option<LoaderKind>, chips: &[Option<LoaderKind>]) -> Option<LoaderKind> {
+pub fn effective_filter(selected: Option<Flavor>, chips: &[Option<Flavor>]) -> Option<Flavor> {
     selected.filter(|l| chips.contains(&Some(*l)) && chips.len() > 1)
 }
 
@@ -55,7 +78,10 @@ pub fn sort_instances(v: &mut [InstanceVm], sort: LibrarySort, descending: bool)
             LibrarySort::LastPlayed => a.last_played_ts.cmp(&b.last_played_ts),
             LibrarySort::PlayTime => a.play_secs.unwrap_or(0).cmp(&b.play_secs.unwrap_or(0)),
             LibrarySort::Created => created(a).cmp(&created(b)),
-            LibrarySort::GameVersion => compare_versions(&a.mc_version, &b.mc_version),
+            // Bedrock numbers are a different scheme: the two editions never interleave.
+            LibrarySort::GameVersion => (a.bedrock.is_none(), ())
+                .cmp(&(b.bedrock.is_none(), ()))
+                .then_with(|| compare_versions(&a.mc_version, &b.mc_version)),
         };
         let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id));
         match sort {
@@ -73,6 +99,8 @@ pub enum SectionKey {
     /// A user group (`""` = ungrouped): collapsible, accepts dropped cards.
     Group(String),
     Loader(LoaderKind),
+    /// Every Bedrock instance ("group by loader" and "by version").
+    Bedrock,
     GameVersion(String),
     /// "Group by: None": one section without a header.
     All,
@@ -96,12 +124,13 @@ pub fn sections<'a>(
             .collect(),
         LibraryGroupBy::Loader => LoaderKind::ALL
             .into_iter()
-            .map(|l| (SectionKey::Loader(l), visible.iter().filter(|i| i.loader == l).collect::<Vec<_>>()))
-            .filter(|(_, m)| !m.is_empty())
+            .map(|l| (SectionKey::Loader(l), visible.iter().filter(|i| Flavor::of(i) == Flavor::Java(l)).collect()))
+            .chain([(SectionKey::Bedrock, visible.iter().filter(|i| i.bedrock.is_some()).collect())])
+            .filter(|(_, m): &(SectionKey, Vec<&InstanceVm>)| !m.is_empty())
             .collect(),
         LibraryGroupBy::GameVersion => {
             let mut versions: Vec<&str> = Vec::new();
-            for i in visible {
+            for i in visible.iter().filter(|i| i.bedrock.is_none()) {
                 if !versions.contains(&i.mc_version.as_str()) {
                     versions.push(&i.mc_version);
                 }
@@ -110,8 +139,13 @@ pub fn sections<'a>(
             versions
                 .into_iter()
                 .map(|v| {
-                    (SectionKey::GameVersion(v.to_owned()), visible.iter().filter(|i| i.mc_version == v).collect())
+                    let members = visible.iter().filter(|i| i.bedrock.is_none() && i.mc_version == v).collect();
+                    (SectionKey::GameVersion(v.to_owned()), members)
                 })
+                .chain(
+                    Some((SectionKey::Bedrock, visible.iter().filter(|i| i.bedrock.is_some()).collect::<Vec<_>>()))
+                        .filter(|(_, m)| !m.is_empty()),
+                )
                 .collect()
         }
     }
@@ -138,7 +172,7 @@ mod tests {
     fn chips_follow_the_loaders_present() {
         assert!(loader_chips(&[]).is_empty());
         let only_vanilla = [inst("a", LoaderKind::Vanilla, "1.21.1"), inst("b", LoaderKind::Vanilla, "1.20.1")];
-        assert_eq!(loader_chips(&only_vanilla), vec![Some(LoaderKind::Vanilla)], "one loader: no All");
+        assert_eq!(loader_chips(&only_vanilla), vec![Some(Flavor::Java(LoaderKind::Vanilla))], "one loader: no All");
         let mixed = [
             inst("a", LoaderKind::NeoForge, "1.21.1"),
             inst("b", LoaderKind::Vanilla, "1.21.1"),
@@ -146,17 +180,43 @@ mod tests {
         ];
         assert_eq!(
             loader_chips(&mixed),
-            vec![None, Some(LoaderKind::Vanilla), Some(LoaderKind::Fabric), Some(LoaderKind::NeoForge)]
+            vec![
+                None,
+                Some(Flavor::Java(LoaderKind::Vanilla)),
+                Some(Flavor::Java(LoaderKind::Fabric)),
+                Some(Flavor::Java(LoaderKind::NeoForge))
+            ]
         );
     }
 
     #[test]
+    fn bedrock_is_its_own_flavor() {
+        let mut bedrock = inst("b", LoaderKind::Vanilla, "26.71");
+        bedrock.bedrock = Some(Default::default());
+        let v = [inst("a", LoaderKind::Vanilla, "1.21.1"), bedrock];
+        assert_eq!(loader_chips(&v), vec![None, Some(Flavor::Java(LoaderKind::Vanilla)), Some(Flavor::Bedrock)]);
+        let by_loader = sections(&v, &[], LibraryGroupBy::Loader, false);
+        assert_eq!(
+            by_loader.iter().map(|(k, m)| (k.clone(), m.len())).collect::<Vec<_>>(),
+            vec![(SectionKey::Loader(LoaderKind::Vanilla), 1), (SectionKey::Bedrock, 1),]
+        );
+        let by_version = sections(&v, &[], LibraryGroupBy::GameVersion, false);
+        assert_eq!(by_version.last().map(|(k, _)| k.clone()), Some(SectionKey::Bedrock));
+    }
+
+    #[test]
     fn a_vanished_filter_falls_back_to_all() {
-        let chips = vec![None, Some(LoaderKind::Vanilla), Some(LoaderKind::Fabric)];
-        assert_eq!(effective_filter(Some(LoaderKind::Fabric), &chips), Some(LoaderKind::Fabric));
-        assert_eq!(effective_filter(Some(LoaderKind::Forge), &chips), None);
+        let chips = vec![None, Some(Flavor::Java(LoaderKind::Vanilla)), Some(Flavor::Java(LoaderKind::Fabric))];
+        assert_eq!(
+            effective_filter(Some(Flavor::Java(LoaderKind::Fabric)), &chips),
+            Some(Flavor::Java(LoaderKind::Fabric))
+        );
+        assert_eq!(effective_filter(Some(Flavor::Java(LoaderKind::Forge)), &chips), None);
         // A single chip is informative only: everything is shown.
-        assert_eq!(effective_filter(Some(LoaderKind::Vanilla), &[Some(LoaderKind::Vanilla)]), None);
+        assert_eq!(
+            effective_filter(Some(Flavor::Java(LoaderKind::Vanilla)), &[Some(Flavor::Java(LoaderKind::Vanilla))]),
+            None
+        );
     }
 
     #[test]

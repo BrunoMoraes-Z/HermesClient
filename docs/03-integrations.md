@@ -1103,3 +1103,20 @@ Older servers ignore `eula.txt`. Hermes never writes `eula=true` on its own: onl
 - Worlds created in Hermes are pending (seed, type, feature packs) until activated; activation
   writes `level-seed`, `level-type`, `generate-structures` and `initial-enabled-packs`
   (`vanilla,<feature packs>`), and the server generates the world on its next start.
+
+---
+
+## 12. Bedrock Edition (`hermes-bedrock`)
+
+| What | How |
+|---|---|
+| Install | Package family `Microsoft.MinecraftUWP_8wekyb3d8bbwe` (`PackageManager`). Version `1.26.7101.0` is shown as `26.71`. |
+| Get the game | `ms-windows-store://pdp/?PFN=<family>`; Hermes then polls for the package. The Store downloads and updates it. |
+| Account | The game signs in with the Xbox app's account. Hermes cannot set it; `xbox:` opens the app. |
+| Ownership | `product_minecraft_bedrock` / `game_minecraft_bedrock` in `/entitlements/mcstore` **[to be confirmed with a real account]**. Advisory only: it never blocks playing. |
+| Data | `%APPDATA%\Minecraft Bedrock\Users\<id>\games\com.mojang` (most recently used player): `minecraftWorlds/<id>/{levelname.txt,world_icon.jpeg,level.dat}` and `minecraftpe/external_servers.txt` (`index:name:host:port:timestamp`). Read only. |
+| Launch | `minecraft://`, `minecraft://connect/?serverUrl=<host>&serverPort=<port>`, `minecraft://?load=<world id>`, `minecraft://openServersTab` ([community list](https://github.com/phasephasephase/MCBEProtocolURIs), read from 1.21.2) **[to be confirmed on current builds]**. |
+| Session | Process `Minecraft.Windows.exe`; over when it exits or its window has been gone for 5 s (the process can linger). "Stop" posts `WM_CLOSE`; quitting Hermes leaves the game running. |
+
+`instance.toml` of a Bedrock instance has `game.version = "bedrock"` and a `[bedrock]` table with the target (`menu`, `world`, `server`). The schema stays at version 1: older launchers list the instance but cannot resolve that version.
+

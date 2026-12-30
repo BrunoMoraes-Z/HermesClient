@@ -393,6 +393,29 @@ async fn missing_profile_with_entitlements_is_no_profile() {
 }
 
 #[tokio::test]
+async fn bedrock_ownership_follows_the_entitlements() {
+    for (items, expected) in [
+        (json!([{ "name": "game_minecraft" }, { "name": "game_minecraft_bedrock" }]), Some(true)),
+        // An empty list proves nothing (some licenses do not show up).
+        (json!([]), None),
+    ] {
+        let e = env().await;
+        mount_device_success(&e.server, "rt-1").await;
+        mount_xbox(&e.server, "msa-access").await;
+        // Mounted first: it takes precedence over the Java-only list of `mount_minecraft`.
+        Mock::given(method("GET"))
+            .and(path("/entitlements/mcstore"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": items })))
+            .mount(&e.server)
+            .await;
+        mount_minecraft(&e.server, "mc-token-1", 86_400).await;
+        let account = device_login(&e).await.unwrap();
+        assert_eq!(e.manager.get(&account.id).unwrap().owns_bedrock, expected);
+        assert_eq!(e.manager.check_bedrock(&account.id).await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
 async fn ensure_fresh_refreshes_once_and_rotates_refresh_token() {
     let e = env().await;
     mount_device_success(&e.server, "rt-1").await;
@@ -461,6 +484,8 @@ async fn relogin_same_profile_deduplicates_and_persists() {
         AccountManager::open(&DataDirs::at(e.dir.path()), http, config(&e.server, true), e.tokens.clone()).unwrap();
     assert_eq!(reopened.accounts(), e.manager.accounts());
     assert!(reopened.get(&a.id).unwrap().owns_game);
+    // The fixture's entitlements list Java only.
+    assert_eq!(reopened.get(&a.id).unwrap().owns_bedrock, Some(false));
 }
 
 #[tokio::test]

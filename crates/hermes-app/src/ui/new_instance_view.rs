@@ -38,6 +38,8 @@ use crate::ui::pack_import::{self, ImportDeps, ImportPreview, ImportRequest};
 use crate::ui::widgets::{ButtonKind, button, icon, icon_button};
 use hermes_launch::legacy::mmc::{MmcFound, MmcInstall};
 
+mod bedrock;
+
 /// Where the new instance comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -139,6 +141,11 @@ pub struct NewInstanceView {
     creating_group: bool,
     sandbox: SandboxProfile,
     menu: Option<Menu>,
+    /// Creating a Bedrock Edition shortcut instead of a Java instance.
+    bedrock: bool,
+    bedrock_target: hermes_core::instance::BedrockTarget,
+    /// The world/server list is open.
+    bedrock_menu: bool,
     /// Release, Snapshot, Beta, Alpha.
     show_types: [bool; 4],
     manifest: Load<Arc<Vec<VersionRow>>>,
@@ -211,6 +218,9 @@ impl NewInstanceView {
             creating_group: false,
             sandbox,
             menu: None,
+            bedrock: false,
+            bedrock_target: Default::default(),
+            bedrock_menu: false,
             show_types: [true, false, false, false],
             manifest: Load::Idle,
             version: None,
@@ -234,6 +244,13 @@ impl NewInstanceView {
             launcher_picked: BTreeSet::new(),
             _subs: subs,
         };
+        let models = AppModels::get(cx);
+        this._subs.push(cx.observe(&models.bedrock, |_, _, cx| cx.notify()));
+        this._subs.push(cx.observe(&models.accounts, |_, _, cx| cx.notify()));
+        // The Store is only watched while the dialog is open.
+        this._subs.push(cx.on_release(|_, cx| {
+            AppModels::get(cx).bedrock.update(cx, |b, _| b.stop_watching());
+        }));
         this.load_groups(cx);
         this.load_manifest(cx);
         if Self::mock(cx) && std::env::var("HERMES_START_ROUTE").is_ok_and(|r| r == "new-instance/import") {
@@ -241,6 +258,9 @@ impl NewInstanceView {
             this.source = Source::Import;
             this.import = Load::Ready(Arc::new(pack_import::mock_preview()));
             this.manual_found = [0, 1, 3, 4].into_iter().map(|i| (i, PathBuf::from(format!("mock-{i}.jar")))).collect();
+        }
+        if std::env::var("HERMES_START_ROUTE").is_ok_and(|r| r == "new-instance/bedrock") {
+            this.select_edition(true, window, cx);
         }
         this
     }
@@ -660,7 +680,10 @@ impl NewInstanceView {
         }));
     }
 
-    fn can_create(&self) -> bool {
+    fn can_create(&self, cx: &App) -> bool {
+        if self.bedrock {
+            return Self::bedrock_installed(cx);
+        }
         match self.source {
             Source::Custom => {
                 self.version.is_some() && (self.loader == LoaderKind::Vanilla || self.loader_version.is_some())
@@ -672,14 +695,14 @@ impl NewInstanceView {
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_create() {
+        if !self.can_create(cx) {
             return;
         }
         if self.source == Source::Launcher {
             self.import_launcher_instances(window, cx);
             return;
         }
-        let name = self.effective_name(cx);
+        let name = if self.bedrock { self.bedrock_name(cx) } else { self.effective_name(cx) };
         let name = match hermes_instance::repo::validate_name(&name) {
             Ok(n) => n,
             Err(e) => {
@@ -690,6 +713,10 @@ impl NewInstanceView {
         };
         if Self::mock(cx) {
             (self.hooks.close)(window, cx);
+            return;
+        }
+        if self.bedrock {
+            self.create_bedrock(name, window, cx);
             return;
         }
         let services = Services::get(cx);
@@ -861,7 +888,7 @@ impl NewInstanceView {
             return;
         }
         self.placeholders = Some(locale);
-        let a = t(cx, "newinst-name-placeholder");
+        let a = t(cx, if self.bedrock { "bedrock-name-placeholder" } else { "newinst-name-placeholder" });
         let b = t(cx, "newinst-version-search");
         let c = t(cx, "newinst-group-new-placeholder");
         self.name.update(cx, |s, cx| s.set_placeholder(a, window, cx));
@@ -916,8 +943,17 @@ impl NewInstanceView {
                     .pt(px(6.))
                     .child(t(cx, "newinst-title")),
             )
+            .when(hermes_bedrock::is_supported(), |d| {
+                let options = vec![("Java".into(), !self.bedrock, true), ("Bedrock".into(), self.bedrock, true)];
+                d.child(crate::ui::widgets::section_label(t(cx, "bedrock-edition"), &c).pb(px(6.))).child(
+                    segmented("newinst-edition", options, true, cx, |this, i, w, cx| {
+                        this.select_edition(i == 1, w, cx)
+                    })
+                    .mb(px(12.)),
+                )
+            })
             .child(crate::ui::widgets::section_label(t(cx, "newinst-sources"), &c).pb(px(6.)))
-            .children(items)
+            .map(|d| if self.bedrock { d.child(self.render_bedrock_source(cx)) } else { d.children(items) })
             .into_any_element()
     }
 
@@ -1041,6 +1077,25 @@ impl NewInstanceView {
         if !identity {
             return div().flex().gap(px(12.)).child(group_field).child(sandbox_field).into_any_element();
         }
+        let name_field = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(6.))
+            .child(field_label(t(cx, "newinst-name"), &c))
+            .child(Input::new(&self.name));
+        // Bedrock has no sandbox profile, so name and group share a row and the cards below fit.
+        let fields = if self.bedrock {
+            div().flex().flex_1().gap(px(12.)).child(name_field).child(group_field.flex_none().w(px(180.)))
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap(px(12.))
+                .child(name_field.flex_none())
+                .child(div().flex().gap(px(12.)).child(group_field).child(sandbox_field))
+        };
         div()
             .flex()
             .gap(px(18.))
@@ -1060,22 +1115,7 @@ impl NewInstanceView {
                     |this, w, cx| this.open_icon_picker(w, cx),
                 )),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(field_label(t(cx, "newinst-name"), &c))
-                            .child(Input::new(&self.name)),
-                    )
-                    .child(div().flex().gap(px(12.)).child(group_field).child(sandbox_field)),
-            )
+            .child(fields)
             .into_any_element()
     }
 
@@ -1753,8 +1793,9 @@ impl NewInstanceView {
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let can = self.can_create();
+        let can = self.can_create(cx);
         let note: SharedString = match self.source {
+            _ if self.bedrock => t(cx, "bedrock-footer"),
             Source::Import => t(cx, "newinst-footer-import"),
             Source::Launcher => t(cx, "newinst-footer-launcher"),
             _ => t(cx, "newinst-footer-shared"),
@@ -1948,6 +1989,7 @@ impl Render for NewInstanceView {
         let c = colors(cx);
         let sources = self.render_sources(cx);
         let body: AnyElement = match self.source {
+            _ if self.bedrock => self.render_bedrock(cx),
             Source::Import => self.render_import(cx),
             Source::Launcher => self.render_launcher(cx),
             _ => div()

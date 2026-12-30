@@ -253,6 +253,7 @@ impl InstanceRepo {
             source: spec.source,
             sandbox: SandboxSettings::default(),
             jar_mods: Vec::new(),
+            bedrock: None,
         };
         let dir = self.instance_dir(&id);
         let game = dir.join(GAME_DIR);

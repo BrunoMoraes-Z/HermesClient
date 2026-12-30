@@ -52,7 +52,7 @@ flowchart LR
 
 | Principle | What it means in practice |
 |---|---|
-| **Secure by default** | Every launch goes through `hermes-sandbox`; there is no code path that runs the JVM "directly". Every downloaded artifact has its hash verified before use (SHA-1 from Mojang's manifests, SHA-1/SHA-512 from Modrinth, SHA-1/fingerprint from CurseForge). Secrets never go into plain-text files (§8.4). A fixed log4j configuration is always applied. Modpack files are treated as untrusted input (zip-slip, absolute paths, symlinks, size). |
+| **Secure by default** | Every launch goes through `hermes-sandbox`; there is no code path that runs the JVM "directly". The one exception is Bedrock Edition: Windows starts the Store app, which Hermes cannot sandbox. Every downloaded artifact has its hash verified before use (SHA-1 from Mojang's manifests, SHA-1/SHA-512 from Modrinth, SHA-1/fingerprint from CurseForge). Secrets never go into plain-text files (§8.4). A fixed log4j configuration is always applied. Modpack files are treated as untrusted input (zip-slip, absolute paths, symlinks, size). |
 | **Offline-first** | Metadata and artifacts are cached locally with explicit validity. An installed instance launches without network (with an offline account or with a still-valid cached Microsoft token). A network failure degrades to "using cache from <date>", never to a blocking error screen. |
 | **The UI never blocks** | No I/O, network, hashing, decompression or large JSON parsing runs on the main thread. The UI only receives progress events that are already aggregated and rate-limited. |
 | **Reproducibility** | An instance is described declaratively (`instance.toml`: game version, loader and exact version, list of components with hashes). Given the same `instance.toml` and a content lockfile, the result on disk is identical. Resolved metadata is pinned by hash, not by "latest". |
@@ -62,7 +62,7 @@ flowchart LR
 
 ### 1.2 Non-goals (for now)
 
-- Bedrock Edition support.
+- Managing Bedrock Edition installs (versions, isolation, sandbox): Bedrock is only launched (`docs/03` §12).
 - Dedicated server hosting (may come later; the meta pipeline already supports `downloads.server`).
 - Cloud sync of instances.
 
@@ -86,6 +86,7 @@ HermesClient/
 │   ├── hermes-net/            # HTTP client, HTTP cache, downloader with hash/resume/mirrors, rate limiting
 │   ├── hermes-meta/           # piston-meta, asset index, Fabric/Quilt/Forge/NeoForge meta, profile merge
 │   ├── hermes-java/           # discovery, validation and installation of Java runtimes, memory/GC, JVM args
+│   ├── hermes-bedrock/        # Bedrock Edition (Windows): detect the Store install, worlds/servers, launch
 │   ├── hermes-auth/           # Microsoft (OAuth+PKCE/device code), Xbox Live, XSTS, Minecraft Services, offline, skins
 │   ├── hermes-platforms/      # Modrinth, CurseForge, Technic, FTB (current and legacy); pack import/export
 │   ├── hermes-instance/       # instances and groups, play time, content, servers.dat, ping, keybinds, icons, scanner
@@ -129,6 +130,7 @@ Shared external dependency versions are declared in `[workspace.dependencies]` (
 | `hermes-skin-render` | Software renderer of the Minecraft player model (docs/03 §2.5): skin normalization (legacy 64×32), box UV layout, idle pose, z-buffered perspective rasterizer, cape/head thumbnails. Input RGBA, output RGBA/BGRA. | — | GPUI, any I/O |
 | `hermes-theme` | Theme token model (semantic colors), the 6 built-in themes (Hermes, Light, Dracula, One Dark Pro, Darcula, Classic), loading/validation of user TOML themes, WCAG contrast checks. | `serde`, `toml` | GPUI (the mapping to GPUI lives in `hermes-app`; decided, see 10.2) |
 | `hermes-update` | Launcher self-update (`docs/06-release.md`): fetch and verify the signed release manifest (minisign/Ed25519, public key embedded), SemVer/channel/expiry checks, hash-verified staged download, apply (silent installer or portable executable swap with rollback). Ships the `hermes-release` maintainer tool. | `hermes-core`, `hermes-net`, `ed25519-dalek`, `semver`, `zip` | GPUI |
+| `hermes-bedrock` | Bedrock Edition on Windows: package detection, read-only worlds and servers, `minecraft://` links, the game process. No UI, no network. | `hermes-core`, `windows` | GPUI, `hermes-net` |
 | `hermes-app` | Binary. GPUI bootstrap, tokio runtime, views/entities, `JobManager`, i18n (Fluent), custom title bar, application of the theme to `gpui-component`. | the crates above (today `hermes-core`, `hermes-store`, `hermes-theme`; the rest as the screens are wired), `gpui-kit` | — |
 
 ### 2.3 Dependency diagram
@@ -149,6 +151,8 @@ graph TD
     core[hermes-core]
 
     app --> launch
+    app --> bedrock[hermes-bedrock]
+    bedrock --> core
     app --> platforms
     app --> instance
     app --> auth

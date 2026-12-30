@@ -58,6 +58,10 @@ impl InstanceList {
         if mock {
             list.groups = crate::mock::groups();
             list.instances = crate::mock::instances();
+            if std::env::var_os("HERMES_MOCK_BEDROCK").is_some() {
+                list.groups.insert(1, Group { id: "bedrock".into(), name: "Bedrock".into(), collapsed: false });
+                list.instances.extend(crate::mock::bedrock_instances());
+            }
             list.summary = crate::mock::summary();
             list.loaded = true;
         }
@@ -366,12 +370,19 @@ fn load_all(repo: &InstanceRepo, icons: &hermes_instance::IconLibrary) -> Result
     let mut instances = Vec::new();
     let mut broken = Vec::new();
     let mut ids = Vec::new();
+    // Installed Bedrock version, looked up once and only when an instance needs it.
+    let mut bedrock: Option<Option<String>> = None;
     for item in repo.list()? {
         match item {
             ListedInstance::Ok(inst) => {
                 ids.push(inst.config.instance.id.clone());
                 let pt = playtime::load_playtime(&inst.dir);
-                let mut vm = to_vm(&inst.config, &inst.dir, inst.read_only, &pt, icons);
+                let version = if inst.config.bedrock.is_some() {
+                    bedrock.get_or_insert_with(|| hermes_bedrock::detect().map(|i| i.version)).as_deref()
+                } else {
+                    None
+                };
+                let mut vm = to_vm(&inst.config, &inst.dir, inst.read_only, &pt, icons, version);
                 if !groups.iter().any(|g| g.id == vm.group) {
                     vm.group = String::new();
                 }
@@ -399,19 +410,27 @@ pub fn to_vm(
     read_only: bool,
     pt: &PlayTime,
     icons: &hermes_instance::IconLibrary,
+    bedrock_version: Option<&str>,
 ) -> InstanceVm {
     let id = cfg.instance.id.as_str().to_owned();
     let now = OffsetDateTime::now_utc();
     let last = pt.last_session.as_ref();
     let last_played_days = last.map(|s| (now - s.start).whole_days().max(0) as u32);
     let image = cfg.instance.icon.as_deref().filter(|k| icons.exists(k)).and_then(|k| icons.path_for(k).ok());
-    let java = cfg.java.major.unwrap_or_else(|| super::java::guess_java_major(&cfg.game.version));
+    let bedrock = cfg.bedrock.clone();
+    let (java, mc_version) = if bedrock.is_some() {
+        (0, bedrock_version.unwrap_or_default().to_owned())
+    } else {
+        let java = cfg.java.major.unwrap_or_else(|| super::java::guess_java_major(&cfg.game.version));
+        (java, cfg.game.version.clone())
+    };
     InstanceVm {
         name: cfg.instance.name.clone(),
         group: cfg.instance.group.as_ref().map(|g| g.0.clone()).unwrap_or_default(),
         loader: cfg.loader.kind,
         loader_version: cfg.loader.version.clone().unwrap_or_default(),
-        mc_version: cfg.game.version.clone(),
+        mc_version,
+        bedrock,
         java,
         art: art_for(&id, cfg.instance.icon.as_deref(), image),
         status: InstanceStatus::Idle,

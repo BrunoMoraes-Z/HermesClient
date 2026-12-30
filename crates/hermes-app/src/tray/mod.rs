@@ -212,6 +212,10 @@ pub fn run(action: TrayAction, cx: &mut App) {
 /// manual downloads), the window is shown so the prompt or error is visible.
 fn play(id: &str, cx: &mut App) {
     let m = AppModels::get(cx);
+    if m.instances.read(cx).get(id).is_some_and(|i| i.bedrock.is_some()) {
+        m.sessions.update(cx, |s, cx| s.play(id, LaunchOptions::default(), cx));
+        return;
+    }
     let account = m.accounts.read(cx).default_account().map(|a| a.kind);
     let needs_window = account.is_none() || m.missing.read(cx).required_count(id) > 0;
     if needs_window {
