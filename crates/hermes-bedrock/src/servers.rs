@@ -16,8 +16,18 @@ const MAX_NAME_CHARS: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerChange {
     Add(Server),
-    Remove { at: usize },
-    Move { from: usize, to: usize },
+    /// New name or address; the position stays.
+    Replace {
+        at: usize,
+        server: Server,
+    },
+    Remove {
+        at: usize,
+    },
+    Move {
+        from: usize,
+        to: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +91,9 @@ fn render(entries: &[Entry]) -> String {
 fn change(entries: &mut Vec<Entry>, change: &ServerChange, now: u64) -> Result<()> {
     match change {
         ServerChange::Add(server) => entries.push(Entry { server: server.clone(), timestamp: now }),
+        ServerChange::Replace { at, server } if *at < entries.len() => {
+            entries[*at].server = server.clone();
+        }
         ServerChange::Remove { at } if *at < entries.len() => {
             entries.remove(*at);
         }
@@ -164,6 +177,13 @@ mod tests {
         assert!(text.ends_with("4:D:d.example.com:25000:99\n"), "{text}");
         let (_, text, _) = run(LIST, ServerChange::Remove { at: 1 });
         assert_eq!(text, "1:A:a.example.com:19132:10\n2:C:c.example.com:19133:30\n");
+    }
+
+    #[test]
+    fn replacing_keeps_position_and_date() {
+        let server = new_server("B2", "new.example.com", "19140").unwrap();
+        let (_, text, _) = run(LIST, ServerChange::Replace { at: 1, server });
+        assert_eq!(text, LIST.replace("B:b.example.com:19132", "B2:new.example.com:19140"));
     }
 
     #[test]

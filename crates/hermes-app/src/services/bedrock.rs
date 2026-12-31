@@ -299,13 +299,14 @@ impl BedrockInfo {
         s
     }
 
-    /// Adds, removes or moves a saved server in the game's own list. Refused while the game is
+    /// Adds, changes, removes or moves a saved server in the game's own list. Refused while the game is
     /// open (it would overwrite the file); the previous list is kept in Hermes' data folder.
     pub fn edit_servers(&mut self, change: ServerChange, cx: &mut Context<Self>) {
         if self.mock {
             let servers = &mut self.data.servers;
             match change {
                 ServerChange::Add(server) => servers.push(server),
+                ServerChange::Replace { at, server } if at < servers.len() => servers[at] = server,
                 ServerChange::Remove { at } if at < servers.len() => {
                     servers.remove(at);
                 }

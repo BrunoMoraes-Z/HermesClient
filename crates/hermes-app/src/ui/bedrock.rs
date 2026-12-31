@@ -14,7 +14,7 @@ use gpui_kit::{
     linear_color_stop, linear_gradient, px,
 };
 use hermes_bedrock::servers::{self, ServerChange};
-use hermes_bedrock::{BedrockData, World, link};
+use hermes_bedrock::{BedrockData, Server, World, link};
 use hermes_core::Localize as _;
 use hermes_core::instance::BedrockTarget;
 
@@ -27,7 +27,7 @@ use crate::services::instances::GRADIENTS;
 use crate::services::launch::LaunchOptions;
 use crate::services::toasts::ToastKind;
 use crate::theme::{colors, hsla};
-use crate::ui::kit::{card, dropdown_menu, dropdown_trigger, field_label, float};
+use crate::ui::kit::{card, drag_handle, dropdown_menu, dropdown_trigger, field_label, float};
 use crate::ui::library::last_played_text;
 use crate::ui::menu::MenuEntry;
 use crate::ui::widgets::{ButtonKind, button, icon};
@@ -411,6 +411,9 @@ fn play_square(
 #[derive(Default)]
 struct ServerForm {
     fields: Option<ServerFields>,
+    /// The server the form changes (`None` = it adds one). Kept by value, not position: the list
+    /// may be reordered while the form is open.
+    editing: Option<Server>,
     removing: Option<usize>,
 }
 
@@ -424,25 +427,53 @@ struct ServerFields {
 impl ServerForm {
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.removing = None;
-        self.fields = match self.fields {
-            Some(_) => None,
-            None => Some(ServerFields {
-                name: cx.new(|cx| InputState::new(window, cx)),
-                address: cx.new(|cx| InputState::new(window, cx)),
-                port: cx.new(|cx| InputState::new(window, cx).default_value("19132")),
-            }),
-        };
+        // "Add server" while editing turns the form into an empty one.
+        if self.fields.is_some() && self.editing.is_none() {
+            self.fields = None;
+        } else {
+            self.open(None, window, cx);
+        }
         cx.notify();
     }
 
-    /// Adds what was typed; the form stays open when a field is wrong.
+    fn open(&mut self, server: Option<Server>, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, address, port) = match &server {
+            Some(s) => (s.name.clone(), s.host.clone(), s.port.to_string()),
+            None => (String::new(), String::new(), "19132".to_owned()),
+        };
+        let mut input = |value: String| cx.new(|cx| InputState::new(window, cx).default_value(value));
+        self.fields = Some(ServerFields { name: input(name), address: input(address), port: input(port) });
+        self.editing = server;
+        self.removing = None;
+        cx.notify();
+    }
+
+    /// Saves what was typed; the form stays open when a field is wrong.
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(f) = &self.fields else { return };
         let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
         match servers::new_server(&value(&f.name), &value(&f.address), &value(&f.port)) {
             Ok(server) => {
                 self.fields = None;
-                AppModels::get(cx).bedrock.update(cx, |b, cx| b.edit_servers(ServerChange::Add(server), cx));
+                let edited = self.editing.take();
+                AppModels::get(cx).bedrock.update(cx, |b, cx| {
+                    let change = match edited {
+                        None => Some(ServerChange::Add(server)),
+                        Some(old) => {
+                            b.data.servers.iter().position(|s| *s == old).map(|at| ServerChange::Replace { at, server })
+                        }
+                    };
+                    match change {
+                        Some(change) => b.edit_servers(change, cx),
+                        // Removed or changed in the game meanwhile.
+                        None => {
+                            let message = hermes_bedrock::BedrockError::ServerListChanged.message();
+                            AppModels::get(cx).toasts.update(cx, |t, cx| {
+                                t.push(ToastKind::Warning, message, None, cx);
+                            });
+                        }
+                    }
+                });
             }
             Err(e) => {
                 let message = e.message();
@@ -460,18 +491,12 @@ fn server_form(form: &Entity<ServerForm>, fields: &ServerFields, cx: &mut Contex
     let labeled = |label: SharedString, input: &Entity<InputState>| {
         div().flex().flex_col().gap(px(4.)).child(field_label(label, &c)).child(Input::new(input))
     };
-    let save = button(
-        "bedrock-server-save",
-        ButtonKind::Primary,
-        Some(IconName::Check),
-        t(cx, "bedrock-server-save"),
-        false,
-        cx,
-    )
-    .on_click({
-        let form = form.clone();
-        move |_, _, cx| form.update(cx, |f, cx| f.save(cx))
-    });
+    let label = if form.read(cx).editing.is_some() { "action-save" } else { "bedrock-server-save" };
+    let save = button("bedrock-server-save", ButtonKind::Primary, Some(IconName::Check), t(cx, label), false, cx)
+        .on_click({
+            let form = form.clone();
+            move |_, _, cx| form.update(cx, |f, cx| f.save(cx))
+        });
     card(&c)
         .gap(px(8.))
         .p(px(12.))
@@ -484,6 +509,22 @@ fn server_form(form: &Entity<ServerForm>, fields: &ServerFields, cx: &mut Contex
                 .child(div().w(px(90.)).flex_none().child(labeled(t(cx, "bedrock-server-port"), &fields.port))),
         )
         .child(div().flex().justify_end().child(save))
+}
+
+/// Pencil icon: opens the form with this server.
+fn edit_button(form: &Entity<ServerForm>, i: usize, server: Server, cx: &mut Context<HermesApp>) -> AnyElement {
+    let c = colors(cx);
+    let form = form.clone();
+    div()
+        .id(("bedrock-server-edit", i))
+        .flex_none()
+        .cursor_pointer()
+        .p(px(6.))
+        .rounded(px(6.))
+        .hover(move |s| s.bg(c.surface2))
+        .child(icon(IconName::Pencil, 15., c.muted))
+        .on_click(move |_, window, cx| form.update(cx, |f, cx| f.open(Some(server.clone()), window, cx)))
+        .into_any_element()
 }
 
 /// Trash icon; a second click on the "Remove" it turns into deletes the server.
@@ -709,6 +750,7 @@ impl HermesApp {
             let id = inst.id.clone();
             let name: SharedString = s.name.clone().into();
             let remove = remove_button(&form, i, confirming == Some(i), cx);
+            let edit = edit_button(&form, i, s.clone(), cx);
             servers = servers.child(
                 card(&c)
                     .id(("bedrock-server", i))
@@ -731,16 +773,11 @@ impl HermesApp {
                             }
                         }
                     })
-                    .child(
-                        div().id(("bedrock-server-grip", i)).child(icon(IconName::GripVertical, 15., c.subtle)).when(
-                            editable,
-                            |d| {
-                                d.cursor_grab().on_drag(DraggedServer { index: i, name }, |d, _, _, cx| {
-                                    cx.new(|_| ServerPreview(d.name.clone()))
-                                })
-                            },
-                        ),
-                    )
+                    .child(drag_handle(("bedrock-server-grip", i), editable, &c).when(editable, |d| {
+                        d.on_drag(DraggedServer { index: i, name }, |d, _, _, cx| {
+                            cx.new(|_| ServerPreview(d.name.clone()))
+                        })
+                    }))
                     .child(icon(IconName::Server, 18., c.muted))
                     .child(
                         div()
@@ -757,7 +794,7 @@ impl HermesApp {
                                     .child(format!("{}:{}", s.host, s.port)),
                             ),
                     )
-                    .when(editable, |d| d.child(remove))
+                    .when(editable, |d| d.child(edit).child(remove))
                     .child(play_square(("bedrock-server-play", i), disabled, cx, move |cx| {
                         play_target(&id, target.clone(), cx)
                     })),
