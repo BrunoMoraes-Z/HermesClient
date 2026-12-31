@@ -517,14 +517,11 @@ impl HermesApp {
                     });
                 }
             })
-            .child(div().id(("server-grip", i)).cursor_grab().child(icon(IconName::GripVertical, 15., c.subtle)).when(
-                !locked,
-                |d| {
-                    d.on_drag(DraggedServer { index: i, name: s.name.clone().into() }, |d, _, _, cx| {
-                        cx.new(|_| ServerDragPreview(d.name.clone()))
-                    })
-                },
-            ))
+            .child(crate::ui::kit::drag_handle(("server-grip", i), !locked, &c).when(!locked, |d| {
+                d.on_drag(DraggedServer { index: i, name: s.name.clone().into() }, |d, _, _, cx| {
+                    cx.new(|_| ServerDragPreview(d.name.clone()))
+                })
+            }))
             .child(server_icon(icon_src.as_ref(), ICON_SIZE, cx))
             // Identity: name (+ auto-join pill) over the address, centered as a block.
             .child(

@@ -89,6 +89,24 @@ pub fn setting_row(title: SharedString, desc: Option<SharedString>, control: imp
 }
 
 /// Field label (12/500 muted).
+/// The grip of a reorderable row; add `on_drag` to it. Windows has no "grab" cursor in GPUI (it
+/// shows the arrow), so the up/down resize cursor marks it, with a highlight on hover and press.
+/// A disabled grip only shows the icon.
+pub fn drag_handle(id: impl Into<ElementId>, enabled: bool, c: &Palette) -> Stateful<Div> {
+    let (hover, pressed) = (c.surface2, c.surface3);
+    let base = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(24.))
+        .h(px(32.))
+        .rounded(px(6.))
+        .child(icon(IconName::GripVertical, 15., c.subtle));
+    if enabled { base.cursor_row_resize().hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)) } else { base }
+}
+
 pub fn field_label(text: SharedString, c: &Palette) -> Div {
     div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c.muted).child(text)
 }
