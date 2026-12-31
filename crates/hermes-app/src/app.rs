@@ -175,6 +175,8 @@ pub enum Overlay {
     OfflinePlay,
     /// "Delete group" confirmation (`ui::library::groups`).
     DeleteGroup,
+    /// "Reinstall modpack" confirmation (`ui::pack_reinstall`).
+    Reinstall,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +287,8 @@ pub struct HermesApp {
     pub menu: Option<crate::ui::menu::MenuState>,
     /// The language list of Settings → Appearance is open.
     pub language_menu: bool,
+    /// Instance waiting for the "Reinstall" confirmation.
+    pub pending_reinstall: Option<String>,
     /// Instance settings sub-page (Settings tab).
     pub instance_settings_page: crate::ui::instance_settings::SettingsSubPage,
     /// Group waiting for the "Delete group" confirmation.
@@ -420,6 +424,7 @@ impl HermesApp {
             discover_for: None,
             menu: None,
             language_menu: false,
+            pending_reinstall: None,
             instance_settings_page: settings_page,
             pending_group_delete: None,
             screens: HashMap::new(),
@@ -636,6 +641,7 @@ impl Render for HermesApp {
             Overlay::Tasks => Some(self.render_tasks(cx)),
             Overlay::OfflinePlay => Some(self.render_offline_dialog(window, cx)),
             Overlay::DeleteGroup => Some(self.render_delete_group_dialog(cx)),
+            Overlay::Reinstall => Some(self.render_reinstall_dialog(cx)),
         };
         let data_dialog = crate::ui::data_location::render_dialog(self, window, cx);
         let pack_dialog = crate::ui::pack_update::render_dialog(self, window, cx);

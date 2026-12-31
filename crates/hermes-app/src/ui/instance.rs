@@ -214,8 +214,10 @@ impl HermesApp {
         };
         // Modpack update available: "Update" next to Play (opens the update dialog).
         let pack_update = crate::ui::pack_update::header_button(&inst.id, cx);
+        let reinstall = crate::ui::pack_reinstall::header_button(inst, running || busy, cx);
         // Narrow windows: the play-time stats give their room to the name and the buttons.
-        let show_stats = f32::from(window.viewport_size().width) >= if pack_update.is_some() { 1360. } else { 1180. };
+        let show_stats = f32::from(window.viewport_size().width)
+            >= if pack_update.is_some() || reinstall.is_some() { 1360. } else { 1180. };
         div()
             .flex()
             .items_center()
@@ -372,6 +374,7 @@ impl HermesApp {
                 }),
             ))
             .when_some(pack_update, |d, b| d.child(b))
+            .when_some(reinstall, |d, b| d.child(b))
             .child(
                 // Split button: GPUI does not clip children to the parent's rounded corners, so each
                 // half rounds its own outer side (radius 8, design system: buttons).

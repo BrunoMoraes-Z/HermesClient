@@ -433,6 +433,98 @@ pub fn plan_update(
     Ok(UpdatePlan { actions })
 }
 
+/// Folders whose pack files a reinstall puts back as the pack ships them.
+const REINSTALL_CONTENT: [&str; 7] =
+    ["mods/", "coremods/", "shaderpacks/", "resourcepacks/", "texturepacks/", "bin/", "libraries/"];
+
+/// The plan to reinstall the installed pack version over an instance. `new` lists the pack's files,
+/// all present under `staging` (manual downloads may be missing).
+///
+/// - Content ([`REINSTALL_CONTENT`]) is restored when missing or different; a mod the user
+///   disabled stays disabled.
+/// - Every other pack file (configs, scripts, options, server list...) is only added when
+///   missing: what is there is the user's.
+/// - Worlds are never touched.
+/// - Another enabled file of a pack mod (same mod id, e.g. one the user updated) is removed, so
+///   the game does not find the mod twice. Mods the user added stay.
+pub fn plan_reinstall(game_dir: &Path, new: &[TargetFile], staging: &Path) -> Result<UpdatePlan> {
+    let mut actions = Vec::new();
+    let mut pack_mods = BTreeSet::new();
+    let paths: BTreeSet<&str> = new.iter().map(|f| f.path.as_str()).collect();
+    for file in new {
+        if !is_safe_rel(&file.path) {
+            return Err(InstanceError::InvalidPath(file.path.clone()));
+        }
+        if file.path.starts_with("saves/") {
+            continue;
+        }
+        let staged = join_rel(staging, &file.path);
+        if file.path.starts_with("mods/") && staged.is_file() {
+            pack_mods.extend(mod_ids(&staged));
+        }
+        let content = REINSTALL_CONTENT.iter().any(|folder| file.path.starts_with(folder));
+        let state = disk_state(game_dir, &file.path)?;
+        let kind = match &state {
+            DiskState::Missing if file.optional => ActionKind::SkipOptional,
+            DiskState::Missing => ActionKind::Add,
+            DiskState::Present { sha1, .. } if content && staged.is_file() => {
+                if sha1.eq_ignore_ascii_case(&hash_file(&staged)?.sha1) {
+                    ActionKind::Unchanged
+                } else {
+                    ActionKind::Update
+                }
+            }
+            DiskState::Present { .. } => ActionKind::KeepModified,
+        };
+        actions.push(FileAction {
+            path: file.path.clone(),
+            kind,
+            origin: file.origin,
+            disabled: state.disabled(),
+            project: file.project.clone(),
+        });
+    }
+    let mut mod_files = Vec::new();
+    list_mod_files(&game_dir.join("mods"), "mods", 0, &mut mod_files)?;
+    for (rel, path) in mod_files {
+        if !paths.contains(rel.as_str()) && mod_ids(&path).iter().any(|id| pack_mods.contains(id)) {
+            actions.push(FileAction {
+                path: rel,
+                kind: ActionKind::Remove,
+                origin: PackFileOrigin::Override,
+                disabled: false,
+                project: None,
+            });
+        }
+    }
+    Ok(UpdatePlan { actions })
+}
+
+/// Mod ids declared by a jar; none when it cannot be read.
+fn mod_ids(path: &Path) -> Vec<String> {
+    crate::content::read_mod_metadata(path).map(|m| m.into_iter().map(|m| m.id).collect()).unwrap_or_default()
+}
+
+/// Enabled jars and zips under `mods/` (including version subfolders such as `mods/1.7.10/`).
+fn list_mod_files(dir: &Path, rel: &str, depth: u8, out: &mut Vec<(String, std::path::PathBuf)>) -> Result<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(dir).map_err(io_err(dir))? {
+        let entry = entry.map_err(io_err(dir))?;
+        let kind = entry.file_type().map_err(io_err(&entry.path()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let child = format!("{rel}/{name}");
+        let lower = name.to_ascii_lowercase();
+        if kind.is_dir() && depth == 0 && name.starts_with("1.") {
+            list_mod_files(&entry.path(), &child, depth + 1, out)?;
+        } else if kind.is_file() && (lower.ends_with(".jar") || lower.ends_with(".zip")) && is_safe_rel(&child) {
+            out.push((child, entry.path()));
+        }
+    }
+    Ok(())
+}
+
 fn conflict(policy: ConflictPolicy) -> ActionKind {
     ActionKind::Conflict { replace: policy == ConflictPolicy::UsePack }
 }
@@ -994,5 +1086,91 @@ mod tests {
         names.sort();
         assert_eq!(names, vec!["config/a.toml", "options.txt"]);
         assert!(zip_path.file_name().unwrap().to_string_lossy().starts_with("pack_1.0-"));
+    }
+}
+
+#[cfg(test)]
+mod reinstall_tests {
+    use super::*;
+
+    fn write(root: &Path, rel: &str, data: &[u8]) {
+        let path = join_rel(root, rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    }
+
+    fn jar(root: &Path, rel: &str, id: &str, extra: &str) {
+        let path = join_rel(root, rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        z.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, r#"{{"schemaVersion":1,"id":"{id}","version":"1","description":"{extra}"}}"#).unwrap();
+        z.finish().unwrap();
+    }
+
+    fn target(path: &str) -> TargetFile {
+        TargetFile {
+            path: path.into(),
+            sha1: None,
+            size: None,
+            origin: PackFileOrigin::Override,
+            optional: false,
+            project: None,
+        }
+    }
+
+    #[test]
+    fn restores_content_and_keeps_what_is_the_users() {
+        let dir = tempfile::tempdir().unwrap();
+        let (game, staging) = (dir.path().join("game"), dir.path().join("staging"));
+        for (rel, id) in [("mods/gone.jar", "gone"), ("mods/broken.jar", "broken"), ("mods/lib-1.jar", "lib")] {
+            jar(&staging, rel, id, "pack");
+        }
+        write(&staging, "options.txt", b"pack");
+        write(&staging, "config/a.cfg", b"pack");
+        write(&staging, "config/missing.cfg", b"pack");
+        write(&staging, "saves/w/level.dat", b"pack");
+        write(&game, "mods/broken.jar", b"garbage");
+        jar(&game, "mods/lib-2.jar", "lib", "updated by the user");
+        jar(&game, "mods/mine.jar", "mine", "added by the user");
+        write(&game, "options.txt", b"mine");
+        write(&game, "config/a.cfg", b"mine");
+        write(&game, "servers.dat", b"mine");
+
+        let targets: Vec<TargetFile> = [
+            "mods/gone.jar",
+            "mods/broken.jar",
+            "mods/lib-1.jar",
+            "options.txt",
+            "config/a.cfg",
+            "config/missing.cfg",
+            "saves/w/level.dat",
+        ]
+        .map(target)
+        .into();
+        let plan = plan_reinstall(&game, &targets, &staging).unwrap();
+        apply_plan(&game, &plan, &staging, &dir.path().join("journal")).unwrap();
+
+        for rel in ["mods/gone.jar", "mods/broken.jar", "mods/lib-1.jar", "mods/mine.jar"] {
+            assert!(!mod_ids(&join_rel(&game, rel)).is_empty(), "{rel}");
+        }
+        assert!(!game.join("mods/lib-2.jar").exists(), "second copy of a pack mod");
+        assert!(!game.join("saves").exists(), "worlds are never touched");
+        for rel in ["options.txt", "config/a.cfg", "servers.dat"] {
+            assert_eq!(std::fs::read(join_rel(&game, rel)).unwrap(), b"mine", "{rel}");
+        }
+        assert_eq!(std::fs::read(game.join("config/missing.cfg")).unwrap(), b"pack");
+    }
+
+    #[test]
+    fn a_disabled_mod_stays_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (game, staging) = (dir.path().join("game"), dir.path().join("staging"));
+        jar(&staging, "mods/a.jar", "a", "pack");
+        write(&game, "mods/a.jar.disabled", b"old");
+        let plan = plan_reinstall(&game, &[target("mods/a.jar")], &staging).unwrap();
+        apply_plan(&game, &plan, &staging, &dir.path().join("journal")).unwrap();
+        assert!(!game.join("mods/a.jar").exists());
+        assert!(!mod_ids(&game.join("mods/a.jar.disabled")).is_empty());
     }
 }

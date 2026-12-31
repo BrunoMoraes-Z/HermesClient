@@ -38,6 +38,7 @@ pub mod icon_picker_view;
 pub mod kit;
 pub mod new_instance_view;
 pub mod pack_import;
+pub mod pack_reinstall;
 pub mod pack_update;
 pub mod qr;
 pub mod remote_image;

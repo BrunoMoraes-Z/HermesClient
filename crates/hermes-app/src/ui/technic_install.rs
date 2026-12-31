@@ -194,6 +194,88 @@ async fn fetch_icon(deps: &TechnicDeps, pack: &TechnicModpack) -> Option<String>
     tokio::task::spawn_blocking(move || icons.save_pack_icon("technic", &id, &bytes).ok()).await.ok().flatten()
 }
 
+/// What [`stage_installed`] put in the folder.
+pub struct StagedBuild {
+    pub version: Option<String>,
+    pub minecraft: Option<String>,
+}
+
+/// Downloads the installed version of a pack again and extracts it into `staging` (reinstall).
+/// A Solder build that is no longer listed is an error: another one is never substituted. Packs
+/// without Solder only publish their current zip.
+pub async fn stage_installed(
+    http: &HttpClient,
+    cache: &Path,
+    parallel: usize,
+    slug: &str,
+    version: Option<&str>,
+    staging: &Path,
+    ctx: &JobCtx,
+) -> Result<StagedBuild, TechnicError> {
+    let pack = TechnicClient::new(http.clone()).modpack(slug).await?;
+    let slug_dir = cache.join("technic").join(safe_segment(slug));
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut minecraft = pack.minecraft.clone().filter(|m| !m.is_empty());
+    let mut found = pack.version.clone();
+    if let Some(base) = pack.solder_url() {
+        let solder = SolderClient::new(http.clone());
+        let list = solder.modpack(base, slug).await?;
+        let build = version.filter(|v| list.builds.iter().any(|b| b == v)).ok_or(TechnicError::NothingToInstall)?;
+        let b: SolderBuild = solder.build(base, slug, build).await?;
+        if !b.minecraft.is_empty() {
+            minecraft = Some(b.minecraft.clone());
+        }
+        let dir = slug_dir.join(safe_segment(build));
+        for m in &b.mods {
+            pieces.push(Piece {
+                spec: m.to_download_spec(&dir)?,
+                md5: Some(m.md5.clone()),
+                label: format!("{}-{}", m.name, m.version),
+            });
+        }
+        found = Some(build.to_owned());
+    } else if let Some(url) = direct_url(&pack) {
+        let dest = slug_dir.join(format!("{}.zip", safe_segment(pack.version.as_deref().unwrap_or("pack"))));
+        // No hash is published: a cached copy cannot be trusted to be intact.
+        let _ = std::fs::remove_file(&dest);
+        pieces.push(Piece {
+            spec: DownloadSpec { url: url.to_owned(), dest, hash: None, size: None },
+            md5: None,
+            label: pack.name.clone(),
+        });
+    } else {
+        return Err(TechnicError::NothingToInstall);
+    }
+
+    ctx.stage(Stage::DownloadingContent);
+    let specs: Vec<DownloadSpec> = pieces.iter().map(|p| p.spec.clone()).collect();
+    crate::ui::content_install::download_all(http.clone(), parallel, specs, ctx.sink(), ctx.cancel.clone()).await?;
+
+    ctx.stage(Stage::VerifyingFiles);
+    let (staging, cancel) = (staging.to_path_buf(), ctx.cancel.clone());
+    blocking(move || {
+        std::fs::create_dir_all(&staging)
+            .map_err(|e| PackError::Io { path: staging.display().to_string(), source: e })?;
+        for Piece { spec, md5, label } in &pieces {
+            if cancel.is_cancelled() {
+                return Err(TechnicError::Task);
+            }
+            if let Some(expected) = md5 {
+                let ok = verify_md5(&spec.dest, expected)
+                    .map_err(|e| PackError::Io { path: spec.dest.display().to_string(), source: e })?;
+                if !ok {
+                    let _ = std::fs::remove_file(&spec.dest);
+                    return Err(TechnicError::Md5Mismatch { file: label.clone() });
+                }
+            }
+            extract_into(&spec.dest, &staging)?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(StagedBuild { version: found, minecraft })
+}
+
 /// Installs the pack as a new instance. Returns the instance id.
 pub async fn install(deps: TechnicDeps, req: TechnicRequest, ctx: JobCtx) -> Result<String, TechnicError> {
     ctx.stage(Stage::ResolvingVersion);

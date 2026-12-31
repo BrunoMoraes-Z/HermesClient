@@ -49,6 +49,7 @@ pub mod logs;
 pub mod manual;
 pub mod missing_files;
 pub mod pack_apply;
+pub mod pack_reinstall;
 pub mod pack_updates;
 pub mod quick_join;
 pub mod server_hub;

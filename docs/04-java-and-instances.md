@@ -479,6 +479,8 @@ Security validations on import (implemented in `hermes-platforms`' pack parsers)
 
 The instance references the icon by key (`icon = "packs/modrinth-5FFgwNNP"`, also `builtin/<name>` and `custom/<sha256>`) in `instance.toml`, never by absolute path. That way, exporting or importing the instance carries the icon in the zip.
 
+**Reinstall (Technic and FTB instances).** Downloads the installed version again into `.hermes/reinstall/staging` and applies it journaled (`hermes_instance::modpack::plan_reinstall`): mods, shaders, resource packs and `bin/` are restored; worlds, options, configs and the server list are kept (other pack files are only added when missing). A second file of a pack mod (same mod id) is removed and copied to `.hermes/backups/reinstall-<time>/`. A Solder build that is no longer listed is an error; packs without Solder get the currently published zip.
+
 **Icon origin per platform** (implemented in `hermes_platforms::icons`; details in `03-integrations.md`): Modrinth: the project's `icon_url`; CurseForge: the mod's `logo.thumbnailUrl` / `logo.url`; Technic: `logo`/`icon` from the modpack API; FTB: the pack's "square" art. `.mrpack` and CurseForge zips imported from a file carry no guaranteed icon, so the launcher tries via hash and project and, failing that, uses the default **[to be confirmed: exact fields of each API]**.
 
 **Safe processing (implemented):** images are untrusted input, and the Minecraft2Shell case shows media parsers are attack surface. Therefore:
