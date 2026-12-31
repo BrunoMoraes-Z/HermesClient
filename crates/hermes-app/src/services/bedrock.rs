@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Task};
 use hermes_auth::AccountInfo;
+use hermes_bedrock::servers::{self, ServerChange};
 use hermes_bedrock::{BedrockData, BedrockError, Install, WindowWatch};
 use hermes_core::jobs::{JobKind, UserFacingError};
-use hermes_core::{AccountKind, Message};
+use hermes_core::{AccountKind, Localize as _, Message};
 use hermes_instance::{InstanceLock, PlaytimeTracker, playtime};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -132,7 +133,8 @@ pub(crate) async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGa
     };
     let target = req.options.bedrock_target.clone().unwrap_or_else(|| spec.target.clone());
     let lock = InstanceLock::acquire(&req.dir).map_err(|e| user_error(&e))?;
-    let uri = hermes_bedrock::link::play_uri(&target);
+    let experience = req.options.bedrock_experience.as_deref().and_then(hermes_bedrock::link::experience_uri);
+    let uri = experience.unwrap_or_else(|| hermes_bedrock::link::play_uri(&target));
     tokio::task::spawn_blocking(move || {
         if !hermes_bedrock::is_supported() {
             return Err(BedrockError::Unsupported);
@@ -248,6 +250,8 @@ pub struct BedrockInfo {
     pub install: Option<Install>,
     pub data: BedrockData,
     ownership_asked: bool,
+    /// A change to the server list is being written.
+    editing: bool,
     load_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
 }
@@ -283,6 +287,7 @@ impl BedrockInfo {
             install: None,
             data: BedrockData::default(),
             ownership_asked: false,
+            editing: false,
             load_task: None,
             watch_task: None,
         };
@@ -292,6 +297,62 @@ impl BedrockInfo {
             s.loaded = true;
         }
         s
+    }
+
+    /// Adds, removes or moves a saved server in the game's own list. Refused while the game is
+    /// open (it would overwrite the file); the previous list is kept in Hermes' data folder.
+    pub fn edit_servers(&mut self, change: ServerChange, cx: &mut Context<Self>) {
+        if self.mock {
+            let servers = &mut self.data.servers;
+            match change {
+                ServerChange::Add(server) => servers.push(server),
+                ServerChange::Remove { at } if at < servers.len() => {
+                    servers.remove(at);
+                }
+                ServerChange::Move { from, to } if from < servers.len() && to < servers.len() => {
+                    let server = servers.remove(from);
+                    servers.insert(to, server);
+                }
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
+        let Some(root) = self.data.root.clone() else { return };
+        if self.editing {
+            return;
+        }
+        self.editing = true;
+        let shown = self.data.servers.clone();
+        let backup = Services::get(cx).dirs.root.join("bedrock").join("external_servers.bak");
+        let task = crate::rt::spawn_blocking(cx, move || {
+            if hermes_bedrock::find_game().is_some() {
+                return Err(BedrockError::ServerListInUse);
+            }
+            let now = time::OffsetDateTime::now_utc().unix_timestamp().try_into().unwrap_or_default();
+            servers::edit(&root, &shown, &change, &backup, now)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.editing = false;
+                match result {
+                    Ok(Ok(servers)) => s.data.servers = servers,
+                    Ok(Err(e)) => {
+                        tracing::warn!("server list not changed: {e}");
+                        let message = e.message();
+                        AppModels::get(cx).toasts.update(cx, |t, cx| {
+                            t.push(ToastKind::Warning, message, None, cx);
+                        });
+                        // The game may have changed the list: show what is there now.
+                        s.refresh(cx);
+                    }
+                    Err(e) => tracing::warn!("server list task failed: {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Waiting for the Store to finish installing (after "Open in Microsoft Store").

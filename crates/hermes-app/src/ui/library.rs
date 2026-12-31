@@ -709,6 +709,9 @@ impl HermesApp {
                 );
             }
         }
+        if inst.bedrock.is_some() && !running {
+            entries.extend(crate::ui::bedrock::experience_entries(inst, busy, cx));
+        }
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::item(IconName::Pencil, t(cx, "action-edit"), move |this, _, cx| {
             this.instance_settings_page = crate::ui::instance_settings::SettingsSubPage::General;
@@ -839,8 +842,14 @@ impl HermesApp {
                     }));
                 // Servers or worlds to join: split button (play + chevron menu), like the
                 // instance header. Loaded in the background; the plain button shows meanwhile.
-                let quick = crate::services::quick_join::ensure(inst, cx);
-                if !quick.is_some_and(|q| q.has_items(&inst.mc_version)) {
+                // Bedrock has its own list: servers, experiences and worlds of the game.
+                let has_choices = if inst.bedrock.is_some() {
+                    crate::ui::bedrock::has_play_choices(cx)
+                } else {
+                    let quick = crate::services::quick_join::ensure(inst, cx);
+                    quick.is_some_and(|q| q.has_items(&inst.mc_version))
+                };
+                if !has_choices {
                     return play.into_any_element();
                 }
                 let menu_id = inst.id.clone();
@@ -880,7 +889,11 @@ impl HermesApp {
                                     let Some(inst) = models.instances.read(cx).get(&menu_id).cloned() else { return };
                                     let busy = models.jobs.read(cx).is_locked(&menu_id)
                                         || models.sessions.read(cx).is_running(&menu_id);
-                                    let entries = quick_join_entries(&inst, busy, cx);
+                                    let entries = if inst.bedrock.is_some() {
+                                        crate::ui::bedrock::play_entries(&inst, busy, cx)
+                                    } else {
+                                        quick_join_entries(&inst, busy, cx)
+                                    };
                                     if !entries.is_empty() {
                                         this.open_menu(
                                             point(ev.position.x - px(210.), ev.position.y + px(18.)),

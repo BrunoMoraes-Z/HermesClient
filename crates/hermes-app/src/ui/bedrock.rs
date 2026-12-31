@@ -5,14 +5,17 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Window, div, linear_color_stop,
-    linear_gradient, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Window, div,
+    linear_color_stop, linear_gradient, px,
 };
+use hermes_bedrock::servers::{self, ServerChange};
 use hermes_bedrock::{BedrockData, World, link};
+use hermes_core::Localize as _;
 use hermes_core::instance::BedrockTarget;
 
 use crate::app::{HermesApp, click};
@@ -22,8 +25,9 @@ use crate::services::AppModels;
 use crate::services::bedrock::{Ownership, ownership_of};
 use crate::services::instances::GRADIENTS;
 use crate::services::launch::LaunchOptions;
+use crate::services::toasts::ToastKind;
 use crate::theme::{colors, hsla};
-use crate::ui::kit::{card, dropdown_menu, dropdown_trigger, float};
+use crate::ui::kit::{card, dropdown_menu, dropdown_trigger, field_label, float};
 use crate::ui::library::last_played_text;
 use crate::ui::menu::MenuEntry;
 use crate::ui::widgets::{ButtonKind, button, icon};
@@ -36,6 +40,11 @@ fn days_since(when: Option<SystemTime>) -> Option<u32> {
 /// Plays a Bedrock instance on a world or server picked on screen.
 fn play_target(instance: &str, target: BedrockTarget, cx: &mut App) {
     let options = LaunchOptions { bedrock_target: Some(target), ..Default::default() };
+    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(instance, options, cx));
+}
+
+fn join_experience(instance: &str, experience: String, cx: &mut App) {
+    let options = LaunchOptions { bedrock_experience: Some(experience), ..Default::default() };
     AppModels::get(cx).sessions.update(cx, |s, cx| s.play(instance, options, cx));
 }
 
@@ -68,6 +77,7 @@ pub fn play_entries(inst: &InstanceVm, disabled: bool, cx: &mut Context<HermesAp
             entries.push(item(IconName::LogIn, s.name.clone().into(), target));
         }
     }
+    entries.extend(experience_entries(inst, disabled, cx));
     if !data.worlds.is_empty() {
         entries.push(MenuEntry::Header(t(cx, "action-open-world")));
         for w in data.worlds.iter().take(8) {
@@ -76,6 +86,34 @@ pub fn play_entries(inst: &InstanceVm, disabled: bool, cx: &mut Context<HermesAp
         }
     }
     entries
+}
+
+/// "Recent experiences" and one entry per experience, for the Play menus and the context menu;
+/// empty when the player has joined none.
+pub fn experience_entries(inst: &InstanceVm, disabled: bool, cx: &mut Context<HermesApp>) -> Vec<MenuEntry> {
+    let experiences = AppModels::get(cx).bedrock.read(cx).data.experiences.clone();
+    if experiences.is_empty() {
+        return Vec::new();
+    }
+    let mut entries = vec![MenuEntry::Header(t(cx, "bedrock-experiences-title"))];
+    for e in experiences.into_iter().take(5) {
+        let (id, experience) = (inst.id.clone(), e.id);
+        let entry =
+            MenuEntry::item(IconName::Sparkles, e.name, move |_, _, cx| join_experience(&id, experience.clone(), cx));
+        entries.push(entry.disabled(disabled));
+    }
+    entries
+}
+
+/// Whether the Play menu of a Bedrock instance has more than the main menu to offer. Reads the
+/// game's data in the background the first time.
+pub fn has_play_choices(cx: &mut Context<HermesApp>) -> bool {
+    let bedrock = AppModels::get(cx).bedrock;
+    if !bedrock.read(cx).loaded {
+        bedrock.update(cx, |b, cx| b.ensure_loaded(cx));
+    }
+    let data = &bedrock.read(cx).data;
+    !(data.servers.is_empty() && data.worlds.is_empty() && data.experiences.is_empty())
 }
 
 /// Icon tile + title + subtitle, with an optional action on the right.
@@ -369,6 +407,132 @@ fn play_square(
         .into_any_element()
 }
 
+/// What is open in the server column: the "add" form and the row asking to confirm a removal.
+#[derive(Default)]
+struct ServerForm {
+    fields: Option<ServerFields>,
+    removing: Option<usize>,
+}
+
+#[derive(Clone)]
+struct ServerFields {
+    name: Entity<InputState>,
+    address: Entity<InputState>,
+    port: Entity<InputState>,
+}
+
+impl ServerForm {
+    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.removing = None;
+        self.fields = match self.fields {
+            Some(_) => None,
+            None => Some(ServerFields {
+                name: cx.new(|cx| InputState::new(window, cx)),
+                address: cx.new(|cx| InputState::new(window, cx)),
+                port: cx.new(|cx| InputState::new(window, cx).default_value("19132")),
+            }),
+        };
+        cx.notify();
+    }
+
+    /// Adds what was typed; the form stays open when a field is wrong.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = &self.fields else { return };
+        let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        match servers::new_server(&value(&f.name), &value(&f.address), &value(&f.port)) {
+            Ok(server) => {
+                self.fields = None;
+                AppModels::get(cx).bedrock.update(cx, |b, cx| b.edit_servers(ServerChange::Add(server), cx));
+            }
+            Err(e) => {
+                let message = e.message();
+                AppModels::get(cx).toasts.update(cx, |t, cx| {
+                    t.push(ToastKind::Warning, message, None, cx);
+                });
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn server_form(form: &Entity<ServerForm>, fields: &ServerFields, cx: &mut Context<HermesApp>) -> gpui_kit::Div {
+    let c = colors(cx);
+    let labeled = |label: SharedString, input: &Entity<InputState>| {
+        div().flex().flex_col().gap(px(4.)).child(field_label(label, &c)).child(Input::new(input))
+    };
+    let save = button(
+        "bedrock-server-save",
+        ButtonKind::Primary,
+        Some(IconName::Check),
+        t(cx, "bedrock-server-save"),
+        false,
+        cx,
+    )
+    .on_click({
+        let form = form.clone();
+        move |_, _, cx| form.update(cx, |f, cx| f.save(cx))
+    });
+    card(&c)
+        .gap(px(8.))
+        .p(px(12.))
+        .child(labeled(t(cx, "bedrock-server-name"), &fields.name))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(labeled(t(cx, "bedrock-server-address"), &fields.address)))
+                .child(div().w(px(90.)).flex_none().child(labeled(t(cx, "bedrock-server-port"), &fields.port))),
+        )
+        .child(div().flex().justify_end().child(save))
+}
+
+/// Trash icon; a second click on the "Remove" it turns into deletes the server.
+fn remove_button(form: &Entity<ServerForm>, i: usize, confirming: bool, cx: &mut Context<HermesApp>) -> AnyElement {
+    let c = colors(cx);
+    let form = form.clone();
+    let base = div().id(("bedrock-server-remove", i)).flex_none().cursor_pointer().p(px(6.)).rounded(px(6.));
+    let base = if confirming {
+        base.bg(c.danger).text_color(gpui_kit::white()).text_size(px(12.)).child(t(cx, "bedrock-server-remove"))
+    } else {
+        base.hover(move |s| s.bg(c.surface2)).child(icon(IconName::Trash, 15., c.muted))
+    };
+    base.on_click(move |_, _, cx| {
+        form.update(cx, |f, cx| {
+            if f.removing == Some(i) {
+                f.removing = None;
+                let change = ServerChange::Remove { at: i };
+                AppModels::get(cx).bedrock.update(cx, |b, cx| b.edit_servers(change, cx));
+            } else {
+                f.removing = Some(i);
+            }
+            cx.notify();
+        })
+    })
+    .into_any_element()
+}
+
+#[derive(Clone)]
+struct DraggedServer {
+    index: usize,
+    name: SharedString,
+}
+
+struct ServerPreview(SharedString);
+
+impl Render for ServerPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = colors(cx);
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .bg(c.surface2)
+            .border_1()
+            .border_color(c.accent)
+            .child(self.0.clone())
+    }
+}
+
 /// Picks a `.mcworld` and hands it to the game, which does the import itself.
 fn import_world(cx: &mut Context<HermesApp>) {
     let chosen =
@@ -468,6 +632,50 @@ impl HermesApp {
             worlds = worlds.child(div().grid().grid_cols(2).gap(px(12.)).children(cards));
         }
 
+        if !data.experiences.is_empty() {
+            let rows: Vec<AnyElement> = data
+                .experiences
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let (id, experience) = (inst.id.clone(), e.id.clone());
+                    card(&c)
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.))
+                        .p(px(10.))
+                        .child(icon(IconName::Sparkles, 18., c.accent))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(e.name.clone()))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(c.muted)
+                                        .child(last_played_text(days_since(e.last_joined), cx)),
+                                ),
+                        )
+                        .child(play_square(("bedrock-experience-play", i), disabled, cx, move |cx| {
+                            join_experience(&id, experience.clone(), cx)
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            worlds = worlds
+                .child(column_title(t(cx, "bedrock-experiences-title"), None))
+                .child(div().grid().grid_cols(2).gap(px(12.)).children(rows))
+                .child(div().text_size(px(12.)).text_color(c.muted).child(t(cx, "bedrock-experiences-note")));
+        }
+
+        let form = self.screen::<ServerForm>(cx, |cx| {
+            let form = cx.new(|_| ServerForm::default());
+            cx.observe(&form, |_, _, cx| cx.notify()).detach();
+            form
+        });
         let add = button(
             "bedrock-add-server",
             ButtonKind::Ghost,
@@ -476,26 +684,63 @@ impl HermesApp {
             true,
             cx,
         )
-        .on_click(|_, _, cx| cx.open_url(link::SERVERS_TAB));
+        .on_click({
+            let form = form.clone();
+            click(cx, move |_, window, cx| form.update(cx, |f, cx| f.toggle(window, cx)))
+        });
+        // Without the game's data folder there is no list to write to.
+        let editable = installed && (data.root.is_some() || crate::services::Services::get(cx).mock);
         let mut servers = div()
             .flex()
             .flex_col()
             .flex_none()
             .w(px(380.))
             .gap(px(10.))
-            .child(column_title(t(cx, "bedrock-servers-title"), installed.then(|| add.into_any_element())));
+            .child(column_title(t(cx, "bedrock-servers-title"), editable.then(|| add.into_any_element())));
+        if let Some(fields) = form.read(cx).fields.clone() {
+            servers = servers.child(server_form(&form, &fields, cx));
+        }
         if loaded && data.servers.is_empty() {
             servers = servers.child(div().text_color(c.muted).child(t(cx, "bedrock-servers-empty")));
         }
-        for (i, s) in data.servers.iter().take(30).enumerate() {
+        let confirming = form.read(cx).removing;
+        for (i, s) in data.servers.iter().enumerate() {
             let target = BedrockTarget::Server { name: s.name.clone(), host: s.host.clone(), port: s.port };
             let id = inst.id.clone();
+            let name: SharedString = s.name.clone().into();
+            let remove = remove_button(&form, i, confirming == Some(i), cx);
             servers = servers.child(
                 card(&c)
+                    .id(("bedrock-server", i))
                     .flex_row()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(10.))
                     .p(px(10.))
+                    .drag_over::<DraggedServer>(move |st, _, _, _| st.border_color(c.accent))
+                    .on_drop({
+                        let form = form.clone();
+                        move |d: &DraggedServer, _, cx| {
+                            // A pending "Remove" points at a position: the positions are about to change.
+                            form.update(cx, |f, cx| {
+                                f.removing = None;
+                                cx.notify();
+                            });
+                            let change = ServerChange::Move { from: d.index, to: i };
+                            if d.index != i {
+                                AppModels::get(cx).bedrock.update(cx, |b, cx| b.edit_servers(change, cx));
+                            }
+                        }
+                    })
+                    .child(
+                        div().id(("bedrock-server-grip", i)).child(icon(IconName::GripVertical, 15., c.subtle)).when(
+                            editable,
+                            |d| {
+                                d.cursor_grab().on_drag(DraggedServer { index: i, name }, |d, _, _, cx| {
+                                    cx.new(|_| ServerPreview(d.name.clone()))
+                                })
+                            },
+                        ),
+                    )
                     .child(icon(IconName::Server, 18., c.muted))
                     .child(
                         div()
@@ -512,6 +757,7 @@ impl HermesApp {
                                     .child(format!("{}:{}", s.host, s.port)),
                             ),
                     )
+                    .when(editable, |d| d.child(remove))
                     .child(play_square(("bedrock-server-play", i), disabled, cx, move |cx| {
                         play_target(&id, target.clone(), cx)
                     })),

@@ -1,9 +1,10 @@
 //! Minecraft Bedrock Edition ("Minecraft for Windows").
 //!
 //! The game is installed and updated by the Microsoft Store: there is exactly one install per
-//! Windows user, and it signs in with the account of the Xbox app. Hermes never downloads it,
-//! never writes to its folders and does not sandbox it. It only detects the install, reads the
-//! worlds and saved servers, asks Windows to open the game (optionally on a server or a world)
+//! Windows user, and it signs in with the account of the Xbox app. Hermes never downloads it
+//! and does not sandbox it. The only file it writes in the game's folders is the list of saved
+//! servers, when the player edits it. It detects the install, reads the worlds, the servers and the
+//! recent experiences, asks Windows to open the game (optionally on a server or a world)
 //! and can ask the Store whether an update is waiting.
 //!
 //! Errors implement [`hermes_core::Localize`]; the strings live in
@@ -11,14 +12,17 @@
 
 pub mod data;
 pub mod error;
+pub mod experiences;
 pub mod link;
 pub mod platform;
+pub mod servers;
 pub mod store;
 pub mod version;
 pub mod window;
 
 pub use data::{BedrockData, Server, World};
 pub use error::{BedrockError, Result};
+pub use experiences::Experience;
 pub use platform::{Install, detect, find_game, has_window, is_supported, open_uri, request_close, wait_exit};
 pub use window::WindowWatch;
 

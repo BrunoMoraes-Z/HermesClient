@@ -174,7 +174,16 @@ pub fn bedrock_environment(missing: bool) -> (Option<hermes_bedrock::Install>, h
             .into_iter()
             .map(|(name, host)| Server { name: name.into(), host: host.into(), port: 19132 })
             .collect();
-    (install, BedrockData { root: None, worlds, servers })
+    let experiences = [("Winter Games", 1), ("Farm Challenge", 96)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, hours))| hermes_bedrock::Experience {
+            id: format!("00000000-0000-0000-0000-{i:012}"),
+            name: name.into(),
+            last_joined: ago(hours),
+        })
+        .collect();
+    (install, BedrockData { root: None, worlds, servers, experiences })
 }
 
 pub fn instances() -> Vec<InstanceVm> {

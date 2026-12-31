@@ -17,6 +17,11 @@ pub fn store_page() -> String {
     format!("ms-windows-store://pdp/?PFN={PACKAGE_FAMILY}")
 }
 
+/// Joins an experience; `None` for anything that is not an experience id.
+pub fn experience_uri(id: &str) -> Option<String> {
+    crate::experiences::is_valid_id(id).then(|| format!("minecraft://joinExperience?experienceId={id}"))
+}
+
 /// Percent-encodes everything outside the URI unreserved set.
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());

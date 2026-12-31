@@ -49,6 +49,8 @@ pub struct LaunchOptions {
     pub bedrock_target: Option<BedrockTarget>,
     /// Bedrock instances: do not ask the Store for a game update first ("Play anyway").
     pub skip_update_check: bool,
+    /// Bedrock instances: join this experience instead of the saved target.
+    pub bedrock_experience: Option<String>,
 }
 
 #[derive(Clone)]

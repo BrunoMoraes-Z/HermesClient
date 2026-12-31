@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const MAX_NAME_BYTES: u64 = 4 * 1024;
-const MAX_SERVERS_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_SERVERS_BYTES: u64 = 256 * 1024;
 const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_WORLDS: usize = 500;
 
@@ -37,6 +37,8 @@ pub struct BedrockData {
     /// Most recently played first.
     pub worlds: Vec<World>,
     pub servers: Vec<Server>,
+    /// Recently joined, most recent first.
+    pub experiences: Vec<crate::experiences::Experience>,
 }
 
 /// `%APPDATA%\Minecraft Bedrock`.
@@ -78,7 +80,8 @@ pub fn read_from(data: &Path) -> BedrockData {
     let servers = read_capped(&root.join("minecraftpe").join("external_servers.txt"), MAX_SERVERS_BYTES)
         .map(|text| parse_servers(&text))
         .unwrap_or_default();
-    BedrockData { root: Some(root), worlds, servers }
+    let experiences = crate::experiences::read_from(&root);
+    BedrockData { root: Some(root), worlds, servers, experiences }
 }
 
 fn read_capped(path: &Path, max: u64) -> Option<String> {
