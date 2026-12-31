@@ -4,28 +4,127 @@
 //! finds its process, counts play time and reports the exit. "Stop" asks the window to close and
 //! never kills it; quitting Hermes leaves it running (`crate::lifecycle`).
 
+use std::process::Stdio;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, Task};
+use gpui_kit::{App, Context, Task};
 use hermes_auth::AccountInfo;
 use hermes_bedrock::{BedrockData, BedrockError, Install, WindowWatch};
-use hermes_core::jobs::UserFacingError;
+use hermes_core::jobs::{JobKind, UserFacingError};
 use hermes_core::{AccountKind, Message};
 use hermes_instance::{InstanceLock, PlaytimeTracker, playtime};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::errors::{internal_error, user_error};
-use super::jobs::JobCtx;
-use super::launch::{LaunchRequest, LaunchedGame, clock};
+use super::jobs::{JobCtx, JobRequest};
+use super::launch::{LaunchOptions, LaunchRequest, LaunchedGame, clock};
 use super::logs::{LogKind, LogLine};
+use super::toasts::{ToastAction, ToastKind};
 use super::{AppModels, Services};
+use crate::model::InstanceVm;
 
 /// How long the game may take to show up (first start after an update is slow).
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(500);
 /// How long a game that already closed its window may take to leave before "Play" gives up.
 const CLOSING_TIMEOUT: Duration = Duration::from_secs(15);
+/// The Store usually answers in about a second; past this the game just opens.
+const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// "Play" on a Bedrock instance: asks the Store for a game update first, in a job (so the instance
+/// shows as busy). Without an update, or without an answer, the game opens as usual; with one, the
+/// player chooses between the Store page and playing anyway.
+pub(crate) fn check_update_then_play(inst: &InstanceVm, options: LaunchOptions, cx: &mut App) {
+    let id = inst.id.clone();
+    let name = inst.name.clone();
+    let play = LaunchOptions { skip_update_check: true, ..options };
+    // Mock instances have no folder: `HERMES_MOCK_BEDROCK=update` pretends an update is waiting.
+    let mock = inst.dir.is_none();
+    let pretend = mock && std::env::var("HERMES_MOCK_BEDROCK").is_ok_and(|v| v == "update");
+    AppModels::get(cx).jobs.update(cx, |jobs, cx| {
+        jobs.submit(
+            JobRequest::new(JobKind::Launch, Message::new("job-bedrock-update-check").arg("name", name))
+                .instance(id.clone()),
+            move |ctx| async move { Ok(if mock { pretend } else { update_available(&ctx.cancel).await }) },
+            move |available, cx: &mut App| {
+                if available {
+                    offer_update(&id, play.clone(), cx);
+                } else {
+                    let (id, play) = (id.clone(), play.clone());
+                    AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&id, play, cx));
+                }
+            },
+            cx,
+        );
+    });
+}
+
+/// Runs the Store CLI. `false` when it is missing, fails or takes too long.
+async fn update_available(cancel: &CancellationToken) -> bool {
+    let Some(mut command) = check_command() else {
+        return false;
+    };
+    let output = tokio::select! {
+        _ = cancel.cancelled() => return false,
+        output = tokio::time::timeout(UPDATE_CHECK_TIMEOUT, command.output()) => output,
+    };
+    match output {
+        Ok(Ok(output)) => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let status = hermes_bedrock::store::status(&text);
+            if status.as_deref() != Some("AlreadyUpToDate") {
+                tracing::info!(?status, "Bedrock update check");
+            }
+            hermes_bedrock::store::has_update(&text)
+        }
+        Ok(Err(e)) => {
+            tracing::debug!(error = %e, "could not run the Store CLI");
+            false
+        }
+        Err(_) => {
+            tracing::debug!("the Store took too long to answer about Bedrock updates");
+            false
+        }
+    }
+}
+
+/// The Store CLI check, ready to run; `None` where Bedrock cannot run.
+fn check_command() -> Option<tokio::process::Command> {
+    let cli = hermes_bedrock::store::cli_path().filter(|_| hermes_bedrock::is_supported())?;
+    let mut command = tokio::process::Command::new(cli);
+    command.args(hermes_bedrock::store::CHECK_ARGS).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    // No console window flashing over the launcher.
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    Some(command)
+}
+
+/// Toast with "Update in the Store" and "Play anyway". The window is brought up first: "Play" may
+/// have come from the tray.
+fn offer_update(instance_id: &str, play: LaunchOptions, cx: &mut App) {
+    crate::lifecycle::show_main_window(cx);
+    let id = instance_id.to_owned();
+    let update = ToastAction {
+        label: Message::new("bedrock-update-open-store"),
+        run: Rc::new(|cx: &mut App| cx.open_url(&hermes_bedrock::link::store_page())),
+    };
+    let anyway = ToastAction {
+        label: Message::new("bedrock-update-play-anyway"),
+        run: Rc::new(move |cx: &mut App| {
+            let (id, play) = (id.clone(), play.clone());
+            AppModels::get(cx).sessions.update(cx, |s, cx| s.play(&id, play, cx));
+        }),
+    };
+    AppModels::get(cx).toasts.update(cx, |t, cx| {
+        let message = Message::new("bedrock-update-available");
+        t.push_actions(ToastKind::Warning, message, vec![update, anyway], cx);
+    });
+}
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) async fn launch(req: LaunchRequest, ctx: JobCtx) -> Result<LaunchedGame, UserFacingError> {
     let Some(spec) = req.config.bedrock.as_ref() else {

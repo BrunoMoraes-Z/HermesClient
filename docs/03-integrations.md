@@ -1112,6 +1112,7 @@ Older servers ignore `eula.txt`. Hermes never writes `eula=true` on its own: onl
 |---|---|
 | Install | Package family `Microsoft.MinecraftUWP_8wekyb3d8bbwe` (`PackageManager`). Version `1.26.7101.0` is shown as `26.71`. |
 | Get the game | `ms-windows-store://pdp/?PFN=<family>`; Hermes then polls for the package. The Store downloads and updates it. |
+| Update check | Before "Play": `store.exe update <family> --apply false --format jsonl` (Store CLI, in `%LOCALAPPDATA%\Microsoft\WindowsApps`). Only `StoreUpdateAvailable` offers the Store page or "Play anyway"; a missing CLI, an error, a timeout or any other status opens the game. Hermes never passes `--apply true`. The status name comes from the CLI's binary **[to be confirmed with a real pending update]**. |
 | Account | The game signs in with the Xbox app's account. Hermes cannot set it; `xbox:` opens the app. |
 | Ownership | `product_minecraft_bedrock` / `game_minecraft_bedrock` in `/entitlements/mcstore` **[to be confirmed with a real account]**. Advisory only: it never blocks playing. |
 | Data | `%APPDATA%\Minecraft Bedrock\Users\<id>\games\com.mojang` (most recently used player): `minecraftWorlds/<id>/{levelname.txt,world_icon.jpeg,level.dat}` and `minecraftpe/external_servers.txt` (`index:name:host:port:timestamp`). Read only. |

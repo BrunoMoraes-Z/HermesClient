@@ -55,3 +55,7 @@ bedrock-servers-title = Saved servers
 bedrock-servers-empty = No saved servers yet.
 bedrock-add-server = Add in game
 bedrock-shared-note = Worlds and servers belong to the game: every Bedrock instance shows the same ones.
+job-bedrock-update-check = Checking for a { $name } update
+bedrock-update-available = There is a new version of Minecraft for Windows.
+bedrock-update-open-store = Update in the Store
+bedrock-update-play-anyway = Play anyway

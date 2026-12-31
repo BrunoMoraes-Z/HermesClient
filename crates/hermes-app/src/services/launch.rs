@@ -47,6 +47,8 @@ pub struct LaunchOptions {
     /// Bedrock instances: play this instead of the saved target (a world or server picked on
     /// the instance page).
     pub bedrock_target: Option<BedrockTarget>,
+    /// Bedrock instances: do not ask the Store for a game update first ("Play anyway").
+    pub skip_update_check: bool,
 }
 
 #[derive(Clone)]

@@ -3,8 +3,8 @@
 //! The game is installed and updated by the Microsoft Store: there is exactly one install per
 //! Windows user, and it signs in with the account of the Xbox app. Hermes never downloads it,
 //! never writes to its folders and does not sandbox it. It only detects the install, reads the
-//! worlds and saved servers, and asks Windows to open the game (optionally on a server or a
-//! world).
+//! worlds and saved servers, asks Windows to open the game (optionally on a server or a world)
+//! and can ask the Store whether an update is waiting.
 //!
 //! Errors implement [`hermes_core::Localize`]; the strings live in
 //! `locales/<locale>/hermes-bedrock.ftl`.
@@ -13,6 +13,7 @@ pub mod data;
 pub mod error;
 pub mod link;
 pub mod platform;
+pub mod store;
 pub mod version;
 pub mod window;
 

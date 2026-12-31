@@ -3908,6 +3908,7 @@ name = "hermes-bedrock"
 version = "1.3.0"
 dependencies = [
  "hermes-core",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "windows 0.62.2",

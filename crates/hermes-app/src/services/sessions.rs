@@ -169,6 +169,10 @@ impl RunningSessions {
                 return;
             }
         }
+        if bedrock && !options.skip_update_check {
+            super::bedrock::check_update_then_play(&inst, options, cx);
+            return;
+        }
         let (Some(dir), Some(config)) = (inst.dir.clone(), inst.config.clone()) else {
             // Mock instance: go straight to a fake running session.
             self.attach_mock(&inst.id, &inst.name, bedrock, cx);
